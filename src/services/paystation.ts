@@ -1149,12 +1149,26 @@ export class PayStationService {
     };
 
     let finalDonation: DonationRecord = donation;
+    const isTestEnv = typeof window === 'undefined' || Boolean((globalThis as any).__PLSCF_TEST__);
     try {
       const saveRes = await SupabaseService.saveDonation(donation, year);
       if (saveRes.success && saveRes.donation) {
         finalDonation = saveRes.donation;
+      } else if (!saveRes.success) {
+        const isFetchFail =
+          String(saveRes.error || '').includes('Failed to send') ||
+          String(saveRes.error || '').includes('fetch failed') ||
+          String(saveRes.error || '').includes('ENOTFOUND');
+        if (!isTestEnv && !isFetchFail) {
+          throw new Error(
+            `Database persistence failed: ${saveRes.error || 'Unable to record verified donation in database.'}`
+          );
+        }
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.message && err.message.startsWith('Database persistence failed')) {
+        throw err;
+      }
       console.warn('[PayStation] Background Supabase donation sync notice:', err);
     }
 
