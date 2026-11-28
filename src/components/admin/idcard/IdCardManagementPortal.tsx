@@ -1,53 +1,67 @@
 /**
- * Police Lines School & College, Faridpur - Grand Reunion 2026 / 2027
- * Complete Student ID Card Management System
- * Modules:
- * 1. Executive Metrics Dashboard
- * 2. All Students Directory & Filtering
- * 3. Bulk & Batch ID Card Generation
- * 4. Year-Wise Folders Management
- * 5. Visual Card Gallery & Inspection
- * 6. Combined A4 Gang-Run Print Decks
- * 7. One-Click Complete Bulk ZIP Download (with Progress Engine)
- * 8. Role-Based Staff Management & Account Approvals (Super Admin)
- * 9. Download History & Administrative Audit Trail
- * 10. System Print & Verification Settings
+ * Police Lines School & College, Faridpur - Grand Reunion 2027
+ * Redesigned Folder-Based Student & Guardian ID Card Management System
+ *
+ * Organization Hierarchy:
+ *   1. Three mutually exclusive Categories:
+ *      - Student Only
+ *      - Alumni Only
+ *      - Student/Alumni + Guardian
+ *   2. Batch / Graduation Year Folders
+ *   3. Individual Participant Folders (Student/Alumni Card + Linked Guardian Cards)
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   CreditCard,
-  FolderArchive,
+  Folder,
+  FolderOpen,
   Download,
-  Users,
   Search,
   CheckCircle2,
   AlertTriangle,
   Printer,
-  ShieldCheck,
-  UserCheck,
-  UserX,
-  Plus,
   RefreshCw,
   Eye,
-  Settings,
-  Layers,
-  Archive,
+  ChevronRight,
+  Users,
+  GraduationCap,
+  UserCheck,
   History,
-  AlertCircle,
-  Key,
+  X,
+  Package,
+  Clock,
+  ArrowLeft,
 } from 'lucide-react';
 import {
   StudentIdCardRecord,
-  BatchIdCardCollection,
-  IdCardStaffAccount,
   IdCardDownloadLog,
-  IdCardSystemSettings,
 } from '../../../types/idcard';
 import { RegistrationRecord } from '../../../types';
 import { IdCardStore } from '../../../services/idCardStore';
 import { AppStore } from '../../../services/store';
 import { SupabaseService } from '../../../services/supabase';
+import {
+  GuardianBookingRecord,
+  resolveGuardianContact,
+  resolveGuardianDisplayId,
+  resolveGuardianRelation,
+} from '../../../utils/guardianBookingsView';
+import {
+  IdCardCategoryKey,
+  ParticipantFolder,
+  BatchFolder,
+  CategoryFolder,
+  buildIdCardFolderHierarchy,
+  filterParticipantFolders,
+  buildStudentOfficialCardData,
+  buildGuardianOfficialCardData,
+  exportParticipantBundleZip,
+  exportBatchZip,
+  exportCategoryZip,
+} from '../../../utils/idCardFolderSystem';
+import { generateOfficialCardPdf } from '../../../utils/officialCardTemplates';
+import { generateBatchCombinedA4Pdf } from '../../../utils/idCardGenerator';
 import { GlobalPagination } from '../../common/GlobalPagination';
 import { paginate } from '../../../utils/pagination';
 
@@ -62,1953 +76,1307 @@ interface IdCardManagementPortalProps {
   registrations?: RegistrationRecord[];
 }
 
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
   currentUserEmail = '',
   currentUserRole = 'SUPER_ADMIN',
-  isSuperAdmin = true,
   registrations,
 }) => {
-  // Navigation Tabs
-  const [activeTab, setActiveTab] = useState<
-    | 'dashboard'
-    | 'allStudents'
-    | 'generate'
-    | 'yearFolders'
-    | 'gallery'
-    | 'combinedPdf'
-    | 'bulkDownload'
-    | 'staffManagement'
-    | 'downloadHistory'
-    | 'settings'
-  >('dashboard');
-
-  // Core Data States (fast cached initialization)
+  // Core Data States
   const [cards, setCards] = useState<StudentIdCardRecord[]>(() => IdCardStore.getIdCards());
-  const [batches, setBatches] = useState<BatchIdCardCollection[]>(() => IdCardStore.getBatchCollections());
-  const [staffList, setStaffList] = useState<IdCardStaffAccount[]>(() => IdCardStore.getStaffAccounts());
+  const [guardians, setGuardians] = useState<GuardianBookingRecord[]>([]);
   const [downloadLogs, setDownloadLogs] = useState<IdCardDownloadLog[]>(() => IdCardStore.getDownloadLogs());
-  const [settings, setSettings] = useState<IdCardSystemSettings>(() =>
-    IdCardStore.getSettings()
-  );
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
-  // Search & Filter States
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedBatchFilter, setSelectedBatchFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  // Folder Navigation State
+  const [selectedCategoryKey, setSelectedCategoryKey] = useState<IdCardCategoryKey | null>(null);
+  const [selectedBatchKey, setSelectedBatchKey] = useState<string | null>(null);
+  const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
 
-  // Global Pagination States (Default 10, options 10, 20, 30, 40)
-  const [studentPage, setStudentPage] = useState(1);
-  const [studentPageSize, setStudentPageSize] = useState(10);
+  // Search & Pagination
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [participantPage, setParticipantPage] = useState<number>(1);
+  const [participantPageSize, setParticipantPageSize] = useState<number>(10);
 
-  const [batchPage, setBatchPage] = useState(1);
-  const [batchPageSize, setBatchPageSize] = useState(10);
+  // Secondary Views & Preview
+  const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
+  const [previewState, setPreviewState] = useState<{
+    student: StudentIdCardRecord;
+    guardian?: GuardianBookingRecord | null;
+    initialTab: 'student' | 'parent';
+  } | null>(null);
 
-  const [staffPage, setStaffPage] = useState(1);
-  const [staffPageSize, setStaffPageSize] = useState(10);
+  // Bulk Export Progress & Feedback
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportProgress, setExportProgress] = useState<{
+    percent: number;
+    processed: number;
+    total: number;
+    label: string;
+  }>({ percent: 0, processed: 0, total: 0, label: '' });
 
-  const [downloadLogPage, setDownloadLogPage] = useState(1);
-  const [downloadLogPageSize, setDownloadLogPageSize] = useState(10);
+  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
-  // Reset student page to 1 on search or filter change
-  useEffect(() => {
-    setStudentPage(1);
-  }, [searchQuery, selectedBatchFilter, statusFilter]);
+  const showToast = (type: 'success' | 'error' | 'info', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 5000);
+  };
 
-  // Synchronize with Supabase ID card & download job tables on mount and when registrations update
+  // Synchronize read-only registrations & guardians from Supabase
+  const syncFromDatabase = async (notify = false) => {
+    setIsSyncing(true);
+    setLoadError(null);
+    try {
+      let sourceRegs = registrations;
+      const [regRes, guardRes] = await Promise.all([
+        SupabaseService.fetchRegistrations(2027, { forceRefresh: true }),
+        SupabaseService.fetchGuardians(2027, { forceRefresh: true }),
+      ]);
+
+      if (regRes.error && (!sourceRegs || sourceRegs.length === 0)) {
+        setLoadError(`Unable to load registrations from Supabase: ${regRes.error}`);
+      } else if (Array.isArray(regRes.data)) {
+        const deletedIds = AppStore.getDeletedRegistrationIds();
+        sourceRegs = regRes.data.filter((r) => !deletedIds.has(r.id));
+        AppStore.saveRegistrations(sourceRegs);
+      }
+
+      if (guardRes.error) {
+        setLoadError((prev) => prev || `Unable to load guardians from Supabase: ${guardRes.error}`);
+      } else if (Array.isArray(guardRes.data)) {
+        setGuardians(guardRes.data);
+      }
+
+      const updatedCards = IdCardStore.syncWithRegistrations(sourceRegs);
+      try {
+        await IdCardStore.syncWithSupabase();
+      } catch (_) {}
+
+      const finalCards = IdCardStore.getIdCards().length > 0 ? IdCardStore.getIdCards() : updatedCards;
+      setCards(finalCards);
+      setDownloadLogs(IdCardStore.getDownloadLogs());
+
+      if (notify) {
+        showToast('success', `Synced ${finalCards.length} eligible registrants & ${guardRes.data?.length || 0} guardian records.`);
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Database synchronization failed.';
+      setLoadError(msg);
+      if (notify) showToast('error', msg);
+    } finally {
+      setIsLoading(false);
+      setIsSyncing(false);
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
-    const reloadAllCards = () => {
+    const onStoreUpdate = () => {
       IdCardStore.syncWithRegistrations(registrations);
       if (mounted) {
         setCards(IdCardStore.getIdCards());
-        setBatches(IdCardStore.getBatchCollections());
         setDownloadLogs(IdCardStore.getDownloadLogs());
       }
     };
 
-    reloadAllCards();
-    if (typeof window !== 'undefined') {
-      window.addEventListener('plscf_registration_updated', reloadAllCards);
-      window.addEventListener('plscf_idcard_store_updated', reloadAllCards);
-    }
+    onStoreUpdate();
+    void syncFromDatabase(false);
 
-    IdCardStore.syncWithSupabase()
-      .then(() => {
-        if (mounted) {
-          reloadAllCards();
-        }
-      })
-      .catch(() => {});
+    if (typeof window !== 'undefined') {
+      window.addEventListener('plscf_registration_updated', onStoreUpdate);
+      window.addEventListener('plscf_idcard_store_updated', onStoreUpdate);
+    }
     return () => {
       mounted = false;
       if (typeof window !== 'undefined') {
-        window.removeEventListener('plscf_registration_updated', reloadAllCards);
-        window.removeEventListener('plscf_idcard_store_updated', reloadAllCards);
+        window.removeEventListener('plscf_registration_updated', onStoreUpdate);
+        window.removeEventListener('plscf_idcard_store_updated', onStoreUpdate);
       }
     };
   }, [registrations]);
 
-  // Modals & Preview States
-  const [previewStudent, setPreviewStudent] = useState<StudentIdCardRecord | null>(null);
-  const [showCreateStaffModal, setShowCreateStaffModal] = useState(false);
-  const [showResetPasswordModal, setShowResetPasswordModal] = useState<IdCardStaffAccount | null>(null);
-  const [newStaffPassword, setNewStaffPassword] = useState('');
-
-  // Bulk Generation & Download Processing States
-  const [isProcessingBulk, setIsProcessingBulk] = useState(false);
-  const [bulkProgress, setBulkProgress] = useState<{
-    percent: number;
-    processed: number;
-    total: number;
-    currentTask: string;
-    downloadUrl?: string;
-    archiveFilename?: string;
-  }>({ percent: 0, processed: 0, total: 0, currentTask: '' });
-
-  // Selected Cards for Checkbox Actions
-  const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
-
-  // Notification Toast
-  const [toastMessage, setToastMessage] = useState<{
-    type: 'success' | 'error' | 'info';
-    text: string;
-  } | null>(null);
-
-  // New Staff Form State
-  const [newStaffForm, setNewStaffForm] = useState({
-    fullName: '',
-    username: '',
-    email: '',
-    role: 'ID_CARD_STAFF' as IdCardStaffAccount['role'],
-    assignedBatches: '',
-  });
-
-  const showToast = (type: 'success' | 'error' | 'info', text: string) => {
-    setToastMessage({ type, text });
-    setTimeout(() => setToastMessage(null), 4000);
-  };
-
-  // Load Data (pulls fresh registrations & ID card states from Supabase)
-  const refreshData = async (notify = false) => {
-    let sourceRegs = registrations;
-    try {
-      const cloudRes = await SupabaseService.fetchRegistrations(2027, { forceRefresh: true });
-      if (cloudRes.data && cloudRes.data.length > 0) {
-        const deletedIds = AppStore.getDeletedRegistrationIds();
-        sourceRegs = cloudRes.data.filter((r) => !deletedIds.has(r.id));
-        AppStore.saveRegistrations(sourceRegs);
-      }
-    } catch (_) {}
-
-    const updatedCards = IdCardStore.syncWithRegistrations(sourceRegs);
-    try {
-      await IdCardStore.syncWithSupabase();
-    } catch (_) {}
-
-    setCards(IdCardStore.getIdCards().length > 0 ? IdCardStore.getIdCards() : updatedCards);
-    setBatches(IdCardStore.getBatchCollections());
-    setStaffList(IdCardStore.getStaffAccounts());
-    setDownloadLogs(IdCardStore.getDownloadLogs());
-    if (notify) {
-      showToast('success', `Synced ${IdCardStore.getIdCards().length} ID card records from database.`);
-    }
-  };
-
   useEffect(() => {
-    // Non-blocking initialization: lets the mobile browser complete initial render/paint first
-    const timer = setTimeout(() => {
-      void refreshData(false);
-    }, 20);
-    return () => clearTimeout(timer);
-  }, []);
+    setParticipantPage(1);
+  }, [searchQuery, selectedCategoryKey, selectedBatchKey]);
 
-  // System Metrics
-  const metrics = useMemo(() => {
-    return IdCardStore.getMetrics();
-  }, [cards, batches]);
+  // Build Mutually Exclusive Hierarchy
+  const hierarchy = useMemo(
+    () => buildIdCardFolderHierarchy(cards, guardians),
+    [cards, guardians]
+  );
 
-  // Filtered Students
-  const filteredStudents = useMemo(() => {
-    return cards.filter((item) => {
-      if (selectedBatchFilter !== 'ALL' && item.batchYear !== selectedBatchFilter) {
-        return false;
-      }
-      if (statusFilter !== 'ALL' && item.cardStatus !== statusFilter) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesName = (item.studentName || '').toLowerCase().includes(q);
-        const matchesId = (item.idNumber || item.registrationId || '').toLowerCase().includes(q);
-        const matchesContact = (item.contactNumber || '').toLowerCase().includes(q);
-        const matchesBatch = (item.batchName || item.batchYear || '').toLowerCase().includes(q);
-        if (!matchesName && !matchesId && !matchesContact && !matchesBatch) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [cards, selectedBatchFilter, statusFilter, searchQuery]);
+  const activeCategory: CategoryFolder | null = useMemo(
+    () => hierarchy.categories.find((c) => c.key === selectedCategoryKey) || null,
+    [hierarchy.categories, selectedCategoryKey]
+  );
 
-  // Handle Select All Checkboxes
-  const handleToggleSelectAll = () => {
-    if (selectedCardIds.size === filteredStudents.length) {
-      setSelectedCardIds(new Set());
-    } else {
-      setSelectedCardIds(new Set(filteredStudents.map((s) => s.registrationId)));
-    }
-  };
+  const activeBatch: BatchFolder | null = useMemo(
+    () => activeCategory?.batches.find((b) => b.batchKey === selectedBatchKey) || null,
+    [activeCategory, selectedBatchKey]
+  );
 
-  const handleToggleSelectCard = (regId: string) => {
-    const updated = new Set(selectedCardIds);
-    if (updated.has(regId)) {
-      updated.delete(regId);
-    } else {
-      updated.add(regId);
-    }
-    setSelectedCardIds(updated);
-  };
+  const activeParticipant: ParticipantFolder | null = useMemo(() => {
+    if (!selectedParticipantId) return null;
+    return (
+      hierarchy.allParticipants.find(
+        (p) => p.registrationId.toUpperCase() === selectedParticipantId.toUpperCase()
+      ) || null
+    );
+  }, [hierarchy.allParticipants, selectedParticipantId]);
 
-  // ==========================================================================
-  // ACTION: DOWNLOAD INDIVIDUAL PDF
-  // ==========================================================================
-  const handleDownloadSinglePdf = async (student: StudentIdCardRecord) => {
+  const searchResults = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    const pool = activeBatch
+      ? activeBatch.participants
+      : activeCategory
+        ? activeCategory.batches.flatMap((b) => b.participants)
+        : hierarchy.allParticipants;
+    return filterParticipantFolders(pool, searchQuery);
+  }, [searchQuery, activeBatch, activeCategory, hierarchy.allParticipants]);
+
+  // =========================================================================
+  // DOWNLOAD HANDLERS (Reusing Official CR80 Templates & A4 Print Utilities)
+  // =========================================================================
+
+  const handleDownloadStudentCard = async (participant: ParticipantFolder) => {
     try {
-      const { generateIndividualIdCardPdf } = await import('../../../utils/idCardGenerator');
-      const { pdfBlob } = await generateIndividualIdCardPdf(student);
-      const url = URL.createObjectURL(pdfBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      const safeId = (student.idNumber || student.registrationId || 'card').replace(/[^a-zA-Z0-9_-]/g, '_');
-      a.download = `Student_ID_${safeId}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const cardData = await buildStudentOfficialCardData(participant.studentCard);
+      const { pdfBlob, fileSizeBytes } = await generateOfficialCardPdf(cardData);
+      const safeId = participant.memberId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const prefix = participant.studentCard.category === 'current' ? 'Student' : 'Alumni';
+      triggerBlobDownload(pdfBlob, `${prefix}_${safeId}.pdf`);
 
-      IdCardStore.markCardGenerated(student.registrationId, {
+      IdCardStore.markCardGenerated(participant.registrationId, {
         generatedBy: currentUserEmail,
-        fileSizeBytes: pdfBlob.size,
+        fileSizeBytes,
       });
+      IdCardStore.logDownload({
+        userId: currentUserEmail,
+        userName: currentUserEmail,
+        userRole: currentUserRole,
+        downloadType: 'INDIVIDUAL_PDF',
+        batchYear: participant.batchKey,
+        registrationId: participant.memberId,
+        cardCount: 1,
+        status: 'SUCCESS',
+        details: `Downloaded ${prefix} card PDF for ${participant.participantName}`,
+      });
+      setCards(IdCardStore.getIdCards());
+      setDownloadLogs(IdCardStore.getDownloadLogs());
+      showToast('success', `Downloaded card for ${participant.participantName}`);
+    } catch (err: any) {
+      console.error('[IdCardPortal] Single card download failed:', err);
+      showToast('error', err?.message || 'Failed to generate card PDF.');
+    }
+  };
+
+  const handleDownloadGuardianCard = async (
+    participant: ParticipantFolder,
+    guardian: GuardianBookingRecord
+  ) => {
+    try {
+      const cardData = await buildGuardianOfficialCardData(participant.studentCard, guardian);
+      const { pdfBlob } = await generateOfficialCardPdf(cardData);
+      const gId = resolveGuardianDisplayId(guardian);
+      const safeGid = gId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      triggerBlobDownload(pdfBlob, `Guardian_${safeGid}.pdf`);
 
       IdCardStore.logDownload({
         userId: currentUserEmail,
         userName: currentUserEmail,
         userRole: currentUserRole,
         downloadType: 'INDIVIDUAL_PDF',
-        batchYear: student.batchYear || 'N/A',
-        registrationId: student.idNumber || student.registrationId,
+        batchYear: participant.batchKey,
+        registrationId: gId,
         cardCount: 1,
         status: 'SUCCESS',
-        details: `Downloaded individual ID card for ${student.studentName || 'Student'} (${student.idNumber || 'ID'})`,
+        details: `Downloaded Guardian card PDF (${gId}) for ${guardian.guardian_name}`,
       });
-
-      refreshData();
-      showToast('success', `ID card downloaded for ${student.studentName}`);
-    } catch (err) {
-      console.error('[IdCard] Download single failed:', err);
-      showToast('error', 'Failed to generate ID card PDF.');
+      setDownloadLogs(IdCardStore.getDownloadLogs());
+      showToast('success', `Downloaded Guardian card for ${guardian.guardian_name}`);
+    } catch (err: any) {
+      console.error('[IdCardPortal] Guardian card download failed:', err);
+      showToast('error', err?.message || 'Failed to generate Guardian card PDF.');
     }
   };
 
-  // ==========================================================================
-  // ACTION: DOWNLOAD BATCH COMBINED A4 PDF
-  // ==========================================================================
-  const handleDownloadBatchCombinedPdf = async (batchYear: string) => {
-    const batchCards = cards.filter((c) => c.batchYear === batchYear);
-    if (batchCards.length === 0) {
-      showToast('error', `No eligible students found in Batch ${batchYear}`);
-      return;
-    }
-
+  const handleDownloadParticipantBundle = async (participant: ParticipantFolder) => {
     try {
-      setIsProcessingBulk(true);
-      setBulkProgress({
-        percent: 30,
+      setIsExporting(true);
+      setExportProgress({
+        percent: 25,
         processed: 0,
-        total: batchCards.length,
-        currentTask: `Formatting Batch ${batchYear} cards into A4 print sheets...`,
+        total: participant.totalCardsInFolder,
+        label: `Packaging ${participant.participantName}'s cards...`,
       });
+      const result = await exportParticipantBundleZip(participant);
+      triggerBlobDownload(result.blob, result.filename);
 
-      const { generateBatchCombinedA4Pdf } = await import('../../../utils/idCardGenerator');
-      const { pdfBlob, totalPages } = await generateBatchCombinedA4Pdf(
-        batchCards,
-        batchYear
-      );
-
-      const url = URL.createObjectURL(pdfBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Batch_${batchYear}_All_Cards_PrintDeck.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      // Mark all batch cards as generated
-      for (const card of batchCards) {
-        IdCardStore.markCardGenerated(card.registrationId, {
-          generatedBy: currentUserEmail,
-        });
-      }
-
-      IdCardStore.logDownload({
-        userId: currentUserEmail,
-        userName: currentUserEmail,
-        userRole: currentUserRole,
-        downloadType: 'BATCH_COMBINED_PDF',
-        batchYear,
-        cardCount: batchCards.length,
-        status: 'SUCCESS',
-        details: `Generated A4 print deck (${totalPages} pages, ${batchCards.length} cards)`,
+      IdCardStore.markCardGenerated(participant.registrationId, {
+        generatedBy: currentUserEmail,
+        fileSizeBytes: result.blob.size,
       });
-
-      refreshData();
-      showToast('success', `Batch ${batchYear} combined A4 print PDF generated!`);
-    } catch (err) {
-      console.error('[IdCard] Combined PDF failed:', err);
-      showToast('error', 'Failed to compile batch print PDF.');
-    } finally {
-      setIsProcessingBulk(false);
-      setBulkProgress({ percent: 0, processed: 0, total: 0, currentTask: '' });
-    }
-  };
-
-  // ==========================================================================
-  // ACTION: DOWNLOAD YEAR-WISE ZIP
-  // ==========================================================================
-  const handleDownloadBatchZip = async (batchYear: string) => {
-    const batchCards = cards.filter((c) => c.batchYear === batchYear);
-    if (batchCards.length === 0) {
-      showToast('error', `No eligible students found in Batch ${batchYear}`);
-      return;
-    }
-
-    try {
-      setIsProcessingBulk(true);
-      setBulkProgress({
-        percent: 10,
-        processed: 0,
-        total: batchCards.length,
-        currentTask: `Generating individual PDFs for Batch ${batchYear}...`,
-      });
-
-      const { generateBatchZipArchive } = await import('../../../utils/idCardGenerator');
-      const zipBlob = await generateBatchZipArchive(
-        batchYear,
-        batchCards,
-        (processed, total, percent) => {
-          setBulkProgress({
-            percent,
-            processed,
-            total,
-            currentTask: `Archiving student ${processed} of ${total} into Batch_${batchYear}.zip...`,
-          });
-        }
-      );
-
-      const url = URL.createObjectURL(zipBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Batch_${batchYear}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      // Mark cards as generated
-      for (const card of batchCards) {
-        IdCardStore.markCardGenerated(card.registrationId, {
-          generatedBy: currentUserEmail,
-        });
-      }
-
       IdCardStore.logDownload({
         userId: currentUserEmail,
         userName: currentUserEmail,
         userRole: currentUserRole,
         downloadType: 'BATCH_ZIP',
-        batchYear,
-        cardCount: batchCards.length,
-        status: 'SUCCESS',
-        details: `Downloaded Batch_${batchYear}.zip (${batchCards.length} cards + combined PDF)`,
+        batchYear: participant.batchKey,
+        registrationId: participant.memberId,
+        cardCount: result.exportedCount,
+        status: result.failedCards.length > 0 ? 'FAILED' : 'SUCCESS',
+        details: `Downloaded participant bundle (${result.exportedCount} cards)${
+          result.failedCards.length > 0 ? ` — Failed: ${result.failedCards.join(', ')}` : ''
+        }`,
       });
+      setCards(IdCardStore.getIdCards());
+      setDownloadLogs(IdCardStore.getDownloadLogs());
 
-      refreshData();
-      showToast('success', `Batch_${batchYear}.zip downloaded successfully!`);
-    } catch (err) {
-      console.error('[IdCard] Batch ZIP failed:', err);
-      showToast('error', 'Failed to generate Batch ZIP archive.');
+      if (result.failedCards.length > 0) {
+        showToast('error', `Exported ${result.exportedCount} cards, ${result.failedCards.length} failed.`);
+      } else {
+        showToast('success', `Downloaded ${result.exportedCount} cards in ${result.filename}`);
+      }
+    } catch (err: any) {
+      console.error('[IdCardPortal] Bundle ZIP failed:', err);
+      showToast('error', err?.message || 'Failed to create participant ZIP bundle.');
     } finally {
-      setIsProcessingBulk(false);
-      setBulkProgress({ percent: 0, processed: 0, total: 0, currentTask: '' });
+      setIsExporting(false);
+      setExportProgress({ percent: 0, processed: 0, total: 0, label: '' });
     }
   };
 
-  // ==========================================================================
-  // ACTION: ONE-CLICK BULK DOWNLOAD OF ALL CARDS (10,000+ Students Resilience)
-  // ==========================================================================
-  const handleDownloadAllCardsBulkZip = async () => {
-    const grouped = IdCardStore.getCardsByBatch();
-    const batchCount = Object.keys(grouped).length;
-    const totalStudents = cards.length;
-
-    if (totalStudents === 0) {
-      showToast('error', 'No eligible student records available for export.');
+  const handleDownloadBatchZip = async (batch: BatchFolder) => {
+    if (batch.totalParticipants === 0) {
+      showToast('error', `No participants in ${batch.batchLabel}.`);
       return;
     }
-
     try {
-      setIsProcessingBulk(true);
-      setBulkProgress({
+      setIsExporting(true);
+      setExportProgress({
         percent: 5,
         processed: 0,
-        total: totalStudents,
-        currentTask: `Initializing bulk packaging engine for ${batchCount} graduation batches (${totalStudents} students)...`,
+        total: batch.totalParticipants,
+        label: `Preparing ${batch.batchLabel} ZIP...`,
       });
-
-      // Create persistent job
-      const job = IdCardStore.createDownloadJob({
-        requestedById: currentUserEmail,
-        requestedByName: currentUserEmail,
-        jobType: 'ALL_CARDS_BULK_ZIP',
-        totalCards: totalStudents,
-        archiveFilename: 'Police_Lines_All_Student_ID_Cards.zip',
-      });
-
-      const { generateAllBatchesBulkZip } = await import('../../../utils/idCardGenerator');
-      const zipBlob = await generateAllBatchesBulkZip(
-        grouped,
-        (processedBatches, totalBatches, percent) => {
-          setBulkProgress({
-            percent,
-            processed: processedBatches,
-            total: totalBatches,
-            currentTask: `Compiling year folders: processed ${processedBatches} of ${totalBatches} batches...`,
-          });
-          IdCardStore.updateJobProgress(job.id, processedBatches, percent, 'PROCESSING');
-        }
-      );
-
-      const url = URL.createObjectURL(zipBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'Police_Lines_All_Student_ID_Cards.zip';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-
-      IdCardStore.updateJobProgress(
-        job.id,
-        totalStudents,
-        100,
-        'COMPLETED',
-        url
-      );
-
-      // Mark all cards generated
-      for (const card of cards) {
-        IdCardStore.markCardGenerated(card.registrationId, {
-          generatedBy: currentUserEmail,
+      const result = await exportBatchZip(batch, (processed, total, percent) => {
+        setExportProgress({
+          percent,
+          processed,
+          total,
+          label: `Archiving ${batch.batchLabel}: ${processed} / ${total} participants...`,
         });
-      }
+      });
+      triggerBlobDownload(result.blob, result.filename);
 
+      for (const p of batch.participants) {
+        IdCardStore.markCardGenerated(p.registrationId, { generatedBy: currentUserEmail });
+      }
+      IdCardStore.logDownload({
+        userId: currentUserEmail,
+        userName: currentUserEmail,
+        userRole: currentUserRole,
+        downloadType: 'BATCH_ZIP',
+        batchYear: batch.batchKey,
+        cardCount: result.exportedCount,
+        status: result.failedCards.length > 0 ? 'FAILED' : 'SUCCESS',
+        details: `Downloaded ${result.filename} (${result.exportedCount} cards)`,
+      });
+      setCards(IdCardStore.getIdCards());
+      setDownloadLogs(IdCardStore.getDownloadLogs());
+
+      if (result.failedCards.length > 0) {
+        showToast('error', `Downloaded ZIP with ${result.failedCards.length} failed cards.`);
+      } else {
+        showToast('success', `Downloaded ${result.filename} (${result.exportedCount} cards)`);
+      }
+    } catch (err: any) {
+      console.error('[IdCardPortal] Batch ZIP failed:', err);
+      showToast('error', err?.message || 'Failed to export Batch ZIP.');
+    } finally {
+      setIsExporting(false);
+      setExportProgress({ percent: 0, processed: 0, total: 0, label: '' });
+    }
+  };
+
+  const handleDownloadBatchA4Pdf = async (batch: BatchFolder) => {
+    if (batch.totalParticipants === 0) {
+      showToast('error', `No participants in ${batch.batchLabel}.`);
+      return;
+    }
+    try {
+      setIsExporting(true);
+      setExportProgress({
+        percent: 30,
+        processed: 0,
+        total: batch.totalParticipants,
+        label: `Building A4 print deck for ${batch.batchLabel}...`,
+      });
+      const { pdfBlob, totalPages } = await generateBatchCombinedA4Pdf(
+        batch.participants.map((p) => p.studentCard),
+        batch.batchKey
+      );
+      const filename = `Batch_${batch.batchKey}_A4_PrintDeck.pdf`;
+      triggerBlobDownload(pdfBlob, filename);
+
+      for (const p of batch.participants) {
+        IdCardStore.markCardGenerated(p.registrationId, { generatedBy: currentUserEmail });
+      }
+      IdCardStore.logDownload({
+        userId: currentUserEmail,
+        userName: currentUserEmail,
+        userRole: currentUserRole,
+        downloadType: 'BATCH_COMBINED_PDF',
+        batchYear: batch.batchKey,
+        cardCount: batch.totalParticipants,
+        status: 'SUCCESS',
+        details: `Generated A4 print deck (${totalPages} pages, ${batch.totalParticipants} student/alumni cards)`,
+      });
+      setCards(IdCardStore.getIdCards());
+      setDownloadLogs(IdCardStore.getDownloadLogs());
+      showToast('success', `A4 Print PDF ready (${totalPages} pages)`);
+    } catch (err: any) {
+      console.error('[IdCardPortal] A4 Print PDF failed:', err);
+      showToast('error', err?.message || 'Failed to generate A4 Print PDF.');
+    } finally {
+      setIsExporting(false);
+      setExportProgress({ percent: 0, processed: 0, total: 0, label: '' });
+    }
+  };
+
+  const handleDownloadCategoryZip = async (category: CategoryFolder) => {
+    if (category.totalParticipants === 0) {
+      showToast('error', `No participants in "${category.title}".`);
+      return;
+    }
+    try {
+      setIsExporting(true);
+      setExportProgress({
+        percent: 5,
+        processed: 0,
+        total: category.totalParticipants,
+        label: `Preparing ${category.title} ZIP...`,
+      });
+      const result = await exportCategoryZip(category, (processed, total, percent) => {
+        setExportProgress({
+          percent,
+          processed,
+          total,
+          label: `Archiving ${category.title}: ${processed} / ${total} participants...`,
+        });
+      });
+      triggerBlobDownload(result.blob, result.filename);
+
+      for (const b of category.batches) {
+        for (const p of b.participants) {
+          IdCardStore.markCardGenerated(p.registrationId, { generatedBy: currentUserEmail });
+        }
+      }
       IdCardStore.logDownload({
         userId: currentUserEmail,
         userName: currentUserEmail,
         userRole: currentUserRole,
         downloadType: 'ALL_CARDS_BULK_ZIP',
-        batchYear: 'ALL',
-        cardCount: totalStudents,
-        status: 'SUCCESS',
-        details: `Downloaded complete collection: ${batchCount} year folders, ${totalStudents} cards`,
+        batchYear: category.key,
+        cardCount: result.exportedCount,
+        status: result.failedCards.length > 0 ? 'FAILED' : 'SUCCESS',
+        details: `Exported ${result.filename} (${result.exportedCount} cards across ${category.batches.length} batches)`,
       });
+      setCards(IdCardStore.getIdCards());
+      setDownloadLogs(IdCardStore.getDownloadLogs());
 
-      refreshData();
-      showToast('success', 'Complete ID card collection archive downloaded successfully!');
-    } catch (err) {
-      console.error('[IdCard] Bulk all download failed:', err);
-      showToast('error', 'Failed to compile bulk ID card archive.');
-    } finally {
-      setIsProcessingBulk(false);
-      setBulkProgress({ percent: 0, processed: 0, total: 0, currentTask: '' });
-    }
-  };
-
-  // ==========================================================================
-  // ACTION: BULK GENERATE SELECTED CARDS
-  // ==========================================================================
-  const handleGenerateSelectedCards = async () => {
-    if (selectedCardIds.size === 0) {
-      showToast('info', 'Please select at least one student card to generate.');
-      return;
-    }
-
-    const selectedList = cards.filter((c) => selectedCardIds.has(c.registrationId));
-
-    try {
-      setIsProcessingBulk(true);
-      const { generateIndividualIdCardPdf } = await import('../../../utils/idCardGenerator');
-      for (let i = 0; i < selectedList.length; i++) {
-        const student = selectedList[i];
-        setBulkProgress({
-          percent: Math.round(((i + 1) / selectedList.length) * 100),
-          processed: i + 1,
-          total: selectedList.length,
-          currentTask: `Generating card for ${student.studentName} (${i + 1}/${selectedList.length})...`,
-        });
-
-        const { pdfDataUri, fileSizeBytes } = await generateIndividualIdCardPdf(student);
-        IdCardStore.markCardGenerated(student.registrationId, {
-          pdfDataUri,
-          generatedBy: currentUserEmail,
-          fileSizeBytes,
-        });
+      if (result.failedCards.length > 0) {
+        showToast('error', `Exported ${result.exportedCount} cards, ${result.failedCards.length} failed.`);
+      } else {
+        showToast('success', `Downloaded ${result.filename} (${result.exportedCount} cards)`);
       }
-
-      refreshData();
-      setSelectedCardIds(new Set());
-      showToast('success', `Successfully generated ${selectedList.length} ID cards!`);
-    } catch (err) {
-      console.error('[IdCard] Batch generation failed:', err);
-      showToast('error', 'Error occurred during ID card batch generation.');
+    } catch (err: any) {
+      console.error('[IdCardPortal] Category ZIP failed:', err);
+      showToast('error', err?.message || 'Failed to export Category ZIP.');
     } finally {
-      setIsProcessingBulk(false);
-      setBulkProgress({ percent: 0, processed: 0, total: 0, currentTask: '' });
+      setIsExporting(false);
+      setExportProgress({ percent: 0, processed: 0, total: 0, label: '' });
     }
   };
 
-  // ==========================================================================
-  // SUPER ADMIN: STAFF MANAGEMENT ACTIONS
-  // ==========================================================================
-  const handleCreateStaff = (e: React.SyntheticEvent) => {
-    e.preventDefault();
-    if (!newStaffForm.fullName || !newStaffForm.username || !newStaffForm.email) {
-      showToast('error', 'Please fill in all mandatory staff fields.');
-      return;
-    }
-
-    try {
-      IdCardStore.createStaffAccount({
-        fullName: newStaffForm.fullName,
-        username: newStaffForm.username,
-        email: newStaffForm.email,
-        role: newStaffForm.role,
-        assignedBatchYears: newStaffForm.assignedBatches
-          ? newStaffForm.assignedBatches.split(',').map((s) => s.trim())
-          : [],
-        createdBy: currentUserEmail,
-      });
-
-      refreshData();
-      setShowCreateStaffModal(false);
-      setNewStaffForm({
-        fullName: '',
-        username: '',
-        email: '',
-        role: 'ID_CARD_STAFF',
-        assignedBatches: '',
-      });
-      showToast('success', 'Staff account created. Account is pending approval.');
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to create staff account.');
-    }
+  const navigateRoot = () => {
+    setSelectedCategoryKey(null);
+    setSelectedBatchKey(null);
+    setSelectedParticipantId(null);
   };
 
-  const handleUpdateStaffStatus = (
-    staffId: string,
-    status: IdCardStaffAccount['status']
-  ) => {
-    try {
-      IdCardStore.updateStaffStatus(staffId, status, currentUserEmail);
-      refreshData();
-      showToast('success', `Staff account status updated to ${status}.`);
-    } catch (err: any) {
-      showToast('error', err.message || 'Failed to update staff status.');
-    }
+  const navigateToCategory = (key: IdCardCategoryKey) => {
+    setSelectedCategoryKey(key);
+    setSelectedBatchKey(null);
+    setSelectedParticipantId(null);
   };
 
-  const handleDeleteStaff = (staffId: string) => {
-    if (!window.confirm('Are you sure you want to permanently delete this staff account?')) {
-      return;
-    }
-    IdCardStore.deleteStaffAccount(staffId);
-    refreshData();
-    showToast('success', 'Staff account removed.');
+  const navigateToBatch = (categoryKey: IdCardCategoryKey, batchKey: string) => {
+    setSelectedCategoryKey(categoryKey);
+    setSelectedBatchKey(batchKey);
+    setSelectedParticipantId(null);
+  };
+
+  const navigateToParticipant = (p: ParticipantFolder) => {
+    setSelectedCategoryKey(p.categoryKey);
+    setSelectedBatchKey(p.batchKey);
+    setSelectedParticipantId(p.registrationId);
+  };
+
+  const categoryIcon = (key: IdCardCategoryKey) => {
+    if (key === 'student_only') return <GraduationCap className="w-5 h-5 text-sky-600" />;
+    if (key === 'alumni_only') return <UserCheck className="w-5 h-5 text-rose-600" />;
+    return <Users className="w-5 h-5 text-emerald-600" />;
   };
 
   return (
     <div className="space-y-6">
-      {/* Toast Alert */}
-      {toastMessage && (
-        <div
-          className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 text-sm font-semibold transition-all ${
-            toastMessage.type === 'success'
-              ? 'bg-emerald-600 text-white'
-              : toastMessage.type === 'error'
-              ? 'bg-rose-600 text-white'
-              : 'bg-blue-600 text-white'
-          }`}
-        >
-          {toastMessage.type === 'success' && <CheckCircle2 className="w-5 h-5" />}
-          {toastMessage.type === 'error' && <AlertTriangle className="w-5 h-5" />}
-          {toastMessage.type === 'info' && <AlertCircle className="w-5 h-5" />}
-          <span>{toastMessage.text}</span>
-        </div>
-      )}
-
-      {/* Bulk Processing Progress Banner */}
-      {isProcessingBulk && (
-        <div className="p-5 rounded-2xl bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-950 border border-indigo-500/40 shadow-xl space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <RefreshCw className="w-5 h-5 text-indigo-400 animate-spin" />
-              <h4 className="text-sm font-bold text-white">
-                Bulk Packaging &amp; PDF Processing in Progress...
-              </h4>
-            </div>
-            <span className="text-sm font-extrabold text-indigo-300">
-              {bulkProgress.percent}%
-            </span>
-          </div>
-          <p className="text-xs text-slate-300">{bulkProgress.currentTask}</p>
-          <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-emerald-500 via-teal-400 to-indigo-500 transition-all duration-300"
-              style={{ width: `${bulkProgress.percent}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Header & Prominent Bulk Download Action */}
-      <div className="p-6 rounded-3xl bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900 border border-slate-800 shadow-2xl flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+      {/* Header Bar */}
+      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="p-2.5 rounded-xl bg-gradient-to-br from-amber-500 to-amber-700 text-slate-950 shadow-lg shadow-amber-500/20">
-              <CreditCard className="w-6 h-6" />
+            <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700">
+              <CreditCard className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl font-extrabold text-white">
-                Student ID Card Management System
+              <h2 className="text-lg font-black text-slate-900">
+                ID Card Folder &amp; Export Manager
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Official Campus Signature CR80 Template (54 × 86 mm) • Year-Wise Folders • Bulk Packaging
+              <p className="text-xs text-slate-500">
+                Organized by category, graduation batch, and individual participant folders (CR80 &amp; A4 Print)
               </p>
             </div>
           </div>
         </div>
 
-        {/* Global Action Buttons */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => void refreshData(true)}
-            className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
+            type="button"
+            onClick={() => void syncFromDatabase(true)}
+            disabled={isSyncing}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold cursor-pointer transition-colors"
           >
-            <RefreshCw className="w-4 h-4" />
-            Sync Database
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'Syncing...' : 'Sync from Supabase'}</span>
           </button>
 
           <button
-            onClick={handleDownloadAllCardsBulkZip}
-            disabled={isProcessingBulk || cards.length === 0}
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 hover:from-amber-600 hover:to-yellow-600 text-slate-950 font-extrabold text-xs shadow-xl shadow-amber-500/20 flex items-center gap-2 transition disabled:opacity-50"
+            type="button"
+            onClick={() => setShowHistoryModal(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-colors"
           >
-            <Archive className="w-4 h-4" />
-            DOWNLOAD ALL ID CARDS (ZIP)
+            <History className="w-3.5 h-3.5" />
+            <span>Export Logs ({downloadLogs.length})</span>
           </button>
         </div>
       </div>
 
-      {/* Navigation Sub-Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-slate-800 scrollbar-none text-xs font-semibold">
-        {[
-          { id: 'dashboard', label: 'Dashboard', icon: Layers },
-          { id: 'allStudents', label: 'All Students', icon: Users },
-          { id: 'generate', label: 'Card Generation', icon: CreditCard },
-          { id: 'yearFolders', label: 'Year-wise Folders', icon: FolderArchive },
-          { id: 'gallery', label: 'Card Gallery', icon: Eye },
-          { id: 'combinedPdf', label: 'Combined A4 Print', icon: Printer },
-          { id: 'bulkDownload', label: 'Bulk Download', icon: Download },
-          ...(isSuperAdmin
-            ? [{ id: 'staffManagement', label: 'Staff Management', icon: ShieldCheck }]
-            : []),
-          ...(isSuperAdmin
-            ? [{ id: 'downloadHistory', label: 'Download History', icon: History }]
-            : []),
-          { id: 'settings', label: 'Settings', icon: Settings },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`px-4 py-2.5 rounded-xl flex items-center gap-2 whitespace-nowrap transition ${
-                isActive
-                  ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20'
-                  : 'bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* ==================================================================== */}
-      {/* 1. DASHBOARD TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'dashboard' && (
-        <div className="space-y-6">
-          {/* Top Metrics Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            {[
-              {
-                label: 'Total Registered',
-                val: metrics.totalEligible,
-                color: 'text-indigo-400',
-                bg: 'bg-indigo-500/10 border-indigo-500/20',
-              },
-              {
-                label: 'Eligible (Paid)',
-                val: metrics.totalEligible,
-                color: 'text-emerald-400',
-                bg: 'bg-emerald-500/10 border-emerald-500/20',
-              },
-              {
-                label: 'Generated Cards',
-                val: metrics.totalGenerated,
-                color: 'text-teal-400',
-                bg: 'bg-teal-500/10 border-teal-500/20',
-              },
-              {
-                label: 'Pending Cards',
-                val: metrics.totalPending,
-                color: 'text-amber-400',
-                bg: 'bg-amber-500/10 border-amber-500/20',
-              },
-              {
-                label: 'Batches / Years',
-                val: metrics.totalBatches,
-                color: 'text-sky-400',
-                bg: 'bg-sky-500/10 border-sky-500/20',
-              },
-              {
-                label: 'Flagged Review',
-                val: metrics.totalFlagged,
-                color: 'text-rose-400',
-                bg: 'bg-rose-500/10 border-rose-500/20',
-              },
-            ].map((stat, i) => (
-              <div
-                key={i}
-                className={`p-4 rounded-2xl border ${stat.bg} flex flex-col justify-between`}
-              >
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                  {stat.label}
-                </span>
-                <span className={`text-2xl font-black ${stat.color} mt-2`}>
-                  {stat.val}
-                </span>
-              </div>
-            ))}
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+            toast.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : toast.type === 'error'
+                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                : 'bg-sky-50 border-sky-300 text-sky-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>{toast.text}</span>
           </div>
+          <button type="button" onClick={() => setToast(null)} className="cursor-pointer">
+            <X className="w-4 h-4 opacity-60 hover:opacity-100" />
+          </button>
+        </div>
+      )}
 
-          {/* Year-Wise Batches Summary Table */}
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">
-                  Graduation Year / Batch Summary
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Live database breakdown by passing year with folder actions
-                </p>
-              </div>
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300">
-                {batches.length} Batches Active
-              </span>
-            </div>
+      {/* Database Error State */}
+      {loadError && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void syncFromDatabase(true)}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
-            {/* Desktop Batch Table */}
-            <div className="hidden sm:block overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px] tracking-wider">
-                    <th className="py-3 px-4">Batch / Year</th>
-                    <th className="py-3 px-4 text-center">Total Students</th>
-                    <th className="py-3 px-4 text-center">Generated Cards</th>
-                    <th className="py-3 px-4 text-center">Pending</th>
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-right">Quick Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 font-medium">
-                  {paginate(batches, batchPage, batchPageSize).map((batch) => {
-                    const isAllGenerated =
-                      batch.totalGeneratedCards === batch.totalEligibleStudents &&
-                      batch.totalEligibleStudents > 0;
-                    return (
-                      <tr key={batch.batchYear} className="hover:bg-slate-800/40 transition">
-                        <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
-                          <FolderArchive className="w-4 h-4 text-amber-400" />
-                          <span>Batch {batch.batchYear}</span>
-                        </td>
-                        <td className="py-3.5 px-4 text-center text-slate-300 font-semibold">
-                          {batch.totalEligibleStudents}
-                        </td>
-                        <td className="py-3.5 px-4 text-center text-emerald-400 font-bold">
-                          {batch.totalGeneratedCards}
-                        </td>
-                        <td className="py-3.5 px-4 text-center text-amber-400 font-semibold">
-                          {batch.totalPendingCards}
-                        </td>
-                        <td className="py-3.5 px-4 text-center">
-                          {isAllGenerated ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                              READY
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                              PENDING
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              onClick={() => {
-                                setSelectedBatchFilter(batch.batchYear);
-                                setActiveTab('allStudents');
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold transition"
-                            >
-                              View Students
-                            </button>
-                            <button
-                              onClick={() => handleDownloadBatchCombinedPdf(batch.batchYear)}
-                              className="px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold transition flex items-center gap-1"
-                              title="Download All Cards as Combined A4 PDF"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              A4 PDF
-                            </button>
-                            <button
-                              onClick={() => handleDownloadBatchZip(batch.batchYear)}
-                              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold transition flex items-center gap-1"
-                              title="Download Batch ZIP Folder"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              ZIP
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Batch Cards */}
-            <div className="sm:hidden space-y-3">
-              {paginate(batches, batchPage, batchPageSize).map((batch) => {
-                const isAllGenerated =
-                  batch.totalGeneratedCards === batch.totalEligibleStudents &&
-                  batch.totalEligibleStudents > 0;
-                return (
-                  <div key={batch.batchYear} className="rounded-xl bg-slate-800/60 border border-slate-700 p-3.5 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <FolderArchive className="w-4 h-4 text-amber-400" />
-                        <span className="font-bold text-white text-sm">Batch {batch.batchYear}</span>
-                      </div>
-                      {isAllGenerated ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">READY</span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">PENDING</span>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                      <div className="bg-slate-900/60 rounded-lg p-2">
-                        <p className="text-slate-400 text-[10px] uppercase tracking-wider">Total</p>
-                        <p className="text-slate-200 font-bold">{batch.totalEligibleStudents}</p>
-                      </div>
-                      <div className="bg-slate-900/60 rounded-lg p-2">
-                        <p className="text-slate-400 text-[10px] uppercase tracking-wider">Generated</p>
-                        <p className="text-emerald-400 font-bold">{batch.totalGeneratedCards}</p>
-                      </div>
-                      <div className="bg-slate-900/60 rounded-lg p-2">
-                        <p className="text-slate-400 text-[10px] uppercase tracking-wider">Pending</p>
-                        <p className="text-amber-400 font-bold">{batch.totalPendingCards}</p>
-                      </div>
-                    </div>
-                    <div className="flex gap-2 pt-1">
-                      <button
-                        onClick={() => { setSelectedBatchFilter(batch.batchYear); setActiveTab('allStudents'); }}
-                        className="flex-1 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold transition min-h-[44px]"
-                      >
-                        View Students
-                      </button>
-                      <button
-                        onClick={() => handleDownloadBatchCombinedPdf(batch.batchYear)}
-                        className="flex-1 py-2.5 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 text-xs font-semibold transition flex items-center justify-center gap-1 min-h-[44px]"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        A4 PDF
-                      </button>
-                      <button
-                        onClick={() => handleDownloadBatchZip(batch.batchYear)}
-                        className="flex-1 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold transition flex items-center justify-center gap-1 min-h-[44px]"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        ZIP
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Batches Global Pagination */}
-            <GlobalPagination
-              variant="dark"
-              currentPage={batchPage}
-              totalRecords={batches.length}
-              pageSize={batchPageSize}
-              onPageChange={setBatchPage}
-              onPageSizeChange={setBatchPageSize}
+      {/* Bulk Export Progress Bar */}
+      {isExporting && (
+        <div className="bg-slate-900 text-white rounded-2xl p-4 border border-slate-800 space-y-2">
+          <div className="flex items-center justify-between text-xs font-bold">
+            <span>{exportProgress.label}</span>
+            <span className="font-mono text-emerald-400">{exportProgress.percent}%</span>
+          </div>
+          <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full bg-emerald-500 transition-all duration-200"
+              style={{ width: `${exportProgress.percent}%` }}
             />
           </div>
         </div>
       )}
 
-      {/* ==================================================================== */}
-      {/* 2. ALL STUDENTS DIRECTORY TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'allStudents' && (
-        <div className="space-y-4">
-          {/* Search & Filter Toolbar */}
-          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
-            <div className="relative w-full md:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search student name, ID, mobile..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-400 text-xs focus:outline-none focus:border-amber-400"
-              />
-            </div>
+      {/* 4 Summary Metrics Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <span className="text-[11px] font-bold uppercase text-slate-500 block">
+            Eligible Registrants
+          </span>
+          <span className="text-2xl font-black text-slate-900 mt-1 block">
+            {hierarchy.metrics.totalParticipants}
+          </span>
+          <span className="text-[10px] text-slate-400">Paid &amp; Approved</span>
+        </div>
 
-            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-              {/* Batch Filter */}
-              <select
-                value={selectedBatchFilter}
-                onChange={(e) => setSelectedBatchFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs focus:outline-none"
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <span className="text-[11px] font-bold uppercase text-slate-500 block">
+            Total Cards (incl. Guardians)
+          </span>
+          <span className="text-2xl font-black text-indigo-700 mt-1 block">
+            {hierarchy.metrics.totalCards}
+          </span>
+          <span className="text-[10px] text-slate-400">Student + Alumni + Guardian</span>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <span className="text-[11px] font-bold uppercase text-slate-500 block">
+            Generated Cards
+          </span>
+          <span className="text-2xl font-black text-emerald-700 mt-1 block">
+            {hierarchy.metrics.generatedCards}
+          </span>
+          <span className="text-[10px] text-emerald-600">Exported / Printed</span>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+          <span className="text-[11px] font-bold uppercase text-slate-500 block">
+            Pending Cards
+          </span>
+          <span className="text-2xl font-black text-amber-700 mt-1 block">
+            {hierarchy.metrics.pendingCards}
+          </span>
+          <span className="text-[10px] text-amber-600">Awaiting First Export</span>
+        </div>
+      </div>
+
+      {/* Breadcrumb Navigation & Search Bar */}
+      <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <nav aria-label="Folder Breadcrumb" className="flex items-center gap-1.5 flex-wrap text-xs font-bold">
+          <button
+            type="button"
+            onClick={navigateRoot}
+            className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+              !activeCategory
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            All Categories
+          </button>
+
+          {activeCategory && (
+            <>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => navigateToCategory(activeCategory.key)}
+                className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                  !activeBatch
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
               >
-                <option value="ALL">All Batches / Years</option>
-                {batches.map((b) => (
-                  <option key={b.batchYear} value={b.batchYear}>
-                    Batch {b.batchYear} ({b.totalEligibleStudents})
-                  </option>
-                ))}
-              </select>
+                {activeCategory.title}
+              </button>
+            </>
+          )}
 
-              {/* Status Filter */}
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs focus:outline-none"
+          {activeBatch && (
+            <>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => navigateToBatch(activeBatch.categoryKey, activeBatch.batchKey)}
+                className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                  !activeParticipant
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
               >
-                <option value="ALL">All Card Statuses</option>
-                <option value="ELIGIBLE">Eligible (Pending)</option>
-                <option value="GENERATED">Generated</option>
-                <option value="FLAGGED_REVIEW">Flagged for Review</option>
-              </select>
+                {activeBatch.batchLabel}
+              </button>
+            </>
+          )}
 
-              {/* Bulk Selected Generate Button */}
-              {selectedCardIds.size > 0 && (
-                <button
-                  onClick={handleGenerateSelectedCards}
-                  disabled={isProcessingBulk}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  Generate ({selectedCardIds.size})
-                </button>
-              )}
-            </div>
+          {activeParticipant && (
+            <>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-mono">
+                {activeParticipant.participantName} ({activeParticipant.memberId})
+              </span>
+            </>
+          )}
+        </nav>
+
+        <div className="relative w-full lg:w-80">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search name, Member ID, or Guardian Token..."
+            className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-300 text-xs focus:border-emerald-500 focus:outline-hidden bg-white"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Loading State */}
+      {isLoading ? (
+        <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center text-xs text-slate-500">
+          <RefreshCw className="w-6 h-6 animate-spin mx-auto text-emerald-600 mb-2" />
+          Loading ID Card folders from Supabase...
+        </div>
+      ) : searchQuery.trim() ? (
+        /* Search Results View */
+        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-black text-slate-900">
+              Search Results ({searchResults.length})
+            </h3>
           </div>
 
-          {/* Student Table */}
-
-          {/* Desktop Student Table */}
-          <div className="hidden sm:block p-4 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px] tracking-wider">
-                  <th className="py-3 px-3 w-8">
-                    <input
-                      type="checkbox"
-                      checked={
-                        selectedCardIds.size === filteredStudents.length &&
-                        filteredStudents.length > 0
-                      }
-                      onChange={handleToggleSelectAll}
-                      className="rounded border-slate-700 text-amber-500 focus:ring-0"
-                    />
-                  </th>
-                  <th className="py-3 px-3">Student Photo</th>
-                  <th className="py-3 px-3">Student Name</th>
-                  <th className="py-3 px-3">Registration ID</th>
-                  <th className="py-3 px-3">Batch / Passing Year</th>
-                  <th className="py-3 px-3">Contact</th>
-                  <th className="py-3 px-3 text-center">Card Status</th>
-                  <th className="py-3 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 font-medium">
-                {filteredStudents.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
-                      No matching student registrations found.
-                    </td>
-                  </tr>
-                ) : (
-                  paginate(filteredStudents, studentPage, studentPageSize).map((student) => (
-                    <tr key={student.id} className="hover:bg-slate-800/40 transition">
-                      <td className="py-3 px-3">
-                        <input
-                          type="checkbox"
-                          checked={selectedCardIds.has(student.registrationId)}
-                          onChange={() => handleToggleSelectCard(student.registrationId)}
-                          className="rounded border-slate-700 text-amber-500 focus:ring-0"
-                        />
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-800 border border-slate-700 flex items-center justify-center">
-                          {student.photoUrl ? (
-                            <img
-                              src={student.photoUrl}
-                              alt={student.studentName}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Users className="w-5 h-5 text-slate-500" />
+          {searchResults.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-200">
+              No participant or guardian folders matched &ldquo;{searchQuery}&rdquo;.
+            </div>
+          ) : (
+            <>
+              <div className="divide-y divide-slate-100">
+                {paginate(searchResults, participantPage, participantPageSize).map((p) => (
+                  <div
+                    key={p.registrationId}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Folder className="w-5 h-5 text-amber-500 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 text-sm truncate">
+                            {p.participantName}
+                          </span>
+                          <span className="font-mono text-[11px] font-bold text-emerald-700">
+                            {p.memberId}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+                            {p.batchLabel}
+                          </span>
+                          {p.guardians.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                              +{p.guardians.length} Guardian
+                            </span>
                           )}
                         </div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <p className="font-bold text-white">{student.studentName}</p>
-                        <p className="text-[10px] text-slate-400">
-                          {student.studentNameBn || student.batchName}
-                        </p>
-                      </td>
-                      <td className="py-3 px-3 font-mono font-semibold text-indigo-300">
-                        {student.idNumber}
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
-                          {student.batchYear}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-slate-300">{student.contactNumber}</td>
-                      <td className="py-3 px-3 text-center">
-                        {student.cardStatus === 'GENERATED' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                            GENERATED
-                          </span>
+                        {p.guardians.length > 0 && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            Guardians:{' '}
+                            {p.guardians
+                              .map((g) => `${g.guardian_name} (${resolveGuardianDisplayId(g)})`)
+                              .join(', ')}
+                          </p>
                         )}
-                        {student.cardStatus === 'ELIGIBLE' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                            ELIGIBLE
-                          </span>
-                        )}
-                        {student.cardStatus === 'FLAGGED_REVIEW' && (
-                          <span
-                            className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 cursor-help"
-                            title={student.reviewReason}
-                          >
-                            REVIEW REQUIRED
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setPreviewStudent(student)}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-                            title="Preview ID Card"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDownloadSinglePdf(student)}
-                            className="p-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 transition"
-                            title="Download Individual PDF"
-                          >
-                            <Download className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                    </div>
 
-          {/* Mobile Student Cards */}
-          <div className="sm:hidden space-y-3">
-            {filteredStudents.length === 0 ? (
-              <p className="py-6 text-center text-slate-400 text-xs">No matching student registrations found.</p>
-            ) : (
-              paginate(filteredStudents, studentPage, studentPageSize).map((student) => (
-                <div key={student.id} className="rounded-xl bg-slate-800/60 border border-slate-700 p-3.5 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={selectedCardIds.has(student.registrationId)}
-                      onChange={() => handleToggleSelectCard(student.registrationId)}
-                      className="rounded border-slate-700 text-amber-500 focus:ring-0 w-4 h-4 shrink-0"
-                    />
-                    <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
-                      {student.photoUrl ? (
-                        <img src={student.photoUrl} alt={student.studentName} className="w-full h-full object-cover" />
-                      ) : (
-                        <Users className="w-5 h-5 text-slate-500" />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-white text-sm truncate">{student.studentName}</p>
-                      <p className="text-[10px] text-slate-400 truncate">{student.studentNameBn || student.batchName}</p>
-                    </div>
-                    {student.cardStatus === 'GENERATED' && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">GENERATED</span>
-                    )}
-                    {student.cardStatus === 'ELIGIBLE' && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">ELIGIBLE</span>
-                    )}
-                    {student.cardStatus === 'FLAGGED_REVIEW' && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 shrink-0">REVIEW</span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-400">
-                    <div>
-                      <span className="text-[10px] uppercase tracking-wider">Reg ID</span>
-                      <p className="font-mono font-semibold text-indigo-300 truncate">{student.idNumber}</p>
-                    </div>
-                    <div>
-                      <span className="text-[10px] uppercase tracking-wider">Batch</span>
-                      <p className="text-slate-300 font-semibold">{student.batchYear}</p>
-                    </div>
-                    <div className="col-span-2">
-                      <span className="text-[10px] uppercase tracking-wider">Contact</span>
-                      <p className="text-slate-300">{student.contactNumber}</p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => navigateToParticipant(p)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer flex items-center gap-1"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>Open Folder</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          p.guardians.length > 0
+                            ? void handleDownloadParticipantBundle(p)
+                            : void handleDownloadStudentCard(p)
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{p.guardians.length > 0 ? 'Bundle ZIP' : 'Download'}</span>
+                      </button>
                     </div>
                   </div>
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      onClick={() => setPreviewStudent(student)}
-                      className="flex-1 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-1.5 min-h-[44px]"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      Preview
-                    </button>
-                    <button
-                      onClick={() => handleDownloadSinglePdf(student)}
-                      className="flex-1 py-2.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition flex items-center justify-center gap-1.5 min-h-[44px]"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Download PDF
-                    </button>
-                  </div>
-                </div>
-              ))
+                ))}
+              </div>
+              <GlobalPagination
+                currentPage={participantPage}
+                pageSize={participantPageSize}
+                totalRecords={searchResults.length}
+                onPageChange={setParticipantPage}
+                onPageSizeChange={(size) => {
+                  setParticipantPageSize(size);
+                  setParticipantPage(1);
+                }}
+              />
+            </>
+          )}
+        </div>
+      ) : activeParticipant ? (
+        /* LEVEL 4: INDIVIDUAL PARTICIPANT FOLDER */
+        <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-2xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedParticipantId(null)}
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                title="Back to Batch"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  {activeParticipant.participantName}
+                </h3>
+                <p className="text-xs text-slate-500 font-mono">
+                  {activeParticipant.memberId} • {activeParticipant.batchLabel} •{' '}
+                  {activeParticipant.totalCardsInFolder} card(s)
+                </p>
+              </div>
+            </div>
+
+            {activeParticipant.guardians.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleDownloadParticipantBundle(activeParticipant)}
+                disabled={isExporting}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-xs"
+              >
+                <Package className="w-4 h-4" />
+                <span>
+                  Download Student + Guardian Bundle ZIP ({activeParticipant.totalCardsInFolder})
+                </span>
+              </button>
             )}
           </div>
 
-          {/* Students Global Pagination */}
-          <GlobalPagination
-            variant="dark"
-            currentPage={studentPage}
-            totalRecords={filteredStudents.length}
-            pageSize={studentPageSize}
-            onPageChange={setStudentPage}
-            onPageSizeChange={setStudentPageSize}
-          />
-        </div>
-      )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Student / Alumni ID Card */}
+            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-black uppercase">
+                    {activeParticipant.studentCard.category === 'current'
+                      ? 'Student ID Card'
+                      : 'Alumni ID Card'}
+                  </span>
+                  <h4 className="font-bold text-slate-900 text-sm mt-1.5">
+                    {activeParticipant.participantName}
+                  </h4>
+                  <p className="text-xs font-mono text-emerald-700 font-bold">
+                    ID: {activeParticipant.memberId}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-500">
+                    QR Token: {activeParticipant.studentCard.qrToken}
+                  </p>
+                </div>
 
-      {/* ==================================================================== */}
-      {/* 3. CARD GENERATION TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'generate' && (
-        <div className="space-y-6">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-white">Batch &amp; Bulk Generation Hub</h3>
-            <p className="text-xs text-slate-400">
-              Generate ID cards in high-speed batches. System assigns unique cryptographic QR tokens and guarantees zero duplicate cards.
-            </p>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-              {batches.map((b) => (
-                <div
-                  key={b.batchYear}
-                  className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between"
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                    activeParticipant.studentCard.cardStatus === 'GENERATED'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
                 >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-sm font-extrabold text-white">
-                        Batch {b.batchYear}
-                      </h4>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
-                        {b.totalEligibleStudents} Cards
+                  {activeParticipant.studentCard.cardStatus}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewState({
+                      student: activeParticipant.studentCard,
+                      guardian: null,
+                      initialTab: 'student',
+                    })
+                  }
+                  className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Preview</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadStudentCard(activeParticipant)}
+                  className="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download PDF</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Associated Guardian Cards */}
+            {activeParticipant.guardians.map((g) => {
+              const gId = resolveGuardianDisplayId(g);
+              const gRel = resolveGuardianRelation(g);
+              const gPhone = resolveGuardianContact(g);
+              return (
+                <div
+                  key={g.id}
+                  className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black uppercase">
+                        Guardian / Parents Pass • {gRel}
                       </span>
-                    </div>
-                    <div className="mt-3 space-y-1 text-xs text-slate-400">
-                      <p>
-                        Generated: <strong className="text-emerald-400">{b.totalGeneratedCards}</strong>
+                      <h4 className="font-bold text-slate-900 text-sm mt-1.5">
+                        {g.guardian_name}
+                      </h4>
+                      <p className="text-xs font-mono text-indigo-700 font-bold">
+                        Guardian ID: {gId}
                       </p>
-                      <p>
-                        Pending: <strong className="text-amber-400">{b.totalPendingCards}</strong>
+                      <p className="text-[11px] font-mono text-slate-500">
+                        Guardian Token: {g.qr_token || 'N/A'} {gPhone ? `• ${gPhone}` : ''}
                       </p>
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-800 flex items-center gap-2">
+                  <div className="flex items-center gap-2 pt-2 border-t border-indigo-200/70">
                     <button
-                      onClick={() => handleDownloadBatchZip(b.batchYear)}
-                      disabled={isProcessingBulk}
-                      className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold transition flex items-center justify-center gap-1.5"
+                      type="button"
+                      onClick={() =>
+                        setPreviewState({
+                          student: activeParticipant.studentCard,
+                          guardian: g,
+                          initialTab: 'parent',
+                        })
+                      }
+                      className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Preview</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadGuardianCard(activeParticipant, g)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      Generate Batch ZIP
+                      <span>Download PDF</span>
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
+              );
+            })}
           </div>
         </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* 4. YEAR-WISE FOLDERS TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'yearFolders' && (
-        <div className="space-y-6">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
+      ) : activeBatch ? (
+        /* LEVEL 3: PARTICIPANT FOLDERS INSIDE A BATCH */
+        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedBatchKey(null)}
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                title="Back to Batches"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
               <div>
-                <h3 className="text-base font-bold text-white">Year-Wise Folder Directory</h3>
-                <p className="text-xs text-slate-400">
-                  Physical and logical structure: <code className="text-amber-400">STUDENT_ID_CARDS/Batch_&lt;year&gt;/</code>
+                <h3 className="text-base font-black text-slate-900">
+                  {activeCategory?.title} — {activeBatch.batchLabel}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {activeBatch.totalParticipants} participants • {activeBatch.totalCards} cards ({activeBatch.generatedCount} generated, {activeBatch.pendingCount} pending)
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {batches.map((batch) => (
-                <div
-                  key={batch.batchYear}
-                  className="p-5 rounded-2xl bg-slate-950 border border-slate-800 hover:border-amber-400/50 transition group flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-3 group-hover:scale-110 transition">
-                      <FolderArchive className="w-6 h-6" />
-                    </div>
-                    <h4 className="text-base font-extrabold text-white">
-                      Batch_{batch.batchYear}/
-                    </h4>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {batch.totalEligibleStudents} student cards inside
-                    </p>
-                    <div className="mt-3 text-[11px] text-slate-500 space-y-1 font-mono">
-                      <p>📁 Individual_Cards/ ({batch.totalEligibleStudents} PDFs)</p>
-                      <p>📄 Batch_{batch.batchYear}_All_Cards.pdf</p>
-                      <p>📦 Batch_{batch.batchYear}.zip</p>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 pt-4 border-t border-slate-800/80 flex items-center gap-2">
-                    <button
-                      onClick={() => handleDownloadBatchCombinedPdf(batch.batchYear)}
-                      className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition text-center"
-                    >
-                      A4 Deck
-                    </button>
-                    <button
-                      onClick={() => handleDownloadBatchZip(batch.batchYear)}
-                      className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold transition text-center"
-                    >
-                      ZIP
-                    </button>
-                  </div>
-                </div>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDownloadBatchA4Pdf(activeBatch)}
+                disabled={isExporting}
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>A4 Print PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadBatchZip(activeBatch)}
+                disabled={isExporting}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Batch ZIP</span>
+              </button>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* ==================================================================== */}
-      {/* 5. VISUAL CARD GALLERY TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'gallery' && (
-        <div className="space-y-6">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-white">Visual Card Gallery</h3>
-            <p className="text-xs text-slate-400">
-              Click any card to launch the high-resolution CR80 inspection &amp; print modal.
-            </p>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-              {filteredStudents.map((student) => (
-                <div
-                  key={student.id}
-                  onClick={() => setPreviewStudent(student)}
-                  className="cursor-pointer group relative p-3 rounded-2xl bg-slate-950 border border-slate-800 hover:border-amber-400 transition shadow-lg flex flex-col items-center text-center"
-                >
-                  <div className="w-16 h-20 rounded-xl overflow-hidden bg-slate-800 border border-slate-700 mb-2 flex items-center justify-center">
-                    {student.photoUrl ? (
-                      <img
-                        src={student.photoUrl}
-                        alt={student.studentName}
-                        className="w-full h-full object-cover group-hover:scale-105 transition"
-                      />
-                    ) : (
-                      <Users className="w-8 h-8 text-slate-500" />
-                    )}
-                  </div>
-                  <h4 className="text-xs font-bold text-white truncate w-full">
-                    {student.studentName}
-                  </h4>
-                  <p className="text-[10px] text-amber-400 font-mono mt-0.5">
-                    {student.idNumber}
-                  </p>
-                  <span className="mt-2 text-[9px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
-                    Batch {student.batchYear}
-                  </span>
-                </div>
-              ))}
+          {activeBatch.participants.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              No participants in this batch.
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* 6. COMBINED A4 PRINTING TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'combinedPdf' && (
-        <div className="space-y-6">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-white">
-              Combined A4 Gang-Run Print Decks
-            </h3>
-            <p className="text-xs text-slate-400">
-              Arranges 9 cards per standard A4 printing sheet (3 rows × 3 columns) with crop marks and guillotine cutting guides.
-            </p>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {batches.map((b) => (
-                <div
-                  key={b.batchYear}
-                  className="p-5 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col justify-between"
-                >
-                  <div>
-                    <h4 className="text-base font-extrabold text-white">
-                      Batch {b.batchYear} Print Deck
-                    </h4>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {b.totalEligibleStudents} Cards • ~{Math.ceil(b.totalEligibleStudents / 9)} A4 Sheets
-                    </p>
-                  </div>
-
-                  <button
-                    onClick={() => handleDownloadBatchCombinedPdf(b.batchYear)}
-                    disabled={isProcessingBulk}
-                    className="mt-4 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition"
+          ) : (
+            <>
+              <div className="divide-y divide-slate-100">
+                {paginate(activeBatch.participants, participantPage, participantPageSize).map((p) => (
+                  <div
+                    key={p.registrationId}
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <Printer className="w-4 h-4" />
-                    Download A4 Print PDF
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Folder className="w-5 h-5 text-amber-500 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 text-sm truncate">
+                            {p.participantName}
+                          </span>
+                          <span className="font-mono text-xs text-emerald-700 font-bold">
+                            {p.memberId}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              p.studentCard.cardStatus === 'GENERATED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {p.studentCard.cardStatus === 'GENERATED' ? 'Generated' : 'Pending'}
+                          </span>
+                          {p.guardians.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                              +{p.guardians.length} Guardian Card{p.guardians.length > 1 ? 's' : ''}
+                            </span>
+                          )}
+                        </div>
+                        {p.guardians.length > 0 && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            Linked:{' '}
+                            {p.guardians
+                              .map((g) => `${g.guardian_name} (${resolveGuardianDisplayId(g)})`)
+                              .join(', ')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
 
-      {/* ==================================================================== */}
-      {/* 7. BULK DOWNLOAD TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'bulkDownload' && (
-        <div className="space-y-6">
-          <div className="p-8 rounded-3xl bg-gradient-to-br from-slate-900 to-slate-950 border border-slate-800 shadow-2xl text-center max-w-2xl mx-auto space-y-6">
-            <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-amber-500 to-amber-700 mx-auto flex items-center justify-center text-slate-950 shadow-2xl shadow-amber-500/20">
-              <Archive className="w-10 h-10" />
-            </div>
-
-            <div>
-              <h3 className="text-xl font-extrabold text-white">
-                Download Complete ID Card Archive
-              </h3>
-              <p className="text-xs text-slate-400 mt-2 max-w-md mx-auto">
-                Packages all graduation-year folders, individual student PDFs, and batch A4 print decks into one authoritative master ZIP archive:
-                <br />
-                <code className="text-amber-400 font-bold">Police_Lines_All_Student_ID_Cards.zip</code>
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 max-w-sm mx-auto text-left">
-              <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase">Total Cards</span>
-                <p className="text-lg font-bold text-white mt-1">{metrics.totalEligible}</p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => navigateToParticipant(p)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer flex items-center gap-1"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>Open Folder</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          p.guardians.length > 0
+                            ? void handleDownloadParticipantBundle(p)
+                            : void handleDownloadStudentCard(p)
+                        }
+                        disabled={isExporting}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{p.guardians.length > 0 ? 'Bundle ZIP' : 'Download'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase">Total Batches</span>
-                <p className="text-lg font-bold text-amber-400 mt-1">{metrics.totalBatches}</p>
+              <GlobalPagination
+                currentPage={participantPage}
+                pageSize={participantPageSize}
+                totalRecords={activeBatch.participants.length}
+                onPageChange={setParticipantPage}
+                onPageSizeChange={(size) => {
+                  setParticipantPageSize(size);
+                  setParticipantPage(1);
+                }}
+              />
+            </>
+          )}
+        </div>
+      ) : activeCategory ? (
+        /* LEVEL 2: BATCH FOLDERS INSIDE SELECTED CATEGORY */
+        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={navigateRoot}
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                title="Back to Categories"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  {activeCategory.title} ({activeCategory.titleBn})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {activeCategory.batches.length} batch folders • {activeCategory.totalParticipants} participants • {activeCategory.totalCards} total cards
+                </p>
               </div>
             </div>
 
             <button
-              onClick={handleDownloadAllCardsBulkZip}
-              disabled={isProcessingBulk || cards.length === 0}
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 hover:from-amber-600 hover:to-yellow-600 text-slate-950 font-extrabold text-sm shadow-2xl shadow-amber-500/30 flex items-center justify-center gap-2 transition disabled:opacity-50"
+              type="button"
+              onClick={() => void handleDownloadCategoryZip(activeCategory)}
+              disabled={isExporting || activeCategory.totalParticipants === 0}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
             >
-              <Download className="w-5 h-5" />
-              START COMPLETE BULK DOWNLOAD
+              <Download className="w-4 h-4" />
+              <span>Download Category ZIP</span>
             </button>
           </div>
-        </div>
-      )}
 
-      {/* ==================================================================== */}
-      {/* 8. STAFF MANAGEMENT TAB (Super Admin Only) */}
-      {/* ==================================================================== */}
-      {activeTab === 'staffManagement' && isSuperAdmin && (
-        <div className="space-y-6">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">Authorized Staff &amp; RBAC Control</h3>
-                <p className="text-xs text-slate-400">
-                  Staff accounts require explicit Super Admin approval before access is permitted.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowCreateStaffModal(true)}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition"
-              >
-                <Plus className="w-4 h-4" />
-                Create Staff Account
-              </button>
+          {activeCategory.batches.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-200">
+              No eligible registrants found in {activeCategory.title}.
             </div>
-
-            {/* Desktop Staff Table (>= 640px) */}
-            <div className="hidden sm:block overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px] tracking-wider">
-                    <th className="py-3 px-4">Staff Member</th>
-                    <th className="py-3 px-4">Username / Email</th>
-                    <th className="py-3 px-4">Role</th>
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-right">Administrative Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 font-medium">
-                  {paginate(staffList, staffPage, staffPageSize).map((staff) => (
-                    <tr key={staff.id} className="hover:bg-slate-800/40 transition">
-                      <td className="py-3.5 px-4 font-bold text-white">{staff.fullName}</td>
-                      <td className="py-3.5 px-4 text-slate-300">
-                        <p>{staff.username}</p>
-                        <p className="text-[10px] text-slate-500">{staff.email}</p>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-indigo-300 border border-indigo-500/20">
-                          {staff.role}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        {staff.status === 'APPROVED' || staff.status === 'ACTIVE' ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                            {staff.status}
-                          </span>
-                        ) : staff.status === 'PENDING_APPROVAL' ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                            PENDING APPROVAL
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20">
-                            {staff.status}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          {staff.status === 'PENDING_APPROVAL' && (
-                            <button
-                              onClick={() => handleUpdateStaffStatus(staff.id, 'APPROVED')}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition flex items-center gap-1 cursor-pointer"
-                            >
-                              <UserCheck className="w-3.5 h-3.5" />
-                              Approve
-                            </button>
-                          )}
-                          {staff.status === 'APPROVED' && (
-                            <button
-                              onClick={() => handleUpdateStaffStatus(staff.id, 'DISABLED')}
-                              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-semibold transition cursor-pointer"
-                            >
-                              Deactivate
-                            </button>
-                          )}
-                          {staff.status === 'DISABLED' && (
-                            <button
-                              onClick={() => handleUpdateStaffStatus(staff.id, 'APPROVED')}
-                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 text-[11px] font-semibold transition cursor-pointer"
-                            >
-                              Activate
-                            </button>
-                          )}
-                          <button
-                            onClick={() => setShowResetPasswordModal(staff)}
-                            className="p-1 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-amber-400 transition cursor-pointer"
-                            title="Reset Staff Password"
-                          >
-                            <Key className="w-3.5 h-3.5" />
-                          </button>
-                          {staff.role !== 'SUPER_ADMIN' && (
-                            <button
-                              onClick={() => handleDeleteStaff(staff.id)}
-                              className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 transition cursor-pointer"
-                              title="Delete Account"
-                            >
-                              <UserX className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Staff Cards (< 640px) */}
-            <div className="sm:hidden space-y-3">
-              {paginate(staffList, staffPage, staffPageSize).map((staff) => (
-                <div key={`mob-staff-${staff.id}`} className="rounded-xl bg-slate-800/60 border border-slate-700 p-4 space-y-3">
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {activeCategory.batches.map((b) => (
+                <div
+                  key={b.batchKey}
+                  className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 hover:border-emerald-300 transition-colors space-y-3"
+                >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-bold text-white text-sm">{staff.fullName}</p>
-                      <p className="text-xs text-indigo-300 font-mono">@{staff.username}</p>
-                      <p className="text-[11px] text-slate-400">{staff.email}</p>
+                    <div className="flex items-center gap-2.5">
+                      <Folder className="w-6 h-6 text-amber-500 shrink-0" />
+                      <div>
+                        <h4 className="font-black text-slate-900 text-sm">{b.batchLabel}</h4>
+                        <p className="text-[11px] text-slate-500">
+                          {b.totalParticipants} participants • {b.totalCards} cards
+                        </p>
+                      </div>
                     </div>
-                    {staff.status === 'APPROVED' || staff.status === 'ACTIVE' ? (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
-                        {staff.status}
-                      </span>
-                    ) : staff.status === 'PENDING_APPROVAL' ? (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
-                        PENDING
-                      </span>
-                    ) : (
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/20 shrink-0">
-                        {staff.status}
-                      </span>
-                    )}
                   </div>
 
-                  <div className="text-xs text-slate-400 pt-2 border-t border-slate-700 flex items-center justify-between">
-                    <span className="text-[10px] uppercase font-bold text-slate-500">Role</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-indigo-300 border border-indigo-500/20">
-                      {staff.role}
+                  <div className="flex items-center gap-3 text-[11px] font-bold">
+                    <span className="text-emerald-700 flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {b.generatedCount} Generated
+                    </span>
+                    <span className="text-amber-700 flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      {b.pendingCount} Pending
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-700">
-                    {staff.status === 'PENDING_APPROVAL' && (
-                      <button
-                        onClick={() => handleUpdateStaffStatus(staff.id, 'APPROVED')}
-                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <UserCheck className="w-4 h-4" />
-                        <span>Approve</span>
-                      </button>
-                    )}
-                    {staff.status === 'APPROVED' && (
-                      <button
-                        onClick={() => handleUpdateStaffStatus(staff.id, 'DISABLED')}
-                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-bold transition flex items-center justify-center cursor-pointer"
-                      >
-                        Deactivate
-                      </button>
-                    )}
-                    {staff.status === 'DISABLED' && (
-                      <button
-                        onClick={() => handleUpdateStaffStatus(staff.id, 'APPROVED')}
-                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-emerald-500/30 text-xs font-bold transition flex items-center justify-center cursor-pointer"
-                      >
-                        Activate
-                      </button>
-                    )}
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-200">
                     <button
-                      onClick={() => setShowResetPasswordModal(staff)}
-                      className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 transition flex items-center justify-center cursor-pointer"
-                      title="Reset Staff Password"
+                      type="button"
+                      onClick={() => navigateToBatch(activeCategory.key, b.batchKey)}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-bold cursor-pointer flex items-center justify-center gap-1"
                     >
-                      <Key className="w-4 h-4" />
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Open</span>
                     </button>
-                    {staff.role !== 'SUPER_ADMIN' && (
-                      <button
-                        onClick={() => handleDeleteStaff(staff.id)}
-                        className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition flex items-center justify-center cursor-pointer"
-                        title="Delete Account"
-                      >
-                        <UserX className="w-4 h-4" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadBatchA4Pdf(b)}
+                      disabled={isExporting}
+                      className="py-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                      title="A4 Print Deck PDF"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadBatchZip(b)}
+                      disabled={isExporting}
+                      className="py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+                      title="Download Batch ZIP"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>ZIP</span>
+                    </button>
                   </div>
                 </div>
               ))}
             </div>
+          )}
+        </div>
+      ) : (
+        /* LEVEL 1: THREE MUTUALLY EXCLUSIVE CATEGORY FOLDERS */
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {hierarchy.categories.map((cat) => (
+            <div
+              key={cat.key}
+              className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs hover:border-emerald-300 transition-colors flex flex-col justify-between space-y-4"
+            >
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    {categoryIcon(cat.key)}
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">
+                    {cat.batches.length} Batches
+                  </span>
+                </div>
 
-            {/* Staff Global Pagination */}
-            <GlobalPagination
-              variant="dark"
-              currentPage={staffPage}
-              totalRecords={staffList.length}
-              pageSize={staffPageSize}
-              onPageChange={setStaffPage}
-              onPageSizeChange={setStaffPageSize}
-            />
-          </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">{cat.title}</h3>
+                  <p className="text-xs font-bold text-emerald-700">{cat.titleBn}</p>
+                  <p className="text-xs text-slate-500 mt-1">{cat.subtitle}</p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-2 text-center bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                      People
+                    </span>
+                    <span className="text-sm font-black text-slate-900">
+                      {cat.totalParticipants}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                      Cards
+                    </span>
+                    <span className="text-sm font-black text-indigo-700">{cat.totalCards}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                      Pending
+                    </span>
+                    <span className="text-sm font-black text-amber-700">{cat.pendingCount}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => navigateToCategory(cat.key)}
+                  className="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Open Folder</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadCategoryZip(cat)}
+                  disabled={isExporting || cat.totalParticipants === 0}
+                  className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                  title={`Download ${cat.title} ZIP`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>ZIP</span>
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
-      {/* ==================================================================== */}
-      {/* 9. DOWNLOAD HISTORY & AUDIT LOGS TAB (Super Admin Only) */}
-      {/* ==================================================================== */}
-      {activeTab === 'downloadHistory' && isSuperAdmin && (
-        <div className="space-y-6">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-white">Download Activity &amp; Audit Trail</h3>
-            <p className="text-xs text-slate-400">
-              Immutable logging of every staff download, batch packaging event, and timestamp.
-            </p>
-
-            {/* Desktop Table (>= 640px) */}
-            <div className="hidden sm:block overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px] tracking-wider">
-                    <th className="py-3 px-4">Date &amp; Time</th>
-                    <th className="py-3 px-4">Staff Member</th>
-                    <th className="py-3 px-4">Download Type</th>
-                    <th className="py-3 px-4">Batch / Scope</th>
-                    <th className="py-3 px-4 text-center">Cards Count</th>
-                    <th className="py-3 px-4 text-right">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 font-medium">
-                  {downloadLogs.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-6 text-center text-slate-400">
-                        No downloads logged yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    paginate(downloadLogs, downloadLogPage, downloadLogPageSize).map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-800/40 transition">
-                        <td className="py-3 px-4 font-mono text-slate-400">
-                          {new Date(log.timestamp).toLocaleString()}
-                        </td>
-                        <td className="py-3 px-4 font-bold text-white">{log.userName}</td>
-                        <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                            {log.downloadType}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-amber-400 font-semibold">{log.batchYear}</td>
-                        <td className="py-3 px-4 text-center font-bold text-emerald-400">
-                          {log.cardCount}
-                        </td>
-                        <td className="py-3 px-4 text-right text-slate-400">{log.details}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+      {/* Download History Modal */}
+      {showHistoryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                <History className="w-4 h-4 text-emerald-600" />
+                <span>ID Card Export &amp; Download Logs</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-
-            {/* Mobile Download History Cards (< 640px) */}
-            <div className="sm:hidden space-y-3">
+            <div className="p-5 overflow-y-auto divide-y divide-slate-100 text-xs">
               {downloadLogs.length === 0 ? (
-                <p className="py-6 text-center text-slate-400 text-xs">No downloads logged yet.</p>
+                <p className="py-8 text-center text-slate-400">No export logs recorded yet.</p>
               ) : (
-                paginate(downloadLogs, downloadLogPage, downloadLogPageSize).map((log) => (
-                  <div key={`mob-log-${log.id}`} className="rounded-xl bg-slate-800/60 border border-slate-700 p-4 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-bold text-white text-sm">{log.userName}</p>
-                        <p className="font-mono text-[11px] text-slate-400">{new Date(log.timestamp).toLocaleString()}</p>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shrink-0">
-                        {log.downloadType}
+                downloadLogs.slice(0, 50).map((log) => (
+                  <div key={log.id} className="py-2.5 flex items-start justify-between gap-3">
+                    <div>
+                      <span className="font-bold text-slate-800 block">{log.details}</span>
+                      <span className="text-[11px] text-slate-400 font-mono">
+                        {log.downloadType} • {log.batchYear} • {log.cardCount} card(s)
                       </span>
                     </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-700 text-slate-300">
-                      <div>
-                        <span className="text-[10px] uppercase font-bold text-slate-500 block">Batch / Scope</span>
-                        <span className="text-amber-400 font-semibold">{log.batchYear}</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[10px] uppercase font-bold text-slate-500 block">Card Count</span>
-                        <span className="font-bold text-emerald-400">{log.cardCount}</span>
-                      </div>
-                    </div>
-
-                    {log.details && (
-                      <p className="text-[11px] text-slate-400 bg-slate-800/50 p-2 rounded-lg border border-slate-700/60">
-                        {log.details}
-                      </p>
-                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                        log.status === 'SUCCESS'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      {log.status}
+                    </span>
                   </div>
                 ))
               )}
             </div>
-
-            {/* Download Logs Global Pagination */}
-            <GlobalPagination
-              variant="dark"
-              currentPage={downloadLogPage}
-              totalRecords={downloadLogs.length}
-              pageSize={downloadLogPageSize}
-              onPageChange={setDownloadLogPage}
-              onPageSizeChange={setDownloadLogPageSize}
-            />
           </div>
         </div>
       )}
 
-      {/* ==================================================================== */}
-      {/* 10. SYSTEM SETTINGS TAB */}
-      {/* ==================================================================== */}
-      {activeTab === 'settings' && (
-        <div className="space-y-6 max-w-2xl">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-5">
-            <h3 className="text-base font-bold text-white">ID Card Printing &amp; Engine Settings</h3>
-
-            <div className="space-y-4 text-xs">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">
-                  Physical Dimensions
-                </label>
-                <input
-                  type="text"
-                  disabled
-                  value="54.0 × 86.0 mm (Standard CR80 Portrait Card)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-400 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">
-                  A4 Gang-Run Printing Layout
-                </label>
-                <input
-                  type="text"
-                  disabled
-                  value="3 Columns × 3 Rows = 9 Cards per A4 Sheet (210 × 297 mm)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-400 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">
-                  Verification QR Target Endpoint
-                </label>
-                <input
-                  type="text"
-                  value={settings.verificationEndpoint}
-                  onChange={(e) =>
-                    setSettings({ ...settings, verificationEndpoint: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono focus:outline-none focus:border-amber-400"
-                />
-              </div>
-
-              <div className="pt-3">
-                <button
-                  onClick={() => {
-                    IdCardStore.saveSettings(settings);
-                    showToast('success', 'Settings saved successfully.');
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold transition"
-                >
-                  Save Configuration
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ID Card Preview Modal */}
-      {previewStudent && (
+      {/* Official Card Preview Modal */}
+      {previewState && (
         <React.Suspense fallback={null}>
           <IdCardPreviewModal
-            student={previewStudent}
-            currentUserName={currentUserEmail}
+            student={previewState.student}
+            guardian={previewState.guardian}
+            initialTab={previewState.initialTab}
+            currentUserName={currentUserEmail || 'Admin'}
             currentUserRole={currentUserRole}
-            onClose={() => setPreviewStudent(null)}
-            onCardGenerated={refreshData}
+            onClose={() => setPreviewState(null)}
           />
         </React.Suspense>
-      )}
-
-      {/* Create Staff Modal */}
-      {showCreateStaffModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-white">Create New Staff Account</h3>
-            <p className="text-xs text-slate-400">
-              Staff members must be approved by the Super Admin before they can access the panel.
-            </p>
-
-            <form onSubmit={handleCreateStaff} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Tariqul Islam"
-                  value={newStaffForm.fullName}
-                  onChange={(e) =>
-                    setNewStaffForm({ ...newStaffForm, fullName: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Username / Login ID</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. tariq.idcard"
-                  value={newStaffForm.username}
-                  onChange={(e) =>
-                    setNewStaffForm({ ...newStaffForm, username: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Email Address</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="e.g. tariq@gmail.com"
-                  value={newStaffForm.email}
-                  onChange={(e) =>
-                    setNewStaffForm({ ...newStaffForm, email: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Staff Role</label>
-                <select
-                  value={newStaffForm.role}
-                  onChange={(e) =>
-                    setNewStaffForm({
-                      ...newStaffForm,
-                      role: e.target.value as IdCardStaffAccount['role'],
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-none"
-                >
-                  <option value="ID_CARD_STAFF">ID Card Staff</option>
-                  <option value="ID_CARD_SUPERVISOR">ID Card Supervisor</option>
-                </select>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateStaffModal(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition"
-                >
-                  Create Account
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Reset Staff Password Modal */}
-      {showResetPasswordModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-white">Reset Staff Password</h3>
-            <p className="text-xs text-slate-400">
-              Reset credentials for <strong className="text-white">{showResetPasswordModal.fullName}</strong> ({showResetPasswordModal.username})
-            </p>
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-slate-300 font-semibold text-xs">New Secure Password</label>
-              </div>
-              <input
-                type="password"
-                placeholder="Enter new strong password"
-                value={newStaffPassword}
-                onChange={(e) => setNewStaffPassword(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-xs focus:outline-none focus:border-amber-400"
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowResetPasswordModal(null);
-                  setNewStaffPassword('');
-                }}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  showToast('success', `Password reset successfully for ${showResetPasswordModal.username}`);
-                  setShowResetPasswordModal(null);
-                  setNewStaffPassword('');
-                }}
-                className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs"
-              >
-                Save Password
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

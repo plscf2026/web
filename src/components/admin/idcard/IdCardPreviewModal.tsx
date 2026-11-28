@@ -7,10 +7,13 @@
 import React, { useState } from 'react';
 import { X, AlertTriangle, ShieldCheck } from 'lucide-react';
 import { StudentIdCardRecord } from '../../../types/idcard';
+import { GuardianBookingRecord, resolveGuardianContact, resolveGuardianDisplayId } from '../../../utils/guardianBookingsView';
 import { OfficialCardBadge } from '../../idcard/OfficialCardBadge';
 
 interface IdCardPreviewModalProps {
   student: StudentIdCardRecord;
+  guardian?: GuardianBookingRecord | null;
+  initialTab?: 'student' | 'parent';
   currentUserName: string;
   currentUserRole: string;
   onClose: () => void;
@@ -19,17 +22,34 @@ interface IdCardPreviewModalProps {
 
 export const IdCardPreviewModal: React.FC<IdCardPreviewModalProps> = ({
   student,
+  guardian = null,
+  initialTab = 'student',
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'student' | 'parent'>('student');
+  const [activeTab, setActiveTab] = useState<'student' | 'parent'>(
+    guardian ? 'parent' : initialTab
+  );
 
   if (!student) {
     return null;
   }
 
+  const effectiveStudent: StudentIdCardRecord = guardian
+    ? {
+        ...student,
+        hasParent: true,
+        parentName: guardian.guardian_name || student.parentName,
+        parentPhone: resolveGuardianContact(guardian) || student.parentPhone,
+        parentRelation: guardian.relation || guardian.guardian_relation || student.parentRelation,
+        parentPhotoUrl: guardian.photo_url || student.parentPhotoUrl,
+        guardianRegistrationId: resolveGuardianDisplayId(guardian),
+        guardianQrToken: guardian.qr_token || student.guardianQrToken,
+      }
+    : student;
+
   const isCurrentStudent =
-    student.category === 'current' ||
-    (student.batchName || student.batchYear || '').toLowerCase().includes('class');
+    effectiveStudent.category === 'current' ||
+    (effectiveStudent.batchName || effectiveStudent.batchYear || '').toLowerCase().includes('class');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
@@ -55,7 +75,7 @@ export const IdCardPreviewModal: React.FC<IdCardPreviewModalProps> = ({
         </div>
 
         {/* Tab switcher if student registered with parent */}
-        {student.hasParent && (
+        {effectiveStudent.hasParent && (
           <div className="px-6 pt-3 bg-slate-950/50 flex justify-center">
             <div className="flex p-1 bg-slate-800 rounded-xl gap-1">
               <button
@@ -87,10 +107,10 @@ export const IdCardPreviewModal: React.FC<IdCardPreviewModalProps> = ({
         {/* Modal Content - The Official Card Render */}
         <div className="p-6 flex flex-col items-center justify-center bg-slate-900/60 overflow-y-auto">
           <OfficialCardBadge
-            student={student}
-            isParentPass={activeTab === 'parent' && Boolean(student.hasParent)}
+            student={effectiveStudent}
+            isParentPass={activeTab === 'parent' && Boolean(effectiveStudent.hasParent)}
             cardType={
-              activeTab === 'parent' && Boolean(student.hasParent)
+              activeTab === 'parent' && Boolean(effectiveStudent.hasParent)
                 ? 'parent'
                 : isCurrentStudent
                 ? 'student'
