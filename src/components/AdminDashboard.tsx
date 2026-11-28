@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, lazy, Suspense } from 'react';
+import { Fragment, useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   GuardianBookingRecord,
   countConfirmedGuardianBookings,
@@ -588,6 +588,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [settingsSuccessNotice, setSettingsSuccessNotice] = useState(false);
   const [settingsErrorNotice, setSettingsErrorNotice] = useState<string | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [hasUnsavedSettingsChanges, setHasUnsavedSettingsChanges] = useState(false);
+  const hasUnsavedSettingsChangesRef = useRef(false);
+
+  const markSettingsFormDirty = (dirty: boolean) => {
+    hasUnsavedSettingsChangesRef.current = dirty;
+    setHasUnsavedSettingsChanges(dirty);
+  };
 
   // Super Admin direct privacy toggle for Donors Hall of Fame (atomic Supabase patch)
   const handleToggleHideDonationAmounts = async () => {
@@ -769,13 +776,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (snap.status === 'ready' && snap.settings) {
         const s = snap.settings;
         setFeeSettings(s);
-        setFormerFeeInput(s.formerStudentFee);
-        setCurrentFeeInput(s.currentStudentFee);
-        setEventTargetDateInput(s.eventTargetDate || '2027-01-29T09:00:00');
-        setSimulateEventCompletedInput(Boolean(s.simulateEventCompleted));
-        setHomePageSectionsInput(reconcileHomePageSections(s.homePageSections));
-        setEndDateInput(s.endDate || '2026-12-15');
-        setHideDonationAmountsInput(Boolean(s.hideDonationAmounts));
+        // Preserve in-progress admin edits across 5-second background governance polls
+        if (!hasUnsavedSettingsChangesRef.current) {
+          setFormerFeeInput(s.formerStudentFee);
+          setCurrentFeeInput(s.currentStudentFee);
+          setEventTargetDateInput(s.eventTargetDate || '2027-01-29T09:00:00');
+          setSimulateEventCompletedInput(Boolean(s.simulateEventCompleted));
+          setHomePageSectionsInput(reconcileHomePageSections(s.homePageSections));
+          setEndDateInput(s.endDate || '2026-12-15');
+          setHideDonationAmountsInput(Boolean(s.hideDonationAmounts));
+        }
       }
     });
   }, []);
@@ -1036,11 +1046,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
 
       if (res.success && res.settings) {
+        markSettingsFormDirty(false);
         setFeeSettings(res.settings);
+        setHomePageSectionsInput(reconcileHomePageSections(res.settings.homePageSections));
         setSettingsSuccessNotice(true);
-        setTimeout(() => setSettingsSuccessNotice(false), 3000);
+        setTimeout(() => setSettingsSuccessNotice(false), 4000);
       } else {
         const confirmed = res.settings || GovernanceSettingsService.getConfirmedSettings() || feeSettings;
+        markSettingsFormDirty(false);
         setFormerFeeInput(confirmed.formerStudentFee);
         setCurrentFeeInput(confirmed.currentStudentFee);
         setEventTargetDateInput(confirmed.eventTargetDate || '2027-01-29T09:00:00');
@@ -1061,6 +1074,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const moveHomePageSection = (sectionId: HomePageSectionId, offset: -1 | 1) => {
+    markSettingsFormDirty(true);
     setHomePageSectionsInput((current) => {
       const currentIndex = current.findIndex((section) => section.id === sectionId);
       const nextIndex = currentIndex + offset;
@@ -1072,6 +1086,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const toggleHomePageSection = (sectionId: HomePageSectionId) => {
+    markSettingsFormDirty(true);
     setHomePageSectionsInput((current) =>
       current.map((section) =>
         section.id === sectionId ? { ...section, visible: !section.visible } : section
@@ -3883,7 +3898,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input
                         type="number"
                         value={formerFeeInput}
-                        onChange={(e) => setFormerFeeInput(Number(e.target.value))}
+                        onChange={(e) => {
+                          markSettingsFormDirty(true);
+                          setFormerFeeInput(Number(e.target.value));
+                        }}
                         className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-emerald-500 focus:outline-hidden"
                         required
                       />
@@ -3896,7 +3914,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input
                         type="number"
                         value={currentFeeInput}
-                        onChange={(e) => setCurrentFeeInput(Number(e.target.value))}
+                        onChange={(e) => {
+                          markSettingsFormDirty(true);
+                          setCurrentFeeInput(Number(e.target.value));
+                        }}
                         className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-emerald-500 focus:outline-hidden"
                         required
                       />
@@ -3924,7 +3945,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           type="text"
                           value={eventTargetDateInput}
-                          onChange={(e) => setEventTargetDateInput(e.target.value)}
+                          onChange={(e) => {
+                            markSettingsFormDirty(true);
+                            setEventTargetDateInput(e.target.value);
+                          }}
                           className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-emerald-500 focus:outline-hidden"
                           placeholder="2026-12-25T09:00:00"
                           required
@@ -3941,7 +3965,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <input
                           type="text"
                           value={endDateInput}
-                          onChange={(e) => setEndDateInput(e.target.value)}
+                          onChange={(e) => {
+                            markSettingsFormDirty(true);
+                            setEndDateInput(e.target.value);
+                          }}
                           className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:border-emerald-500 focus:outline-hidden"
                           placeholder="2026-12-15"
                           required
@@ -3969,7 +3996,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => setSimulateEventCompletedInput(!simulateEventCompletedInput)}
+                        onClick={() => {
+                          markSettingsFormDirty(true);
+                          setSimulateEventCompletedInput(!simulateEventCompletedInput);
+                        }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${simulateEventCompletedInput
                           ? 'bg-amber-500 text-slate-950 font-black shadow-xs'
                           : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
@@ -3992,7 +4022,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setHomePageSectionsInput([...DEFAULT_HOME_PAGE_SECTIONS])}
+                        onClick={() => {
+                          markSettingsFormDirty(true);
+                          setHomePageSectionsInput([...DEFAULT_HOME_PAGE_SECTIONS]);
+                        }}
                         className="px-2.5 py-1 text-[11px] font-semibold text-[#0284C7] hover:text-[#0EA5E9] border border-slate-200 hover:border-sky-300 rounded-lg bg-white transition cursor-pointer self-start sm:self-auto shadow-2xs"
                       >
                         {language === 'bn' ? 'ডিফল্ট সাজান' : 'Reset to Default Order'}
@@ -4065,7 +4098,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => setHideDonationAmountsInput(!hideDonationAmountsInput)}
+                        onClick={() => {
+                          markSettingsFormDirty(true);
+                          setHideDonationAmountsInput(!hideDonationAmountsInput);
+                        }}
                         className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 shadow-xs shrink-0 ${hideDonationAmountsInput
                           ? 'bg-amber-600 text-white hover:bg-amber-700'
                           : 'bg-emerald-600 text-white hover:bg-emerald-700'
@@ -4086,7 +4122,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
 
-                  <div className="pt-2">
+                  {settingsSuccessNotice && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        {language === 'bn'
+                          ? 'ইভেন্ট, ফি ও হোমপেজ সেকশন সেটিংস সুপাবেজ ডাটাবেজে সফলভাবে সংরক্ষিত হয়েছে!'
+                          : 'Event, fee & home page sections settings confirmed in Supabase and updated across visitors!'}
+                      </span>
+                    </div>
+                  )}
+
+                  {settingsErrorNotice && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{settingsErrorNotice}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-2 flex flex-wrap items-center gap-3">
                     <button
                       type="submit"
                       disabled={isSavingSettings}
@@ -4103,6 +4157,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             : 'Save Event & Fee Settings'}
                       </span>
                     </button>
+
+                    {hasUnsavedSettingsChanges && (
+                      <>
+                        <span className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
+                          {language === 'bn' ? 'অসংরক্ষিত পরিবর্তন রয়েছে' : 'Unsaved changes'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const confirmed = GovernanceSettingsService.getConfirmedSettings() || feeSettings;
+                            markSettingsFormDirty(false);
+                            setFormerFeeInput(confirmed.formerStudentFee);
+                            setCurrentFeeInput(confirmed.currentStudentFee);
+                            setEventTargetDateInput(confirmed.eventTargetDate || '2027-01-29T09:00:00');
+                            setSimulateEventCompletedInput(Boolean(confirmed.simulateEventCompleted));
+                            setHomePageSectionsInput(reconcileHomePageSections(confirmed.homePageSections));
+                            setEndDateInput(confirmed.endDate || '2026-12-15');
+                            setHideDonationAmountsInput(Boolean(confirmed.hideDonationAmounts));
+                          }}
+                          className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                        >
+                          {language === 'bn' ? 'বাতিল করুন' : 'Discard'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </form>
               </div>

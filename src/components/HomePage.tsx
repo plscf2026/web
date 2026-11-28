@@ -93,9 +93,15 @@ export const HomePage: React.FC<HomePageProps> = ({
   const getHomePageSectionStyle = (sectionId: HomePageSectionId): React.CSSProperties => {
     const index = homePageSections.findIndex((section: HomePageSectionSetting) => section.id === sectionId);
     const section = homePageSections[index];
+    const order = index < 0 ? homePageSections.length : index;
+    if (section?.visible === false) {
+      return {
+        display: 'none',
+        order,
+      };
+    }
     return {
-      display: section?.visible === false ? 'none' : 'block',
-      order: index < 0 ? homePageSections.length : index,
+      order,
     };
   };
 
@@ -695,7 +701,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* SECTION 2 & 3: COUNTDOWN TIMER / POST-EVENT CELEBRATION */}
       <section
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 relative z-20"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full mt-6 relative z-20"
         style={getHomePageSectionStyle('countdown')}
       >
         {timeLeft.isOver ? (
@@ -802,7 +808,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* SECTION 4: CHECK REGISTRATION STATUS & TICKET WIDGET */}
       <section
         id="check-status-section"
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full"
         style={getHomePageSectionStyle('status')}
       >
         <div className="max-w-4xl mx-auto bg-white rounded-3xl p-6 sm:p-10 border border-[#E2EEF8] shadow-xl space-y-6">
@@ -1031,7 +1037,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* REGISTRATION FEE INFORMATION */}
       <section
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full"
         style={getHomePageSectionStyle('fees')}
       >
         <div className="text-center max-w-2xl mx-auto mb-10 space-y-2">
@@ -1262,7 +1268,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* LATEST NOTICES PREVIEW */}
       <section
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full"
         style={getHomePageSectionStyle('notices')}
       >
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
