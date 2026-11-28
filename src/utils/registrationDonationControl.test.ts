@@ -426,3 +426,110 @@ test('Registration & Donation Governance: 9. Paid Donation Completion Preserved 
 
   AppStore.saveFeeSettings({ ...INITIAL_FEE_SETTINGS });
 });
+
+test('Registration & Donation Governance: 10. All 4 combinations (Donation ON/OFF x Registration ON/OFF) on client & server', async () => {
+  const { executeInitiatePayment } = await import('../../supabase/functions/verify-payment/initiationHandler.ts');
+
+  const baseSettingsObj = {
+    currentStudentFee: 500,
+    formerStudentFee: 1500,
+    parentFee: 1500,
+    minDonation: 100,
+    maxDonation: 50000,
+    maxTotalPayable: 100000,
+    paymentEnabled: true,
+    gatewayChargeRates: { paystation: 0.018, bkash: 0.018, card: 0.018 },
+  };
+
+  const donationOrder = {
+    invoice_number: 'INV-DON-COMBO-001',
+    order_type: 'donation' as const,
+    donation_amount: 1000,
+    gateway_charge: 18,
+    payment_method: 'paystation',
+    currency: 'BDT',
+    payment_amount: 1018,
+    pay_with_charge: 0 as const,
+    reference: 'Donation: Reunion Welfare Fund',
+    cust_name: 'Patron Test',
+    cust_phone: '01712345678',
+    callback_url: 'https://www.plscf65.online/donate?payment_return=1',
+    return_origin: 'https://www.plscf65.online',
+    opt_a: 'donation',
+    opt_b: 'general_fund',
+  };
+
+  const combos = [
+    { donationOpen: true, registrationOpen: true, alumniRegistrationOpen: false, expectAllowed: true },
+    { donationOpen: true, registrationOpen: false, alumniRegistrationOpen: false, expectAllowed: true },
+    { donationOpen: false, registrationOpen: true, alumniRegistrationOpen: true, expectAllowed: false },
+    { donationOpen: false, registrationOpen: false, alumniRegistrationOpen: false, expectAllowed: false },
+  ];
+
+  for (const combo of combos) {
+    // 1. Client-side gate check (PayStationService.createPayment)
+    AppStore.saveFeeSettings({
+      ...INITIAL_FEE_SETTINGS,
+      donationOpen: combo.donationOpen,
+      registrationOpen: combo.registrationOpen,
+      alumniRegistrationOpen: combo.alumniRegistrationOpen,
+      currentStudentRegistrationOpen: combo.registrationOpen,
+    });
+
+    const clientRes = await PayStationService.createPayment(donationOrder);
+    // Must NEVER fail with Alumni/Registration closed message for a donation order!
+    assert.ok(
+      !String(clientRes.error || '').toLowerCase().includes('alumni'),
+      `Unexpected alumni error for combo ${JSON.stringify(combo)}: ${clientRes.error}`
+    );
+    assert.ok(
+      !String(clientRes.error || '').toLowerCase().includes('online registration is currently closed'),
+      `Unexpected registration error for combo ${JSON.stringify(combo)}: ${clientRes.error}`
+    );
+    if (!combo.expectAllowed) {
+      assert.equal(clientRes.success, false);
+      assert.ok(String(clientRes.error).includes('Online donations are currently disabled'));
+    }
+
+    // 2. Server-side Edge Function gate check (direct API request cannot bypass Donation OFF)
+    const serverRes = await executeInitiatePayment(donationOrder, {
+      loadSettings: async () => ({
+        value: {
+          ...baseSettingsObj,
+          donationOpen: combo.donationOpen,
+          registrationOpen: combo.registrationOpen,
+          alumniRegistrationOpen: combo.alumniRegistrationOpen,
+          currentStudentRegistrationOpen: combo.registrationOpen,
+        },
+      }),
+      upsertPendingOrder: async () => ({}),
+      fetchGateway: async () => ({
+        status: 200,
+        text: JSON.stringify({
+          status_code: '200',
+          status: 'success',
+          payment_url: 'https://sandbox.paystation.com.bd/checkout/test-token',
+          invoice_number: donationOrder.invoice_number,
+        }),
+      }),
+      config: {
+        paystationEnv: 'sandbox',
+        paystationBaseUrl: 'https://sandbox.paystation.com.bd',
+        merchantId: '104-1653730183',
+        password: 'test-password',
+        allowedOriginsRaw: 'https://www.plscf65.online',
+        allowPaymentFinalization: true,
+      },
+    });
+
+    if (combo.expectAllowed) {
+      assert.equal(serverRes.status, 200);
+      assert.equal(serverRes.body.success, true);
+    } else {
+      assert.equal(serverRes.status, 403);
+      assert.equal(serverRes.body.error, 'DONATION_CLOSED');
+    }
+  }
+
+  AppStore.saveFeeSettings({ ...INITIAL_FEE_SETTINGS });
+});

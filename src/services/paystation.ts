@@ -262,7 +262,9 @@ export class PayStationService {
       };
     }
     const isDonationOrder =
-      order.opt_a === 'DONATION' ||
+      String(order.order_type || '').trim().toLowerCase() === 'donation' ||
+      String(order.opt_a || '').trim().toUpperCase() === 'DONATION' ||
+      (typeof order.invoice_number === 'string' && order.invoice_number.toUpperCase().startsWith('INV-DON-')) ||
       (typeof order.reference === 'string' && order.reference.startsWith('DON-'));
 
     if (isDonationOrder) {
