@@ -385,9 +385,9 @@ export default function App() {
     setPaymentModalInvoice('');
     setPaymentModalError('');
 
-    // If current student, reserve the Student ID in atomic state
+    // If current student, reserve the Student ID in atomic state for 15 minutes
     if (formData.category === 'current' && formData.studentId) {
-      StudentIdService.reserveStudentId(formData.studentId, 600);
+      StudentIdService.reserveStudentId(formData.studentId, 15);
     }
 
     setIsPaymentModalOpen(true);

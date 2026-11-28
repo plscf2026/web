@@ -231,6 +231,13 @@ test('Student ID async verification correctly maps student_name from remote data
   assert.equal(record.academicYear, '2025');
 });
 
+test('Cloud-only Student ID reservation and release proceed cleanly even when not in localStorage cache', () => {
+  const cloudOnlyId = 'CLOUD_ONLY_STUDENT_999';
+  assert.equal(StudentIdService.verifyStudentId(cloudOnlyId).status, 'NOT_FOUND');
+  assert.equal(StudentIdService.reserveStudentId(cloudOnlyId, 15), true);
+  assert.equal(StudentIdService.releaseReservation(cloudOnlyId), true);
+});
+
 test('parseScannedInput extracts ID and regNumber from formatted label (GUEST-0001 (PLSCF-GST-2027-0001))', () => {
   const parsed = parseScannedInput('GUEST-0001 (PLSCF-GST-2027-0001)');
   assert.equal(parsed.id, 'GUEST-0001');

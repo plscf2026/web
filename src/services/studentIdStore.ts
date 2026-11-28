@@ -759,9 +759,24 @@ export class StudentIdService {
             },
           };
         }
+      } else if (error) {
+        return {
+          success: false,
+          status: 'NOT_FOUND',
+          isNetworkError: true,
+          messageEn: 'Unable to reach verification server. Please check your connection and try again.',
+          messageBn: 'যাচাইকরণ সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+        };
       }
     } catch (e) {
       console.warn('[StudentIdService] rpc_verify_student_id notice:', e);
+      return {
+        success: false,
+        status: 'NOT_FOUND',
+        isNetworkError: true,
+        messageEn: 'Unable to reach verification server. Please check your connection and try again.',
+        messageBn: 'যাচাইকরণ সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+      };
     }
 
     return {
@@ -777,26 +792,29 @@ export class StudentIdService {
    */
   static reserveStudentId(studentId: string, durationMinutes = 15): boolean {
     const cleanId = (studentId || '').trim().toUpperCase();
+    if (!cleanId) return false;
     const list = this.getAllStudentIds();
     const index = list.findIndex((r) => r.studentId.trim().toUpperCase() === cleanId);
 
-    if (index === -1) return false;
-    const item = list[index];
+    if (index !== -1) {
+      const item = list[index];
 
-    if (item.status !== 'ACTIVE' || item.verificationStatus === 'USED') return false;
+      if (item.status !== 'ACTIVE' || item.verificationStatus === 'USED') return false;
 
-    // Set reservation expiry
-    const reservedUntil = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
-    list[index] = {
-      ...item,
-      verificationStatus: 'RESERVED',
-      reservedUntil,
-      updatedAt: new Date().toISOString(),
-    };
+      // Set reservation expiry
+      const reservedUntil = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
+      list[index] = {
+        ...item,
+        verificationStatus: 'RESERVED',
+        reservedUntil,
+        updatedAt: new Date().toISOString(),
+      };
 
-    persistList(list);
+      persistList(list);
+    }
+
     // P0-3: Use atomic SECURITY DEFINER RPC instead of direct anon UPDATE.
-    // anon UPDATE on current_student_ids is now blocked by RLS after P0-3.
+    // Applies cleanly to both locally cached IDs and cloud-verified current student IDs.
     supabase.rpc('rpc_reserve_student_id', {
       p_student_id: cleanId,
       p_reservation_minutes: durationMinutes,
@@ -810,32 +828,37 @@ export class StudentIdService {
    */
   static releaseReservation(studentId: string): boolean {
     const cleanId = (studentId || '').trim().toUpperCase();
+    if (!cleanId) return false;
     const list = this.getAllStudentIds();
     const index = list.findIndex((r) => r.studentId.trim().toUpperCase() === cleanId);
 
-    if (index === -1) return false;
-    const item = list[index];
+    if (index !== -1) {
+      const item = list[index];
 
-    if (
-      item.verificationStatus === 'RESERVED' ||
-      item.verificationStatus === 'USED' ||
-      (item.verificationStatus as any) === 'ALREADY_USED'
-    ) {
-      list[index] = {
-        ...item,
-        verificationStatus: 'AVAILABLE',
-        reservedUntil: null,
-        usedRegistrationId: undefined,
-        updatedAt: new Date().toISOString(),
-      };
-      persistList(list);
-      // P0-3: Use atomic SECURITY DEFINER RPC instead of direct anon UPDATE.
-      supabase.rpc('rpc_release_student_id_reservation', {
-        p_student_id: cleanId,
-      }).then(undefined, (e) => console.warn('[StudentIdStore] rpc_release_student_id_reservation error:', e));
-      return true;
+      if (
+        item.verificationStatus === 'RESERVED' ||
+        item.verificationStatus === 'USED' ||
+        (item.verificationStatus as any) === 'ALREADY_USED'
+      ) {
+        list[index] = {
+          ...item,
+          verificationStatus: 'AVAILABLE',
+          reservedUntil: null,
+          usedRegistrationId: undefined,
+          updatedAt: new Date().toISOString(),
+        };
+        persistList(list);
+      } else {
+        return false;
+      }
     }
-    return false;
+
+    // P0-3: Use atomic SECURITY DEFINER RPC instead of direct anon UPDATE.
+    supabase.rpc('rpc_release_student_id_reservation', {
+      p_student_id: cleanId,
+    }).then(undefined, (e) => console.warn('[StudentIdStore] rpc_release_student_id_reservation error:', e));
+
+    return true;
   }
 
   /**

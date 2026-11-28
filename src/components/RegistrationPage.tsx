@@ -652,7 +652,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.SyntheticEvent) => {
+  const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (isSubmitting) return; // Prevent duplicate submissions (Requirement 10)
     if (governanceStatus !== 'ready') return;
@@ -699,117 +699,148 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
 
     setIsSubmitting(true);
 
-    const formData: RegistrationFormData = {
-      fullName,
-      photoUrl,
-      photoStoragePath: photoStoragePath || (photoUrl ? extractStoragePathFromPublicUrl(photoUrl) || undefined : undefined),
-      mobileNumber,
-      email: email.trim() || undefined,
-      address,
-      gender,
-      bloodGroup,
-      hasParent: effectiveHasParent,
-      parentName: effectiveHasParent ? parentName.trim() : undefined,
-      parentAge: effectiveHasParent && parentAge ? Number(parentAge) : undefined,
-      parentPhone: effectiveHasParent ? parentPhone.trim() : undefined,
-      parentRelation: effectiveHasParent ? parentRelation : undefined,
-      parentPhotoUrl: effectiveHasParent ? parentPhotoUrl : undefined,
-      parentPhotoStoragePath: effectiveHasParent ? (parentPhotoStoragePath || (parentPhotoUrl ? extractStoragePathFromPublicUrl(parentPhotoUrl) || undefined : undefined)) : undefined,
-      category,
-      studentId: category === 'current' ? studentId.trim() : undefined,
-      passingYear: category === 'former' ? passingYear : undefined,
-      lastClassAttended: category === 'former' ? lastClassAttended : undefined,
-      currentClass: category === 'current' ? currentClass : undefined,
-      batchName: getComputedBatch(),
-      groupOrSection: category === 'current' ? groupOrSection : undefined,
-      rollNumber: category === 'current' ? rollNumber : undefined,
-      tShirtSize: tShirtSize as TShirtSize,
-      donationAmount,
-      termsAccepted: true,
-    };
-
-    const result = validateRegistrationData(formData);
-    const customErrors: Record<string, { en: string; bn: string }> = { ...result.errors };
-
-    // Strict validation for former students academic information
-    if (category === 'former') {
-      if (!passingYear || !passingYear.trim()) {
-        customErrors.passingYear = {
-          en: 'Please select your passing / graduation year.',
-          bn: 'অনুগ্রহ করে পাস বা অধ্যয়নের শেষ বছর নির্বাচন করুন।',
-        };
-      }
-      if (!lastClassAttended || !lastClassAttended.trim()) {
-        customErrors.lastClassAttended = {
-          en: 'Please select the last class you attended.',
-          bn: 'অনুগ্রহ করে আপনার সর্বশেষ অধ্যয়নের শ্রেণি নির্বাচন করুন।',
-        };
-      }
-    }
-
-    if (!tShirtSize || !String(tShirtSize).trim()) {
-      customErrors.tShirtSize = {
-        en: 'Please select your T-shirt size.',
-        bn: 'অনুগ্রহ করে আপনার টি-শার্টের সাইজ নির্বাচন করুন।',
+    try {
+      const formData: RegistrationFormData = {
+        fullName,
+        photoUrl,
+        photoStoragePath: photoStoragePath || (photoUrl ? extractStoragePathFromPublicUrl(photoUrl) || undefined : undefined),
+        mobileNumber,
+        email: email.trim() || undefined,
+        address,
+        gender,
+        bloodGroup,
+        hasParent: effectiveHasParent,
+        parentName: effectiveHasParent ? parentName.trim() : undefined,
+        parentAge: effectiveHasParent && parentAge ? Number(parentAge) : undefined,
+        parentPhone: effectiveHasParent ? parentPhone.trim() : undefined,
+        parentRelation: effectiveHasParent ? parentRelation : undefined,
+        parentPhotoUrl: effectiveHasParent ? parentPhotoUrl : undefined,
+        parentPhotoStoragePath: effectiveHasParent ? (parentPhotoStoragePath || (parentPhotoUrl ? extractStoragePathFromPublicUrl(parentPhotoUrl) || undefined : undefined)) : undefined,
+        category,
+        studentId: category === 'current' ? studentId.trim() : undefined,
+        passingYear: category === 'former' ? passingYear : undefined,
+        lastClassAttended: category === 'former' ? lastClassAttended : undefined,
+        currentClass: category === 'current' ? currentClass : undefined,
+        batchName: getComputedBatch(),
+        groupOrSection: category === 'current' ? groupOrSection : undefined,
+        rollNumber: category === 'current' ? rollNumber : undefined,
+        tShirtSize: tShirtSize as TShirtSize,
+        donationAmount,
+        termsAccepted: true,
       };
-    }
 
-    // Strict validation for current student ID status
-    if (category === 'current') {
-      if (!studentId.trim()) {
-        customErrors.studentId = {
-          en: 'Student ID is mandatory for current students.',
-          bn: 'বর্তমান শিক্ষার্থীদের জন্য স্টুডেন্ট আইডি প্রদান আবশ্যক।',
-        };
-      } else {
-        const check = StudentIdService.verifyStudentId(studentId);
-        if (!check.success || check.status !== 'AVAILABLE') {
-          customErrors.studentId = {
-            en: check.messageEn,
-            bn: check.messageBn,
+      const result = validateRegistrationData(formData);
+      const customErrors: Record<string, { en: string; bn: string }> = { ...result.errors };
+
+      // Strict validation for former students academic information
+      if (category === 'former') {
+        if (!passingYear || !passingYear.trim()) {
+          customErrors.passingYear = {
+            en: 'Please select your passing / graduation year.',
+            bn: 'অনুগ্রহ করে পাস বা অধ্যয়নের শেষ বছর নির্বাচন করুন।',
+          };
+        }
+        if (!lastClassAttended || !lastClassAttended.trim()) {
+          customErrors.lastClassAttended = {
+            en: 'Please select the last class you attended.',
+            bn: 'অনুগ্রহ করে আপনার সর্বশেষ অধ্যয়নের শ্রেণি নির্বাচন করুন।',
           };
         }
       }
-    }
 
-    // Multiple students or family members can register using the same mobile number (e.g. parent's phone or shared contact).
-    // We only prevent duplicate registration if the EXACT same alumnus (same name, batch, and mobile) is already registered.
-    // For Current Students, Roll/Student ID verification above guarantees uniqueness.
-    const normalizedMobileNumber = normalizeBangladeshiMobileNumber(mobileNumber);
-    if (normalizedMobileNumber && category === 'former') {
-      const cleanName = fullName.trim().toLowerCase();
-      const cleanBatch = batchName.trim().toLowerCase();
-      const isAlumniExactDuplicate = AppStore.getRegistrations().some(
-        (registration) =>
-          registration.category === 'former' &&
-          normalizeBangladeshiMobileNumber(registration.mobileNumber) === normalizedMobileNumber &&
-          registration.fullName?.trim().toLowerCase() === cleanName &&
-          registration.batchName?.trim().toLowerCase() === cleanBatch
-      );
-      if (isAlumniExactDuplicate) {
-        customErrors.mobileNumber = {
-          en: 'A registration with this name, batch, and mobile number already exists.',
-          bn: 'এই নাম, ব্যাচ এবং মোবাইল নম্বর দিয়ে ইতোমধ্যে একটি নিবন্ধন রয়েছে।',
+      if (!tShirtSize || !String(tShirtSize).trim()) {
+        customErrors.tShirtSize = {
+          en: 'Please select your T-shirt size.',
+          bn: 'অনুগ্রহ করে আপনার টি-শার্টের সাইজ নির্বাচন করুন।',
         };
       }
-    }
 
-    if (Object.keys(customErrors).length > 0) {
-      setValidationErrors(customErrors);
-      setIsSubmitting(false); // Re-enable on validation errors so user can fix
-      const firstInvalidField = Object.keys(customErrors)[0];
-      window.requestAnimationFrame(() => {
-        const field = document.querySelector<HTMLElement>(
-          `[name="${firstInvalidField}"], [data-validation-field="${firstInvalidField}"]`
+      // Strict validation for current student ID status against authoritative cloud RPC
+      if (category === 'current') {
+        const cleanEnteredId = studentId.trim().toUpperCase();
+        if (!cleanEnteredId) {
+          customErrors.studentId = {
+            en: 'Student ID is mandatory for current students.',
+            bn: 'বর্তমান শিক্ষার্থীদের জন্য স্টুডেন্ট আইডি প্রদান আবশ্যক।',
+          };
+        } else {
+          const alreadyVerifiedSameId = Boolean(
+            idVerificationResult?.success &&
+              idVerificationResult.status === 'AVAILABLE' &&
+              idVerificationResult.record?.studentId?.trim().toUpperCase() === cleanEnteredId
+          );
+
+          const check = await StudentIdService.verifyStudentIdAsync(cleanEnteredId);
+          if (!check.success || check.status !== 'AVAILABLE') {
+            if (!(alreadyVerifiedSameId && check.isNetworkError)) {
+              customErrors.studentId = {
+                en: check.messageEn,
+                bn: check.messageBn,
+              };
+              setIdVerificationResult(check);
+            }
+          } else {
+            setIdVerificationResult(check);
+            if (check.record?.studentName && !formData.fullName.trim()) {
+              formData.fullName = check.record.studentName;
+              setFullName(check.record.studentName);
+            }
+            if (check.record?.className && !formData.currentClass) {
+              formData.currentClass = check.record.className;
+              setCurrentClass(check.record.className);
+            }
+          }
+        }
+      }
+
+      // Multiple students or family members can register using the same mobile number (e.g. parent's phone or shared contact).
+      // We only prevent duplicate registration if the EXACT same alumnus (same name, batch, and mobile) is already registered.
+      // For Current Students, Roll/Student ID verification above guarantees uniqueness.
+      const normalizedMobileNumber = normalizeBangladeshiMobileNumber(mobileNumber);
+      if (normalizedMobileNumber && category === 'former') {
+        const cleanName = fullName.trim().toLowerCase();
+        const cleanBatch = batchName.trim().toLowerCase();
+        const isAlumniExactDuplicate = AppStore.getRegistrations().some(
+          (registration) =>
+            registration.category === 'former' &&
+            normalizeBangladeshiMobileNumber(registration.mobileNumber) === normalizedMobileNumber &&
+            registration.fullName?.trim().toLowerCase() === cleanName &&
+            registration.batchName?.trim().toLowerCase() === cleanBatch
         );
-        field?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        field?.focus({ preventScroll: true });
-      });
-      return;
-    }
+        if (isAlumniExactDuplicate) {
+          customErrors.mobileNumber = {
+            en: 'A registration with this name, batch, and mobile number already exists.',
+            bn: 'এই নাম, ব্যাচ এবং মোবাইল নম্বর দিয়ে ইতোমধ্যে একটি নিবন্ধন রয়েছে।',
+          };
+        }
+      }
 
-    setValidationErrors({});
-    onInitiatePayment(formData, fees);
+      if (Object.keys(customErrors).length > 0) {
+        setValidationErrors(customErrors);
+        setIsSubmitting(false); // Re-enable on validation errors so user can fix
+        const firstInvalidField = Object.keys(customErrors)[0];
+        window.requestAnimationFrame(() => {
+          const field = document.querySelector<HTMLElement>(
+            `[name="${firstInvalidField}"], [data-validation-field="${firstInvalidField}"]`
+          );
+          field?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          field?.focus({ preventScroll: true });
+        });
+        return;
+      }
+
+      setValidationErrors({});
+      onInitiatePayment(formData, fees);
+    } catch (err: any) {
+      console.error('[RegistrationPage] Submit error:', err);
+      setValidationErrors({
+        termsAccepted: {
+          en: err?.message || 'Unable to proceed to payment right now. Please try again.',
+          bn: err?.message || 'এই মুহূর্তে পেমেন্ট শুরু করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+        },
+      });
+      setIsSubmitting(false);
+    }
   };
 
   // Generate passing years 1962 to 2026
@@ -1099,7 +1130,11 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
 
         {/* CURRENT STUDENT SPECIFIC: 1. ACADEMIC INFORMATION & INSTITUTIONAL VERIFICATION (FIRST STEP) */}
         {selectedCategoryOpen && category === 'current' && (
-          <div className="bg-white rounded-2xl p-4 sm:p-8 shadow-sm border border-slate-200 space-y-6">
+          <div
+            data-validation-field="studentId"
+            aria-invalid={Boolean(validationErrors.studentId)}
+            className="bg-white rounded-2xl p-4 sm:p-8 shadow-sm border border-slate-200 space-y-6"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <GraduationCap className="w-5 h-5 text-[#0284C7]" />
@@ -1153,6 +1188,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
                     <div className="relative flex-1 min-w-0">
                       <School className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                       <input
+                        name="studentId"
                         type="text"
                         value={studentId}
                         onChange={(e) => {
@@ -1331,6 +1367,12 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
                   </div>
                 </div>
               </div>
+            )}
+            {validationErrors.studentId && idVerificationResult?.success && (
+              <p className="text-xs text-rose-600 flex items-center gap-1 font-medium">
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span>{validationErrors.studentId[language]}</span>
+              </p>
             )}
           </div>
         )}
@@ -2325,6 +2367,26 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
               <span>৳ {totalPayableWithCharge.toLocaleString()} BDT</span>
             </div>
           </div>
+
+          {Object.keys(validationErrors).length > 0 && (
+            <div
+              data-validation-field="termsAccepted"
+              role="alert"
+              className="p-3.5 rounded-2xl bg-rose-950/70 border border-rose-500/60 text-rose-100 text-xs flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold text-rose-200">
+                  {language === 'bn'
+                    ? 'পেমেন্টে এগিয়ে যাওয়ার আগে নিচের তথ্যটি যাচাই করুন:'
+                    : 'Please check the following before proceeding to payment:'}
+                </p>
+                <p className="text-rose-100/95">
+                  {validationErrors[Object.keys(validationErrors)[0]][language]}
+                </p>
+              </div>
+            </div>
+          )}
 
           {isGlobalRegistrationOpen(feeSettings) && isCategoryRegistrationOpen(category, feeSettings) ? (
             <button

@@ -548,7 +548,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
           bn: 'বর্তমান শিক্ষার্থীদের জন্য স্টুডেন্ট আইডি প্রদান আবশ্যক।',
         };
       } else if (!idVerificationResult?.success) {
-        const check = StudentIdService.verifyStudentId(studentId);
+        const check = await StudentIdService.verifyStudentIdAsync(studentId);
         if (!check.success || check.status !== 'AVAILABLE') {
           customErrors.studentId = {
             en: check.messageEn || 'Please click "Verify ID" to load official student details.',

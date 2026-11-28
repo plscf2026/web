@@ -857,6 +857,7 @@ export interface CurrentStudentIdRecord {
 export interface StudentIdVerificationResult {
   success: boolean;
   status: 'AVAILABLE' | 'NOT_FOUND' | 'ALREADY_USED' | 'INACTIVE' | 'RESERVED';
+  isNetworkError?: boolean;
   messageEn: string;
   messageBn: string;
   record?: {
