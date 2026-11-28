@@ -34,6 +34,11 @@ import {
   calculateGatewayCharge,
 } from '../utils/rules';
 import { sanitizeInput } from '../utils/security';
+import {
+  DonationCommunityState,
+  mergeCommunityDonationsState,
+  resolveDonationDisplayMetrics,
+} from '../utils/donationViewState';
 import { ThankYouCardBadge } from './ThankYouCardBadge';
 import { GovernanceClosureNoticeCard } from './common/GovernanceClosureNoticeCard';
 
@@ -97,8 +102,11 @@ export const DonationPage: React.FC<DonationPageProps> = ({
   const [isVerifyingPending, setIsVerifyingPending] = useState(false);
 
   // Live community donations list & fee settings
-  const [donationsList, setDonationsList] = useState<DonationRecord[]>([]);
-  const [authoritativeTotalRaised, setAuthoritativeTotalRaised] = useState<number | null>(null);
+  const [communityState, setCommunityState] = useState<DonationCommunityState>(() => ({
+    donationsList: AppStore.getDonations(),
+    authoritativeTotalRaised: null,
+    authoritativeDonorCount: null,
+  }));
   const [feeSettings, setFeeSettings] = useState<FeeSettings>(
     () => initialFeeSettings || GovernanceSettingsService.getConfirmedSettings() || AppStore.getFeeSettings()
   );
@@ -112,47 +120,44 @@ export const DonationPage: React.FC<DonationPageProps> = ({
     }
   }, [initialFeeSettings]);
 
+  // Effect A: Fetch live community donations & transparency totals (never depends on feeSettings / donationOpen)
   useEffect(() => {
-    // 1. Initial read from local cache
-    setDonationsList(AppStore.getDonations());
-    setFeeSettings(initialFeeSettings || GovernanceSettingsService.getConfirmedSettings() || AppStore.getFeeSettings());
-    InternationalPaymentService.fetchFromSupabase().catch(() => {});
-
-    // 2. Fetch live donations (full table for authenticated admins, safe non-PII RPC summary for public visitors)
+    let active = true;
     const syncCommunityDonations = async () => {
       try {
-        const res = await SupabaseService.fetchDonations();
+        const [res, summary] = await Promise.all([
+          SupabaseService.fetchDonations(),
+          FinancialService.getFinancialTransparencySummary(),
+        ]);
+        if (!active) return;
+
         if (res.data && res.data.length > 0 && !res.error) {
-          setDonationsList(res.data);
           AppStore.saveDonations(res.data);
         }
-        const summary = await FinancialService.getFinancialTransparencySummary();
-        if (typeof summary.total_donations === 'number') {
-          setAuthoritativeTotalRaised(summary.total_donations);
-        }
-        if ((!res.data || res.data.length === 0) && Array.isArray(summary.recent_donations)) {
-          const publicMapped: DonationRecord[] = summary.recent_donations.map((d) => ({
-            id: d.id,
-            donorName: d.is_anonymous ? 'Anonymous Well-Wisher' : d.donor_name,
-            mobileNumber: '',
-            email: '',
-            amount: Number(d.amount) || 0,
-            purpose: d.purpose || 'General Reunion Fund',
-            paymentMethod: (d.payment_method as any) || 'bkash',
-            transactionId: '',
-            date: d.donation_date || new Date().toISOString().split('T')[0],
-            paymentStatus: 'paid',
-            year: 2027,
-            isAnonymous: Boolean(d.is_anonymous),
-            createdAt: d.created_at || d.donation_date,
-          }));
-          setDonationsList(publicMapped);
-        }
+
+        setCommunityState((prev) =>
+          mergeCommunityDonationsState(prev, {
+            tableDonations: res.data,
+            tableError: res.error,
+            summaryTotalDonations: summary.total_donations,
+            summaryDonorCount: summary.donor_count,
+            summaryRecentDonations: summary.recent_donations,
+            isSummaryAuthoritative: summary.is_authoritative !== false,
+          })
+        );
       } catch (err) {
         console.warn('Error fetching live donations from Supabase:', err);
       }
     };
     void syncCommunityDonations();
+    return () => {
+      active = false;
+    };
+  }, [completedDonation]);
+
+  // Effect B: Subscribe to governance & international payment settings without resetting donation metrics
+  useEffect(() => {
+    InternationalPaymentService.fetchFromSupabase().catch(() => {});
 
     const handleSync = (e: any) => {
       if (e.detail) setFeeSettings(e.detail);
@@ -171,7 +176,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
       unsubGov();
       unsubIntl();
     };
-  }, [completedDonation, initialFeeSettings]);
+  }, []);
 
   // 3. Auto-handle return from PayStation gateway callback
   useEffect(() => {
@@ -213,8 +218,17 @@ export const DonationPage: React.FC<DonationPageProps> = ({
             verifyRes.result
           );
           setCompletedDonation(donation);
-          setDonationsList(AppStore.getDonations());
-          setAuthoritativeTotalRaised((prev) => (typeof prev === 'number' ? prev + (Number(donation.amount) || pending.amount) : prev));
+          setCommunityState((prev) => ({
+            donationsList: AppStore.getDonations(),
+            authoritativeTotalRaised:
+              typeof prev.authoritativeTotalRaised === 'number'
+                ? prev.authoritativeTotalRaised + (Number(donation.amount) || pending.amount)
+                : prev.authoritativeTotalRaised,
+            authoritativeDonorCount:
+              typeof prev.authoritativeDonorCount === 'number'
+                ? prev.authoritativeDonorCount + 1
+                : prev.authoritativeDonorCount,
+          }));
           sessionStorage.removeItem('plscf_pending_donation');
           localStorage.removeItem('plscf_pending_donation');
           PayStationService.clearPendingSession();
@@ -263,8 +277,17 @@ export const DonationPage: React.FC<DonationPageProps> = ({
             verifyRes.result
           );
           setCompletedDonation(donation);
-          setDonationsList(AppStore.getDonations());
-          setAuthoritativeTotalRaised((prev) => (typeof prev === 'number' ? prev + (Number(donation.amount) || principalAmt) : prev));
+          setCommunityState((prev) => ({
+            donationsList: AppStore.getDonations(),
+            authoritativeTotalRaised:
+              typeof prev.authoritativeTotalRaised === 'number'
+                ? prev.authoritativeTotalRaised + (Number(donation.amount) || principalAmt)
+                : prev.authoritativeTotalRaised,
+            authoritativeDonorCount:
+              typeof prev.authoritativeDonorCount === 'number'
+                ? prev.authoritativeDonorCount + 1
+                : prev.authoritativeDonorCount,
+          }));
           sessionStorage.removeItem('plscf_pending_donation');
           localStorage.removeItem('plscf_pending_donation');
           PayStationService.clearPendingSession();
@@ -281,17 +304,10 @@ export const DonationPage: React.FC<DonationPageProps> = ({
   const effectiveAmount = customAmount ? Math.max(0, Number(customAmount) || 0) : selectedAmount;
   const donationGatewayCharge = calculateGatewayCharge(effectiveAmount);
   const donationTotalPayable = Math.round((effectiveAmount + donationGatewayCharge) * 100) / 100;
-  const totalRaised =
-    authoritativeTotalRaised !== null
-      ? authoritativeTotalRaised
-      : donationsList.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-
-  // Top 10 Donors sorted by donation amount descending (Donors Hall of Fame)
-  const top10Donors = useMemo(() => {
-    return [...donationsList]
-      .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
-      .slice(0, 10);
-  }, [donationsList]);
+  const { totalRaised, verifiedDonorCount, top10Donors } = useMemo(
+    () => resolveDonationDisplayMetrics(communityState),
+    [communityState]
+  );
 
   const handleSelectPreset = (amount: number) => {
     setSelectedAmount(amount);
@@ -327,8 +343,17 @@ export const DonationPage: React.FC<DonationPageProps> = ({
           verifyRes.result
         );
         setCompletedDonation(donation);
-        setDonationsList(AppStore.getDonations());
-        setAuthoritativeTotalRaised((prev) => (typeof prev === 'number' ? prev + (Number(donation.amount) || principalAmt) : prev));
+        setCommunityState((prev) => ({
+          donationsList: AppStore.getDonations(),
+          authoritativeTotalRaised:
+            typeof prev.authoritativeTotalRaised === 'number'
+              ? prev.authoritativeTotalRaised + (Number(donation.amount) || principalAmt)
+              : prev.authoritativeTotalRaised,
+          authoritativeDonorCount:
+            typeof prev.authoritativeDonorCount === 'number'
+              ? prev.authoritativeDonorCount + 1
+              : prev.authoritativeDonorCount,
+        }));
         sessionStorage.removeItem('plscf_pending_donation');
         localStorage.removeItem('plscf_pending_donation');
         PayStationService.clearPendingSession();
@@ -557,7 +582,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
                 {isBangla ? 'অনুদাতা সদস্য' : 'Verified Donors'}
               </span>
               <p className="text-xl font-bold font-mono text-white">
-                {donationsList.length}
+                {verifiedDonorCount}
               </p>
             </div>
           </div>

@@ -244,6 +244,7 @@ export interface FinancialTransparencySummary {
   total_rejected_collection?: number;
   total_online_collection?: number;
   total_manual_collection?: number;
+  is_authoritative?: boolean;
 }
 
 export interface PersonalDonationRecord {
@@ -315,6 +316,7 @@ export class FinancialService {
           total_rejected_collection: Number(data.total_rejected_collection || 0),
           total_online_collection: Number(data.total_online_collection ?? data.total_registration_fees ?? 0),
           total_manual_collection: Number(data.total_manual_collection || 0),
+          is_authoritative: true,
         };
       }
       if (error) {
@@ -325,7 +327,8 @@ export class FinancialService {
     }
 
     // Resilient offline fallback calculation from AppStore
-    return this.computeLocalFinancialSummary();
+    const fallback = this.computeLocalFinancialSummary();
+    return { ...fallback, is_authoritative: false };
   }
 
   /**
