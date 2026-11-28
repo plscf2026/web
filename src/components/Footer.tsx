@@ -263,9 +263,11 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 text-slate-400">
-            <span>{language === 'bn' ? 'ঐতিহ্যের ৬৫ বছর উদ্‌যাপনে' : 'Celebrating 65 Years with'}</span>
+            <span>
+              A proud initiative by <strong className="font-bold text-slate-200">SSC 2016</strong> Batch
+            </span>
             <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500 inline" />
-            <span>{language === 'bn' ? 'সকল শিক্ষক, অ্যালামনাই ও শিক্ষার্থী' : 'Faculty, Alumni & Students'}</span>
+            <span>| Built with love for our alma mater.</span>
           </div>
         </div>
       </div>
