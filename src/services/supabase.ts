@@ -332,26 +332,32 @@ function toRegistrationDbRow(reg: RegistrationRecord, year: number = 2027) {
 }
 
 /**
+ * Resolve a Supabase Storage CDN photo URL consistently across DB rows, ticket lookup, and QR scanner payloads.
+ */
+export function resolveStudentPhotoUrl(
+  rawUrl?: string | null,
+  storagePath?: string | null
+): string {
+  const cleanStoragePath = typeof storagePath === 'string' ? storagePath.trim().replace(/^\/+/, '') : '';
+  if (cleanStoragePath) {
+    return `${SUPABASE_URL}/storage/v1/object/public/student-photos/${cleanStoragePath}`;
+  }
+  const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!url || url.startsWith('data:image/') || url.includes('images.unsplash.com') || url.includes('via.placeholder.com')) {
+    return '';
+  }
+  return url;
+}
+
+/**
  * Normalize database row into application RegistrationRecord
  */
 export function fromRegistrationDbRow(row: any): RegistrationRecord {
   const photoStoragePath = row.photo_storage_path || row.photoStoragePath || null;
   const parentPhotoStoragePath = row.parent_photo_storage_path || row.parentPhotoStoragePath || null;
 
-  // Resolve photo URL: If storage path exists, use Supabase CDN; otherwise use valid HTTP url without Unsplash
-  let resolvedPhotoUrl = row.photo_url || row.photoUrl || '';
-  if (photoStoragePath) {
-    resolvedPhotoUrl = `${SUPABASE_URL}/storage/v1/object/public/student-photos/${photoStoragePath.replace(/^\/+/, '')}`;
-  } else if (typeof resolvedPhotoUrl === 'string' && (resolvedPhotoUrl.startsWith('data:image/') || resolvedPhotoUrl.includes('images.unsplash.com'))) {
-    resolvedPhotoUrl = '';
-  }
-
-  let resolvedParentPhotoUrl = row.parent_photo_url || row.parentPhotoUrl;
-  if (parentPhotoStoragePath) {
-    resolvedParentPhotoUrl = `${SUPABASE_URL}/storage/v1/object/public/student-photos/${parentPhotoStoragePath.replace(/^\/+/, '')}`;
-  } else if (resolvedParentPhotoUrl && typeof resolvedParentPhotoUrl === 'string' && (resolvedParentPhotoUrl.startsWith('data:image/') || resolvedParentPhotoUrl.includes('images.unsplash.com'))) {
-    resolvedParentPhotoUrl = undefined;
-  }
+  const resolvedPhotoUrl = resolveStudentPhotoUrl(row.photo_url || row.photoUrl || '', photoStoragePath);
+  const resolvedParentPhotoUrl = resolveStudentPhotoUrl(row.parent_photo_url || row.parentPhotoUrl || '', parentPhotoStoragePath) || undefined;
 
   return {
     id: row.id,
@@ -1348,8 +1354,20 @@ export const SupabaseService = {
         if (data.type === 'donation' && data.donation) {
           return { type: 'donation', donation: fromDonationDbRow(data.donation) };
         }
-        if (data.student || data.ticket) {
-          const reg = fromRegistrationDbRow(data.student || data.ticket);
+        if (data.student || data.ticket || (data.type === 'guardian' && data.guardian)) {
+          const sourceRow = data.student || data.ticket || {
+            ...data.guardian,
+            full_name: data.guardian.guardian_name || data.guardian.full_name,
+            participant_type: 'guardian',
+            has_parent: true,
+            parent_name: data.guardian.guardian_name,
+            parent_relation: data.guardian.guardian_relation,
+            parent_photo_url: data.guardian.photo_url,
+            parent_photo_storage_path: data.guardian.photo_storage_path,
+            guardian_registration_id: data.guardian.id,
+            guardian_qr_token: data.guardian.qr_token,
+          };
+          const reg = fromRegistrationDbRow(sourceRow);
           if (data.guardian) {
             reg.hasParent = true;
             reg.guardianRegistrationId = data.guardian.id || reg.guardianRegistrationId;
@@ -1357,8 +1375,15 @@ export const SupabaseService = {
             reg.parentName = data.guardian.guardian_name || reg.parentName;
             reg.parentRelation = data.guardian.guardian_relation || reg.parentRelation;
             reg.parentPhone = data.guardian.guardian_phone || data.guardian.mobile_number || reg.parentPhone;
-            if (data.guardian.photo_url) {
-              reg.parentPhotoUrl = data.guardian.photo_url;
+            const resolvedGuardPhoto = resolveStudentPhotoUrl(
+              data.guardian.photo_url,
+              data.guardian.photo_storage_path
+            );
+            if (resolvedGuardPhoto) {
+              reg.parentPhotoUrl = resolvedGuardPhoto;
+            }
+            if (data.guardian.photo_storage_path) {
+              reg.parentPhotoStoragePath = data.guardian.photo_storage_path;
             }
           }
           if (data.type === 'guardian') {
@@ -1447,11 +1472,20 @@ export const SupabaseService = {
         const res = data as any;
         if (res.success && res.student) {
           const s = res.student;
+          const resolvedPhotoUrl = resolveStudentPhotoUrl(
+            s.photoUrl || s.photo_url,
+            s.photoStoragePath || s.photo_storage_path
+          );
+          const resolvedParentPhotoUrl = resolveStudentPhotoUrl(
+            s.parentPhotoUrl || s.parent_photo_url,
+            s.parentPhotoStoragePath || s.parent_photo_storage_path
+          );
           const regRecord: RegistrationRecord = {
             id: s.id,
             fullName: s.fullName,
             fullNameBn: s.fullNameBn || undefined,
-            photoUrl: s.photoUrl || undefined,
+            photoUrl: resolvedPhotoUrl || '',
+            photoStoragePath: s.photoStoragePath || s.photo_storage_path || undefined,
             category: s.category || 'former',
             batchName: s.batchName || 'General',
             passingYear: s.passingYear || undefined,
@@ -1465,14 +1499,14 @@ export const SupabaseService = {
             totalPaid: 0,
             transactionId: '',
             paymentMethod: 'bkash',
-            isTShirtCollected: false,
+            isTShirtCollected: Boolean(s.isTShirtCollected ?? s.is_tshirt_collected ?? false),
             isCheckedIn: Boolean(s.isCheckedIn ?? s.isInside ?? (s.gateStatus === 'ENTRY')),
             gateStatus: (s.gateStatus || (s.isCheckedIn || s.isInside ? 'ENTRY' : 'NOT_ENTERED')) as any,
             // STRICT PRIVACY: Zero PII returned to scanner clients
             mobileNumber: '',
             email: null,
             address: '',
-            tShirtSize: 'L',
+            tShirtSize: (s.tShirtSize || s.t_shirt_size || 'L') as any,
             // Guardian / Accompanying Parent Details
             hasParent: Boolean(s.hasParent || s.isGuardianPass),
             participantType: (s.participantType || res.participantType || (s.isGuardianPass ? 'guardian' : 'student')) as 'student' | 'guardian',
@@ -1482,7 +1516,8 @@ export const SupabaseService = {
             parentName: s.parentName || (s.isGuardianPass ? s.fullName : undefined),
             parentRelation: s.parentRelation || s.guardianRelation || undefined,
             parentPhone: s.parentPhone || undefined,
-            parentPhotoUrl: s.parentPhotoUrl || undefined,
+            parentPhotoUrl: resolvedParentPhotoUrl || undefined,
+            parentPhotoStoragePath: s.parentPhotoStoragePath || s.parent_photo_storage_path || undefined,
             isManualRegistration: Boolean(s.isManualRegistration),
             registrationApprovalStatus: s.registrationApprovalStatus || 'approved',
           };
@@ -1569,11 +1604,16 @@ export const SupabaseService = {
       if (!edgeError && edgeData) {
         if (edgeData.success && edgeData.student) {
           const s = edgeData.student;
+          const resolvedPhotoUrl = resolveStudentPhotoUrl(
+            s.photoUrl || s.photo_url,
+            s.photoStoragePath || s.photo_storage_path
+          );
           const regRecord: RegistrationRecord = {
             id: s.id,
             fullName: s.fullName,
             fullNameBn: s.fullNameBn || undefined,
-            photoUrl: s.photoUrl || undefined,
+            photoUrl: resolvedPhotoUrl || '',
+            photoStoragePath: s.photoStoragePath || s.photo_storage_path || undefined,
             category: s.category || 'former',
             batchName: s.batchName || 'General',
             passingYear: s.passingYear || undefined,
@@ -1587,11 +1627,11 @@ export const SupabaseService = {
             totalPaid: 0,
             transactionId: '',
             paymentMethod: 'bkash',
-            isTShirtCollected: false,
+            isTShirtCollected: Boolean(s.isTShirtCollected ?? s.is_tshirt_collected ?? false),
             mobileNumber: '',
             email: null,
             address: '',
-            tShirtSize: 'L',
+            tShirtSize: (s.tShirtSize || s.t_shirt_size || 'L') as any,
           };
           return { success: true, verified: true, student: regRecord };
         }

@@ -485,6 +485,11 @@ export class AppStore {
     const yearTableName = `registrations_${year || 2027}`;
     const dbUpdates: any = {};
     if (updates.isTShirtCollected !== undefined) dbUpdates.is_tshirt_collected = updates.isTShirtCollected;
+    if (updates.tShirtSize !== undefined) dbUpdates.t_shirt_size = updates.tShirtSize;
+    if (updates.fullName !== undefined) dbUpdates.full_name = updates.fullName;
+    if (updates.mobileNumber !== undefined) dbUpdates.mobile_number = updates.mobileNumber;
+    if (updates.photoUrl !== undefined) dbUpdates.photo_url = updates.photoUrl;
+    if (updates.photoStoragePath !== undefined) dbUpdates.photo_storage_path = updates.photoStoragePath;
     if (updates.isCheckedIn !== undefined) dbUpdates.is_checked_in = updates.isCheckedIn;
     if (updates.paymentStatus !== undefined) dbUpdates.payment_status = updates.paymentStatus;
     if (updates.totalPaid !== undefined) dbUpdates.total_paid = updates.totalPaid;
@@ -510,7 +515,9 @@ export class AppStore {
         SupabaseService.toggleTShirtDistribution(list[index].id, updates.isTShirtCollected).catch(() => {});
       }
       supabase.from(yearTableName).update(dbUpdates).eq('id', list[index].id).then(undefined, () => {});
-      supabase.from('registrations_2027').update(dbUpdates).eq('id', list[index].id).then(undefined, () => {});
+      if (yearTableName !== 'registrations_2027') {
+        supabase.from('registrations_2027').update(dbUpdates).eq('id', list[index].id).then(undefined, () => {});
+      }
     }
 
     if (typeof window !== 'undefined') {
@@ -664,7 +671,8 @@ export class AppStore {
     // guardian QR codes never resolve to the student record or fail against the student's qrToken;
     // legacy PAR- manual passes without independent -G IDs still use local fallback).
     const local = isIndependentGuardianId ? undefined : this.findRegistration(clean);
-    if (local) {
+    const localHasCompletePhotoAndSize = Boolean(local?.photoUrl && local?.tShirtSize);
+    if (local && localHasCompletePhotoAndSize) {
       if (isGuardian && !local.hasParent) {
         return {
           success: false,
@@ -719,14 +727,81 @@ export class AppStore {
     // 2. Authoritative verification via cloud
     const cloudRes = await SupabaseService.verifyStudentTicket(clean, safeToken, staffId);
     if (cloudRes.verified && cloudRes.student) {
-      // Cache student records locally for subsequent rapid scans (never pollute student cache with guardian passes)
+      // Cache/refresh student records locally for subsequent rapid scans (never pollute student cache with guardian passes)
       if (cloudRes.student.participantType !== 'guardian') {
         const current = this.getRegistrations();
-        if (!current.some((r) => r.id === cloudRes.student!.id)) {
+        const existingIdx = current.findIndex((r) => r.id === cloudRes.student!.id);
+        if (existingIdx === -1) {
           this.saveRegistrations([cloudRes.student, ...current]);
+        } else {
+          const updated = [...current];
+          updated[existingIdx] = {
+            ...updated[existingIdx],
+            ...cloudRes.student,
+            mobileNumber: updated[existingIdx].mobileNumber || cloudRes.student.mobileNumber,
+            email: updated[existingIdx].email ?? cloudRes.student.email,
+            address: updated[existingIdx].address || cloudRes.student.address,
+            totalPaid: updated[existingIdx].totalPaid || cloudRes.student.totalPaid,
+            registrationFee: updated[existingIdx].registrationFee || cloudRes.student.registrationFee,
+            transactionId: updated[existingIdx].transactionId || cloudRes.student.transactionId,
+          };
+          this.saveRegistrations(updated);
         }
       }
       return { ...cloudRes, status: 'VERIFIED' };
+    }
+
+    // If a cached local record exists without photoUrl (e.g., offline manual record), preserve offline verification
+    if (local && (cloudRes.errorType === 'NOT_FOUND' || cloudRes.errorType === 'NETWORK_ERROR')) {
+      if (isGuardian && !local.hasParent) {
+        return {
+          success: false,
+          verified: false,
+          status: 'GUARDIAN_NOT_REGISTERED',
+          errorType: 'NOT_FOUND',
+          error: `Parent/Guardian pass not registered for student "${local.id}".`,
+        };
+      }
+      if (local.registrationApprovalStatus === 'pending') {
+        return {
+          success: false,
+          verified: false,
+          status: 'PENDING_APPROVAL',
+          errorType: 'PENDING_APPROVAL',
+          error: `ID Card Not Approved by Admin (PENDING APPROVAL: awaiting Super Admin approval for "${local.id}"). QR Code is currently inactive.`,
+        };
+      }
+      if (local.registrationApprovalStatus === 'rejected') {
+        return {
+          success: false,
+          verified: false,
+          status: 'REGISTRATION_REJECTED',
+          errorType: 'REGISTRATION_REJECTED',
+          error: `ID Card Not Approved by Admin — REGISTRATION REJECTED: Registration "${local.id}" was rejected by Super Admin. Facility access denied.`,
+        };
+      }
+      if (local.paymentStatus !== 'paid' && local.registrationApprovalStatus !== 'approved') {
+        return {
+          success: false,
+          verified: false,
+          status: 'UNPAID',
+          errorType: 'UNPAID',
+          error: `Payment Pending: Registration "${local.id}" is in "${local.paymentStatus}" status.`,
+        };
+      }
+      if (safeToken && local.qrToken) {
+        const rawToken = safeToken.replace(/^P-/i, '');
+        if (local.qrToken.toUpperCase() !== safeToken && local.qrToken.toUpperCase() !== rawToken) {
+          return {
+            success: false,
+            verified: false,
+            status: 'TOKEN_MISMATCH',
+            errorType: 'TOKEN_MISMATCH',
+            error: `Cryptographic QR token mismatch for registration "${local.id}".`,
+          };
+        }
+      }
+      return { success: true, verified: true, status: 'VERIFIED', student: local };
     }
 
     if ((cloudRes as any).errorType === 'PENDING_APPROVAL') {

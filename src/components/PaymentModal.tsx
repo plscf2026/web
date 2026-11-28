@@ -308,22 +308,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       let persistedPhotoUrl = enrichedFormData.photoUrl;
       let persistedPhotoPath = enrichedFormData.photoStoragePath || extractStoragePathFromPublicUrl(persistedPhotoUrl) || null;
       if (persistedPhotoUrl && isBase64DataUrl(persistedPhotoUrl)) {
-        try {
-          const uploadRes = await StudentPhotoStorageService.uploadStudentPhoto({
-            fileOrDataUrl: persistedPhotoUrl,
-            registrationId: pendingRecord.id,
-            batchYear: enrichedFormData.passingYear,
-            category: enrichedFormData.category,
-            currentClass: enrichedFormData.currentClass,
-            isParent: false,
-          });
-          if (uploadRes.success && uploadRes.storagePath) {
-            persistedPhotoPath = uploadRes.storagePath;
-            persistedPhotoUrl = uploadRes.publicUrl;
-          }
-        } catch (photoErr) {
-          console.warn('[PaymentModal] Pre-checkout student photo upload warning:', photoErr);
+        const uploadRes = await StudentPhotoStorageService.uploadStudentPhoto({
+          fileOrDataUrl: persistedPhotoUrl,
+          registrationId: pendingRecord.id,
+          batchYear: enrichedFormData.passingYear,
+          category: enrichedFormData.category,
+          currentClass: enrichedFormData.currentClass,
+          isParent: false,
+        });
+        if (!uploadRes.success || !uploadRes.publicUrl || isBase64DataUrl(uploadRes.publicUrl)) {
+          throw new Error(
+            uploadRes.error ||
+              (isBangla
+                ? 'শিক্ষার্থীর ছবি Supabase স্টোরেজে সংরক্ষণ করা যায়নি। অনুগ্রহ করে ছবি পুনরায় আপলোড করুন।'
+                : 'Could not save student photo to Supabase Storage. Please re-upload your photo and try again.')
+          );
         }
+        persistedPhotoPath = uploadRes.storagePath;
+        persistedPhotoUrl = uploadRes.publicUrl;
       }
 
       let persistedParentPhotoUrl = enrichedFormData.parentPhotoUrl || null;
@@ -332,22 +334,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         (persistedParentPhotoUrl ? extractStoragePathFromPublicUrl(persistedParentPhotoUrl) : null) ||
         null;
       if (persistedParentPhotoUrl && isBase64DataUrl(persistedParentPhotoUrl)) {
-        try {
-          const pUploadRes = await StudentPhotoStorageService.uploadStudentPhoto({
-            fileOrDataUrl: persistedParentPhotoUrl,
-            registrationId: pendingRecord.id,
-            batchYear: enrichedFormData.passingYear,
-            category: enrichedFormData.category,
-            currentClass: enrichedFormData.currentClass,
-            isParent: true,
-          });
-          if (pUploadRes.success && pUploadRes.storagePath) {
-            persistedParentPhotoPath = pUploadRes.storagePath;
-            persistedParentPhotoUrl = pUploadRes.publicUrl;
-          }
-        } catch (pPhotoErr) {
-          console.warn('[PaymentModal] Pre-checkout parent photo upload warning:', pPhotoErr);
+        const pUploadRes = await StudentPhotoStorageService.uploadStudentPhoto({
+          fileOrDataUrl: persistedParentPhotoUrl,
+          registrationId: pendingRecord.id,
+          batchYear: enrichedFormData.passingYear,
+          category: enrichedFormData.category,
+          currentClass: enrichedFormData.currentClass,
+          isParent: true,
+        });
+        if (!pUploadRes.success || !pUploadRes.publicUrl || isBase64DataUrl(pUploadRes.publicUrl)) {
+          throw new Error(
+            pUploadRes.error ||
+              (isBangla
+                ? 'অভিভাবকের ছবি Supabase স্টোরেজে সংরক্ষণ করা যায়নি। অনুগ্রহ করে ছবি পুনরায় আপলোড করুন।'
+                : 'Could not save guardian photo to Supabase Storage. Please re-upload the guardian photo and try again.')
+          );
         }
+        persistedParentPhotoPath = pUploadRes.storagePath;
+        persistedParentPhotoUrl = pUploadRes.publicUrl;
       }
 
       const hydratedFormData: RegistrationFormData = {

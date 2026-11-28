@@ -170,7 +170,7 @@ serve(async (req) => {
     }
 
     // 1. Parameterized authoritative lookup in registrations_2027 (zero photo_url / zero PII)
-    const selectCols = 'id, full_name, full_name_bn, category, passing_year, current_class, batch_name, payment_status, registration_approval_status, qr_token, year';
+    const selectCols = 'id, full_name, full_name_bn, category, passing_year, current_class, batch_name, t_shirt_size, payment_status, registration_approval_status, qr_token, year';
     let registration: any = null;
     let error: any = null;
 
@@ -328,6 +328,7 @@ serve(async (req) => {
           batchName: registration.batch_name,
           passingYear: registration.passing_year || null,
           currentClass: registration.current_class || null,
+          tShirtSize: registration.t_shirt_size || 'L',
           paymentStatus: registration.payment_status,
           cardStatus: cardStatus,
           verifiedAt: new Date().toISOString(),

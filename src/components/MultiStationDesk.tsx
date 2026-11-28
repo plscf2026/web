@@ -538,9 +538,9 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
               {/* Attendee Profile Header */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pb-6 border-b border-slate-100">
                 <img
-                  src={scannedStudent.photoUrl}
+                  src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
                   alt={scannedStudent.fullName}
-                  className="w-20 h-20 rounded-2xl object-cover border-2 border-slate-900 shadow-sm shrink-0"
+                  className="w-20 h-20 rounded-2xl object-cover border-2 border-slate-900 shadow-sm shrink-0 bg-slate-100"
                 />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap mb-1">

@@ -130,19 +130,44 @@ serve(async (req) => {
       );
     }
 
-    const { data: registration, error } = await supabase
+    let { data: registration, error } = await supabase
       .from(targetTable)
       .select(
-        'id, full_name, full_name_bn, photo_url, mobile_number, category, passing_year, current_class, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url'
+        'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, passing_year, current_class, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
       )
       .eq('id', registrationId)
       .eq('year', year)
       .maybeSingle();
 
+    if (!registration && !error) {
+      const byTokenRes = await supabase
+        .from(targetTable)
+        .select(
+          'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, passing_year, current_class, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
+        )
+        .eq('qr_token', registrationId.toUpperCase())
+        .eq('year', year)
+        .maybeSingle();
+      registration = byTokenRes.data;
+      error = byTokenRes.error;
+    }
+
     if (error) {
       console.error('Ticket lookup query failed:', error.message);
       return jsonResponse({ error: 'Ticket lookup is temporarily unavailable.' }, 503, headers);
     }
+
+    const resolveSafePhoto = (rawUrl: unknown, storagePath: unknown): string => {
+      const storage = typeof storagePath === 'string' ? storagePath.trim().replace(/^\/+/, '') : '';
+      if (storage) {
+        return `${supabaseUrl}/storage/v1/object/public/student-photos/${storage}`;
+      }
+      const url = String(rawUrl ?? '').trim();
+      if (/^https:\/\//i.test(url) || /^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(url)) {
+        return url;
+      }
+      return '';
+    };
 
     if (registration) {
       if (
@@ -159,26 +184,21 @@ serve(async (req) => {
         );
       }
 
-      const photoUrl = String(registration.photo_url ?? '');
-      const safePhotoUrl =
-        /^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(photoUrl) ||
-        /^https:\/\//i.test(photoUrl)
-          ? photoUrl
-          : '';
+      const safePhotoUrl = resolveSafePhoto(registration.photo_url, registration.photo_storage_path);
 
       const { data: guardianRow } = await supabase
         .from('guardian_registrations_2027')
-        .select('id, student_registration_id, guardian_name, guardian_phone, guardian_relation, photo_url, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year')
+        .select('id, student_registration_id, guardian_name, guardian_phone, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year')
         .eq('student_registration_id', registration.id)
         .eq('payment_status', 'paid')
         .maybeSingle();
 
-      const parentPhotoUrl = String(guardianRow?.photo_url ?? registration.parent_photo_url ?? '');
-      const safeParentPhotoUrl =
-        /^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(parentPhotoUrl) ||
-        /^https:\/\//i.test(parentPhotoUrl)
-          ? parentPhotoUrl
-          : '';
+      const safeParentPhotoUrl = resolveSafePhoto(
+        guardianRow?.photo_url ?? registration.parent_photo_url,
+        guardianRow?.photo_storage_path ?? registration.parent_photo_storage_path
+      );
+      const resolvedParentPhotoPath =
+        guardianRow?.photo_storage_path || registration.parent_photo_storage_path || null;
 
       return jsonResponse(
         {
@@ -186,7 +206,9 @@ serve(async (req) => {
           ticket: {
             ...registration,
             photo_url: safePhotoUrl,
+            photo_storage_path: registration.photo_storage_path || null,
             parent_photo_url: safeParentPhotoUrl || null,
+            parent_photo_storage_path: resolvedParentPhotoPath,
             guardian_registration_id: guardianRow?.id || null,
             guardian_qr_token: guardianRow?.qr_token || null,
             email: null,
@@ -196,7 +218,13 @@ serve(async (req) => {
             group_or_section: null,
             is_tshirt_collected: false,
           },
-          guardian: guardianRow ? { ...guardianRow, photo_url: safeParentPhotoUrl || null } : null,
+          guardian: guardianRow
+            ? {
+                ...guardianRow,
+                photo_url: safeParentPhotoUrl || null,
+                photo_storage_path: resolvedParentPhotoPath,
+              }
+            : null,
         },
         200,
         headers
@@ -206,7 +234,7 @@ serve(async (req) => {
     // Fallback: Direct Guardian lookup by Guardian ID + Guardian Mobile
     const { data: guardianDirect } = await supabase
       .from('guardian_registrations_2027')
-      .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
+      .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
       .eq('id', registrationId)
       .eq('year', year)
       .maybeSingle();
@@ -232,12 +260,7 @@ serve(async (req) => {
       .eq('id', guardianDirect.student_registration_id)
       .maybeSingle();
 
-    const gPhotoUrl = String(guardianDirect.photo_url ?? '');
-    const safeGPhoto =
-      /^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(gPhotoUrl) ||
-      /^https:\/\//i.test(gPhotoUrl)
-        ? gPhotoUrl
-        : '';
+    const safeGPhoto = resolveSafePhoto(guardianDirect.photo_url, guardianDirect.photo_storage_path);
 
     return jsonResponse(
       {
@@ -249,6 +272,7 @@ serve(async (req) => {
           student_registration_id: guardianDirect.student_registration_id,
           full_name: guardianDirect.guardian_name,
           photo_url: safeGPhoto,
+          photo_storage_path: guardianDirect.photo_storage_path || null,
           mobile_number: guardianDirect.guardian_phone || guardianDirect.mobile_number,
           category: linkedStudent?.category || 'current',
           batch_name: linkedStudent?.batch_name || 'Guardian Pass',
@@ -263,10 +287,15 @@ serve(async (req) => {
           parent_phone: guardianDirect.guardian_phone || guardianDirect.mobile_number,
           parent_relation: guardianDirect.guardian_relation,
           parent_photo_url: safeGPhoto,
+          parent_photo_storage_path: guardianDirect.photo_storage_path || null,
           guardian_registration_id: guardianDirect.id,
           guardian_qr_token: guardianDirect.qr_token,
         },
-        guardian: { ...guardianDirect, photo_url: safeGPhoto },
+        guardian: {
+          ...guardianDirect,
+          photo_url: safeGPhoto,
+          photo_storage_path: guardianDirect.photo_storage_path || null,
+        },
       },
       200,
       headers

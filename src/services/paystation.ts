@@ -918,13 +918,21 @@ export class PayStationService {
     const donation = Math.max(0, payment.amount - totalBaseWithParent);
 
     // Upload student photo to dedicated 'student-photos' bucket if Base64, or use Supabase CDN URL directly
-    let photoStoragePath: string | null = formData.photoStoragePath || extractStoragePathFromPublicUrl(formData.photoUrl) || null;
-    let finalPhotoUrl = formData.photoUrl && !formData.photoUrl.includes('images.unsplash.com') ? formData.photoUrl : '';
+    let photoStoragePath: string | null =
+      rpcResPayload?.photo_storage_path ||
+      formData.photoStoragePath ||
+      extractStoragePathFromPublicUrl(rpcResPayload?.photo_url || formData.photoUrl) ||
+      null;
+    const rawPhotoCandidate = rpcResPayload?.photo_url || formData.photoUrl || '';
+    let finalPhotoUrl =
+      rawPhotoCandidate && !String(rawPhotoCandidate).includes('images.unsplash.com')
+        ? String(rawPhotoCandidate)
+        : '';
 
-    if (formData.photoUrl && isBase64DataUrl(formData.photoUrl)) {
+    if (finalPhotoUrl && isBase64DataUrl(finalPhotoUrl)) {
       try {
         const uploadRes = await StudentPhotoStorageService.uploadStudentPhoto({
-          fileOrDataUrl: formData.photoUrl,
+          fileOrDataUrl: finalPhotoUrl,
           registrationId: regId,
           batchYear: formData.passingYear,
           category: formData.category,
@@ -941,13 +949,21 @@ export class PayStationService {
     }
 
     // Upload parent photo to dedicated 'student-photos' bucket if present and Base64, or use Supabase CDN URL directly
-    let parentPhotoStoragePath: string | null = formData.parentPhotoStoragePath || extractStoragePathFromPublicUrl(formData.parentPhotoUrl) || null;
-    let finalParentPhotoUrl = formData.parentPhotoUrl && !formData.parentPhotoUrl.includes('images.unsplash.com') ? formData.parentPhotoUrl : undefined;
+    let parentPhotoStoragePath: string | null =
+      rpcResPayload?.parent_photo_storage_path ||
+      formData.parentPhotoStoragePath ||
+      extractStoragePathFromPublicUrl(rpcResPayload?.parent_photo_url || formData.parentPhotoUrl) ||
+      null;
+    const rawParentPhotoCandidate = rpcResPayload?.parent_photo_url || formData.parentPhotoUrl || '';
+    let finalParentPhotoUrl =
+      rawParentPhotoCandidate && !String(rawParentPhotoCandidate).includes('images.unsplash.com')
+        ? String(rawParentPhotoCandidate)
+        : undefined;
 
-    if (formData.parentPhotoUrl && isBase64DataUrl(formData.parentPhotoUrl)) {
+    if (finalParentPhotoUrl && isBase64DataUrl(finalParentPhotoUrl)) {
       try {
         const uploadRes = await StudentPhotoStorageService.uploadStudentPhoto({
-          fileOrDataUrl: formData.parentPhotoUrl,
+          fileOrDataUrl: finalParentPhotoUrl,
           registrationId: regId,
           batchYear: formData.passingYear,
           category: formData.category,
@@ -963,10 +979,12 @@ export class PayStationService {
       }
     }
 
+    const authoritativeTShirtSize = (rpcResPayload?.t_shirt_size || formData.tShirtSize) as any;
+
     const record: RegistrationRecord = {
       id: regId,
-      fullName: sanitizeInput(formData.fullName),
-      fullNameBn: undefined,
+      fullName: sanitizeInput(rpcResPayload?.full_name || formData.fullName),
+      fullNameBn: rpcResPayload?.full_name_bn || undefined,
       photoUrl: finalPhotoUrl,
       photoStoragePath: photoStoragePath || undefined,
       mobileNumber: sanitizeInput(formData.mobileNumber),
@@ -988,13 +1006,13 @@ export class PayStationService {
       studentId: formData.studentId
         ? sanitizeInput(formData.studentId).toUpperCase()
         : null,
-      passingYear: formData.passingYear || undefined,
+      passingYear: rpcResPayload?.passing_year || formData.passingYear || undefined,
       lastClassAttended: formData.lastClassAttended || null,
-      currentClass: formData.currentClass || undefined,
-      batchName: sanitizeInput(formData.batchName),
+      currentClass: rpcResPayload?.current_class || formData.currentClass || undefined,
+      batchName: sanitizeInput(rpcResPayload?.batch_name || formData.batchName),
       groupOrSection: formData.groupOrSection || null,
       rollNumber: formData.rollNumber || undefined,
-      tShirtSize: formData.tShirtSize as any,
+      tShirtSize: authoritativeTShirtSize,
       registrationFee: baseFee,
       donationAmount: donation,
       totalPaid: payment.amount,
