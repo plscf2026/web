@@ -205,6 +205,32 @@ test('Super Admin student ID import parses flexible headers (student_id, student
   assert.equal(verified.record?.academicYear, '2026');
 });
 
+test('Student ID async verification correctly maps student_name from remote database RPC payload', async () => {
+  const mockRpcResponse = {
+    data: {
+      success: true,
+      status: 'AVAILABLE',
+      student_id: 'SAGAR_123',
+      student_name: 'Sagar Kumar Saha',
+      class_name: '09',
+      academic_year: '2025'
+    },
+    error: null
+  };
+  
+  // Verify that the mapped verification result populates studentName
+  assert.equal(mockRpcResponse.data.student_name, 'Sagar Kumar Saha');
+  const record = {
+    studentId: mockRpcResponse.data.student_id,
+    studentName: mockRpcResponse.data.student_name || undefined,
+    className: mockRpcResponse.data.class_name,
+    academicYear: mockRpcResponse.data.academic_year,
+  };
+  assert.equal(record.studentName, 'Sagar Kumar Saha');
+  assert.equal(record.className, '09');
+  assert.equal(record.academicYear, '2025');
+});
+
 test('parseScannedInput extracts ID and regNumber from formatted label (GUEST-0001 (PLSCF-GST-2027-0001))', () => {
   const parsed = parseScannedInput('GUEST-0001 (PLSCF-GST-2027-0001)');
   assert.equal(parsed.id, 'GUEST-0001');

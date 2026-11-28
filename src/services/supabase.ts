@@ -760,7 +760,7 @@ export const SupabaseService = {
           error = res.error;
         }
 
-        if (!error && Array.isArray(data) && data.length > 0) {
+        if (!error && Array.isArray(data)) {
           const mapped = data.map(fromRegistrationDbRow);
           registrationCache.set(year, {
             data: mapped,
@@ -775,46 +775,11 @@ export const SupabaseService = {
           };
         }
 
-        // If empty or error, try generic 'registrations' table filtered by year
-        const genericRes = await supabase
-          .from('registrations')
-          .select(REGISTRATION_SELECT_COLUMNS)
-          .eq('year', year)
-          .order('registered_at', { ascending: false });
-
-        let genericData = genericRes.data;
-        let genericError = genericRes.error;
-
-        if (genericError) {
-          const fbGeneric = await supabase
-            .from('registrations')
-            .select('*')
-            .eq('year', year)
-            .order('registered_at', { ascending: false });
-          genericData = fbGeneric.data;
-          genericError = fbGeneric.error;
-        }
-
-        if (!genericError && Array.isArray(genericData) && genericData.length > 0) {
-          const mapped = genericData.map(fromRegistrationDbRow);
-          registrationCache.set(year, {
-            data: mapped,
-            source: 'supabase',
-            tableUsed: 'registrations',
-            timestamp: Date.now(),
-          });
-          return {
-            data: mapped,
-            source: 'supabase' as const,
-            tableUsed: 'registrations',
-          };
-        }
-
         return {
           data: [],
           source: 'supabase' as const,
           tableUsed: yearTableName,
-          error: error?.message || genericError?.message,
+          error: error?.message,
         };
       } catch (err: any) {
         console.warn('Supabase fetchRegistrations error:', err);
@@ -1676,7 +1641,7 @@ export const SupabaseService = {
 
     // 3. Fallback table query restricted to authenticated staff sessions only (anon table SELECT is revoked)
     const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-    const tablesToTry = sessionData?.session?.user ? ['registrations_2027', 'registrations'] : [];
+    const tablesToTry = sessionData?.session?.user ? ['registrations_2027'] : [];
     for (const table of tablesToTry) {
       try {
         let query = supabase.from(table).select('*');

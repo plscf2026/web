@@ -753,6 +753,7 @@ export class StudentIdService {
             messageBn: 'স্টুডেন্ট আইডি সফলভাবে যাচাই সম্পন্ন হয়েছে',
             record: {
               studentId: data.student_id || cleanId,
+              studentName: data.student_name || undefined,
               className: data.class_name,
               academicYear: data.academic_year,
             },
