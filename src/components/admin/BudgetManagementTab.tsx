@@ -367,11 +367,12 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
 
   // Export Financial Ledger CSV
   const handleExportLedgerCSV = () => {
-    const headers = ['Transaction ID', 'Staff ID', 'Type', 'Amount (BDT)', 'Reference', 'Description', 'Timestamp', 'Created By'];
+    const headers = ['Transaction ID', 'Staff ID', 'Type', 'Environment', 'Amount (BDT)', 'Reference', 'Description', 'Timestamp', 'Created By'];
     const rows = ledger.map((l) => [
       l.id,
       l.staffId,
       l.transactionType,
+      l.gatewayEnvironment === 'sandbox' ? 'SANDBOX' : 'PRODUCTION',
       l.amount,
       l.referenceId,
       l.description,
@@ -520,7 +521,11 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
         {/* REVENUE FORECAST & BUDGET SANITY ANALYSIS (Pre-Event Financial Feasibility) */}
         {(() => {
           const totalInflow = ledger
-            .filter((l) => l.transactionType === 'REGISTRATION_INFLOW' || (l.transactionType as string) === 'MANUAL_CASH_DEPOSIT')
+            .filter(
+              (l) =>
+                l.gatewayEnvironment !== 'sandbox' &&
+                (l.transactionType === 'REGISTRATION_INFLOW' || (l.transactionType as string) === 'MANUAL_CASH_DEPOSIT')
+            )
             .reduce((sum, l) => sum + (l.amount || 0), 0);
           const masterBudget = overview.totalCentralBudget || 6100000;
           const targetAttendees = Math.ceil(masterBudget / 1500);
@@ -1088,19 +1093,29 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
                   <td className="py-2 px-3 text-slate-500">{l.id}</td>
                   <td className="py-2 px-3 font-bold text-slate-900">{l.staffId}</td>
                   <td className="py-2 px-3">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        l.transactionType === 'ALLOCATION'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : l.transactionType === 'EXPENSE'
-                          ? 'bg-amber-100 text-amber-800'
-                          : l.transactionType === 'CASH_RETURN'
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-indigo-100 text-indigo-800'
-                      }`}
-                    >
-                      {l.transactionType}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          l.transactionType === 'ALLOCATION'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : l.transactionType === 'EXPENSE'
+                            ? 'bg-amber-100 text-amber-800'
+                            : l.transactionType === 'CASH_RETURN'
+                            ? 'bg-blue-100 text-blue-800'
+                            : 'bg-indigo-100 text-indigo-800'
+                        }`}
+                      >
+                        {l.transactionType}
+                      </span>
+                      {l.gatewayEnvironment === 'sandbox' && (
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold uppercase"
+                          title="Historical sandbox test transaction — excluded from live financial totals"
+                        >
+                          SANDBOX
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="py-2 px-3 font-sans text-slate-700">{l.description}</td>
                   <td className="py-2 px-3 text-right font-black text-slate-900 whitespace-nowrap tabular-nums">
@@ -1135,19 +1150,26 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
                       #{l.id}
                     </span>
                   </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
-                      l.transactionType === 'ALLOCATION'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : l.transactionType === 'EXPENSE'
-                        ? 'bg-amber-100 text-amber-800'
-                        : l.transactionType === 'CASH_RETURN'
-                        ? 'bg-blue-100 text-blue-800'
-                        : 'bg-indigo-100 text-indigo-800'
-                    }`}
-                  >
-                    {l.transactionType}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {l.gatewayEnvironment === 'sandbox' && (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold uppercase">
+                        SANDBOX
+                      </span>
+                    )}
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                        l.transactionType === 'ALLOCATION'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : l.transactionType === 'EXPENSE'
+                          ? 'bg-amber-100 text-amber-800'
+                          : l.transactionType === 'CASH_RETURN'
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-indigo-100 text-indigo-800'
+                      }`}
+                    >
+                      {l.transactionType}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">

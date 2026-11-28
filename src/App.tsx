@@ -283,8 +283,11 @@ export default function App() {
             const rawReasonOriginal = (params.get('message') || params.get('error') || params.get('reason') || '').trim();
             const rawMsg = rawReasonOriginal.toLowerCase();
             const isInsufficientBalance = rawMsg.includes('balance') || statusParam.includes('balance');
+            const isLocalBrowser =
+              window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+            const isExplicitSandboxEnv = (import.meta as any)?.env?.VITE_PAYSTATION_ENV === 'sandbox';
 
-            if (isInsufficientBalance && PayStationService.getConfig().isSandbox) {
+            if (isInsufficientBalance && PayStationService.getConfig().isSandbox && (isExplicitSandboxEnv || isLocalBrowser)) {
               setPaymentModalError(
                 language === 'bn'
                   ? 'পেমেন্ট ব্যর্থ: বিকাশ স্যান্ডবক্স টেস্ট নম্বরে ব্যালেন্স অপ্রতুল ("Insufficient balance")। অনুগ্রহ করে পর্যাপ্ত ব্যালেন্সযুক্ত সক্রিয় টেস্ট ওয়ালেট 01929918378 বা 01770618576 ব্যবহার করুন (OTP: 123456, PIN: 12121)। আপনার পূরণকৃত সব তথ্য সংরক্ষিত রয়েছে।'

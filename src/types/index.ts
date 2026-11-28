@@ -820,6 +820,7 @@ export interface FinancialLedgerEntry {
   description: string;
   createdAt: string;
   createdBy: string;
+  gatewayEnvironment?: 'production' | 'sandbox';
 }
 
 export interface AdminAuditHistoryItem {

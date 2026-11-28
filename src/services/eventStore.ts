@@ -2115,6 +2115,7 @@ export class EventStore {
           description: l.description,
           createdAt: l.created_at || new Date().toISOString(),
           createdBy: l.created_by || 'System',
+          gatewayEnvironment: l.gateway_environment === 'sandbox' ? 'sandbox' : 'production',
         }));
         this.saveFinancialLedger(mappedLedger);
       }

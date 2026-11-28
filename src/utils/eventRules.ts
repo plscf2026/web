@@ -483,7 +483,7 @@ export function calculateCentralBudgetOverview(
     .reduce((sum, e) => sum + Number(e.amount), 0);
 
   const totalCashReturned = ledgerEntries
-    .filter((l) => l.transactionType === 'CASH_RETURN')
+    .filter((l) => l.gatewayEnvironment !== 'sandbox' && l.transactionType === 'CASH_RETURN')
     .reduce((sum, l) => sum + Number(l.amount), 0);
 
   const remainingUnallocatedBudget = Math.max(

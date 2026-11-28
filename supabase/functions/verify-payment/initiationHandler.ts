@@ -245,6 +245,7 @@ export async function executeInitiatePayment(
       totalPayable: feeEval.expectedTotal!,
     },
     gateway_provider: 'PAYSTATION',
+    gateway_environment: deps.config.paystationEnv === 'production' ? 'production' : 'sandbox',
   });
 
   if (upsertRes.error) {

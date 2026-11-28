@@ -24,11 +24,13 @@ import { parseAllowlistedOrigins } from './callbackUrl.ts';
 import { executeInitiatePayment } from './initiationHandler.ts';
 import { verifyPayStationTransaction } from './statusClient.ts';
 import { PendingOrderCurrencyBinding } from './currencyStrategy.ts';
+import { resolvePayStationEnvironment, isCrossEnvironmentOrder } from './gatewayConfig.ts';
 
-// ── Required env secrets (fail closed if missing) ───────────────────────────
+// ── Required env secrets (fail closed if missing or invalid) ─────────────────
 const PAYSTATION_MERCHANT_ID = Deno.env.get('PAYSTATION_MERCHANT_ID');
 const PAYSTATION_PASSWORD    = Deno.env.get('PAYSTATION_PASSWORD');
-const PAYSTATION_ENV         = Deno.env.get('PAYSTATION_ENV') || 'sandbox';
+const gatewayEnvResolution   = resolvePayStationEnvironment(Deno.env.get('PAYSTATION_ENV'));
+const PAYSTATION_ENV         = gatewayEnvResolution.env ?? 'production';
 const PAYMENT_SIGNING_SECRET = Deno.env.get('PAYMENT_SIGNING_SECRET');
 
 // CRITICAL: payment finalization disabled by default.
@@ -43,9 +45,7 @@ const ALLOW_ORDER_BOUND_CURRENCY_ATTESTATION =
 const ALLOWED_ORIGINS_RAW = Deno.env.get('APP_ALLOWED_ORIGINS') ?? '';
 const allowedOrigins = parseAllowlistedOrigins(ALLOWED_ORIGINS_RAW, PAYSTATION_ENV);
 
-const PAYSTATION_BASE_URL = PAYSTATION_ENV === 'production'
-  ? 'https://api.paystation.com.bd'
-  : 'https://sandbox.paystation.com.bd';
+const PAYSTATION_BASE_URL = gatewayEnvResolution.baseUrl ?? 'https://api.paystation.com.bd';
 
 function normalizeGatewayMethodForPersistence(raw?: unknown): string {
   const m = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -151,13 +151,18 @@ interface GatewayStatusVerification {
 async function loadPendingOrderBinding(
   sbAdmin: any,
   invoiceNumber?: string
-): Promise<(PendingOrderCurrencyBinding & { fees?: { donationAmount?: number; gatewayCharge?: number } | null }) | null> {
+): Promise<(PendingOrderCurrencyBinding & {
+  order_type?: string | null;
+  promoted_registration_id?: string | null;
+  gateway_environment?: string | null;
+  fees?: { donationAmount?: number; gatewayCharge?: number } | null;
+}) | null> {
   const cleanInvoice = typeof invoiceNumber === 'string' ? invoiceNumber.trim() : '';
   if (!cleanInvoice || !sbAdmin) return null;
   try {
     const { data } = await sbAdmin
       .from('pending_orders')
-      .select('invoice_number, currency, amount, fees')
+      .select('invoice_number, currency, amount, fees, order_type, promoted_registration_id, gateway_environment')
       .eq('invoice_number', cleanInvoice)
       .maybeSingle();
     return data ?? null;
@@ -229,7 +234,16 @@ serve(async (req) => {
     return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
   }
 
-  // ── Credential presence check (fail closed) ─────────────────────────────
+  // ── Environment & Credential presence check (fail closed) ───────────────
+  if (!gatewayEnvResolution.ok) {
+    console.error('[verify-payment] Invalid or missing PAYSTATION_ENV secret.');
+    return jsonResponse({
+      success: false,
+      error: gatewayEnvResolution.error || 'GATEWAY_ENV_INVALID',
+      message: gatewayEnvResolution.message || 'Payment gateway environment is not configured.',
+    }, 503, corsHeaders);
+  }
+
   if (!PAYSTATION_MERCHANT_ID || !PAYSTATION_PASSWORD) {
     console.error('[verify-payment] PAYSTATION_MERCHANT_ID or PAYSTATION_PASSWORD env secret missing.');
     return jsonResponse({
@@ -344,6 +358,13 @@ serve(async (req) => {
       }
       const sbAdmin = createClient(supabaseUrl, supabaseServiceKey);
       const pendingOrder = await loadPendingOrderBinding(sbAdmin, invoice_number ? String(invoice_number) : undefined);
+      if (pendingOrder && isCrossEnvironmentOrder(pendingOrder.gateway_environment, PAYSTATION_ENV)) {
+        return jsonResponse({
+          success: false,
+          error: 'ENVIRONMENT_MISMATCH',
+          message: 'Order belongs to a different gateway environment and cannot be finalized in the active mode.',
+        }, 409, corsHeaders);
+      }
       if (pendingOrder && pendingOrder.order_type && pendingOrder.order_type !== 'donation') {
         return jsonResponse({ success: false, error: 'ORDER_TYPE_MISMATCH', message: 'Invoice does not correspond to a donation order.' }, 400, corsHeaders);
       }
@@ -488,6 +509,13 @@ serve(async (req) => {
 
       const supabase = createClient(supabaseUrl, supabaseServiceKey);
       const pendingOrder = await loadPendingOrderBinding(supabase, String(invoice_number));
+      if (pendingOrder && isCrossEnvironmentOrder(pendingOrder.gateway_environment, PAYSTATION_ENV)) {
+        return jsonResponse({
+          status: 'error',
+          error: 'ENVIRONMENT_MISMATCH',
+          message: 'IPN order belongs to a different gateway environment and cannot be processed in the active mode.',
+        }, 409, corsHeaders);
+      }
 
       // Verify authoritatively against PayStation status API using server credentials
       const gwCheck = await verifyGatewayTransactionStatus(
@@ -567,6 +595,13 @@ serve(async (req) => {
       supabase,
       invoice_number ? String(invoice_number) : undefined
     );
+    if (pendingOrder && isCrossEnvironmentOrder(pendingOrder.gateway_environment, PAYSTATION_ENV)) {
+      return jsonResponse({
+        success: false,
+        error: 'ENVIRONMENT_MISMATCH',
+        message: 'Order belongs to a different gateway environment and cannot be verified in the active mode.',
+      }, 409, corsHeaders);
+    }
 
     const gwCheck = await verifyGatewayTransactionStatus(
       String(trx_id),
