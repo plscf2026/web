@@ -175,6 +175,20 @@ test('4. Resilient input parser handles direct 6-char token, ID, JSON payload, a
   assert.equal(tGuardian.id, 'PLSCF-2027-F1001');
   assert.equal(tGuardian.token, 'A7K9M2');
 
+  // Independent Guardian Pass URL with distinct guardian ID and studentId must resolve to Guardian ID (never studentId)
+  const tIndependentGuardian = parseScannedInput(
+    'https://www.plscf65.online/verify-parent-pass?id=PLSCF-2027-G9121&studentId=PLSCF-2027-F6333&token=D6A69S'
+  );
+  assert.equal(tIndependentGuardian.isGuardianPass, true);
+  assert.equal(tIndependentGuardian.id, 'PLSCF-2027-G9121');
+  assert.equal(tIndependentGuardian.studentId, 'PLSCF-2027-F6333');
+  assert.equal(tIndependentGuardian.token, 'D6A69S');
+
+  // Direct independent Guardian ID
+  const tGuardianDirect = parseScannedInput('PLSCF-2027-G9121');
+  assert.equal(tGuardianDirect.isGuardianPass, true);
+  assert.equal(tGuardianDirect.id, 'PLSCF-2027-G9121');
+
   const tGuardianRaw = parseScannedInput('PAR-PLSCF-2027-F1001');
   assert.equal(tGuardianRaw.isGuardianPass, true);
   assert.equal(tGuardianRaw.id, 'PLSCF-2027-F1001');

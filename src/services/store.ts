@@ -652,10 +652,18 @@ export class AppStore {
     const clean = input.trim();
     const parsed = parseScannedInput(clean);
     const safeToken = tokenInput?.trim().toUpperCase() || parsed.token;
-    const isGuardian = Boolean(parsed.isGuardianPass || clean.toUpperCase().startsWith('PAR-') || (tokenInput && tokenInput.toUpperCase().startsWith('P-')));
+    const isIndependentGuardianId = /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(parsed.id || '');
+    const isGuardian = Boolean(
+      isIndependentGuardianId ||
+        parsed.isGuardianPass ||
+        clean.toUpperCase().startsWith('PAR-') ||
+        (tokenInput && tokenInput.toUpperCase().startsWith('P-'))
+    );
 
-    // 1. Instant check in local cache
-    const local = this.findRegistration(clean);
+    // 1. Instant check in local cache (strictly skip student cache for independent Guardian IDs so
+    // guardian QR codes never resolve to the student record or fail against the student's qrToken;
+    // legacy PAR- manual passes without independent -G IDs still use local fallback).
+    const local = isIndependentGuardianId ? undefined : this.findRegistration(clean);
     if (local) {
       if (isGuardian && !local.hasParent) {
         return {
@@ -711,10 +719,12 @@ export class AppStore {
     // 2. Authoritative verification via cloud
     const cloudRes = await SupabaseService.verifyStudentTicket(clean, safeToken, staffId);
     if (cloudRes.verified && cloudRes.student) {
-      // Cache locally for subsequent rapid scans
-      const current = this.getRegistrations();
-      if (!current.some((r) => r.id === cloudRes.student!.id)) {
-        this.saveRegistrations([cloudRes.student, ...current]);
+      // Cache student records locally for subsequent rapid scans (never pollute student cache with guardian passes)
+      if (cloudRes.student.participantType !== 'guardian') {
+        const current = this.getRegistrations();
+        if (!current.some((r) => r.id === cloudRes.student!.id)) {
+          this.saveRegistrations([cloudRes.student, ...current]);
+        }
       }
       return { ...cloudRes, status: 'VERIFIED' };
     }

@@ -102,6 +102,7 @@ export function formatSafeQrPayload(token: string, studentId: string): string {
 export function parseScannedInput(input: string): {
   token?: string;
   id?: string;
+  studentId?: string;
   regNumber?: string;
   category?: string;
   displayLabel?: string;
@@ -115,6 +116,7 @@ export function parseScannedInput(input: string): {
   const trimmed = input.trim();
   const isGuardianPass =
     trimmed.toUpperCase().startsWith('PAR-') ||
+    /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(trimmed) ||
     trimmed.toLowerCase().includes('verify-parent-pass') ||
     trimmed.toUpperCase().startsWith('P-');
 
@@ -179,15 +181,20 @@ export function parseScannedInput(input: string): {
         url.searchParams.get('VERIFY') ||
         url.searchParams.get('t') ||
         url.searchParams.get('T');
-      let id =
+      const linkedStudentId =
         url.searchParams.get('studentId') ||
         url.searchParams.get('student_id') ||
-        url.searchParams.get('guestId') ||
-        url.searchParams.get('guest_id') ||
+        undefined;
+      let id =
+        url.searchParams.get('guardianId') ||
+        url.searchParams.get('guardian_id') ||
         url.searchParams.get('id') ||
         url.searchParams.get('ID') ||
+        url.searchParams.get('guestId') ||
+        url.searchParams.get('guest_id') ||
         url.searchParams.get('reg_id') ||
-        url.searchParams.get('registration_id');
+        url.searchParams.get('registration_id') ||
+        linkedStudentId;
 
       // Check URL path segments for Ticket ID or Guest ID pattern
       let pathId: string | undefined;
@@ -204,6 +211,11 @@ export function parseScannedInput(input: string): {
         effectiveId = effectiveId.replace(/^PAR-/i, '');
       }
 
+      const urlIsGuardian =
+        isGuardianPass ||
+        Boolean(url.searchParams.get('guardianId') || url.searchParams.get('guardian_id')) ||
+        Boolean(effectiveId && /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(effectiveId));
+
       let effectiveToken = t ? t.trim().toUpperCase() : undefined;
       if (effectiveToken && effectiveToken.startsWith('P-') && effectiveToken.length === 8) {
         effectiveToken = effectiveToken.replace(/^P-/i, '');
@@ -219,8 +231,9 @@ export function parseScannedInput(input: string): {
         return {
           token: effectiveToken,
           id: effectiveId,
+          studentId: linkedStudentId ? linkedStudentId.trim().toUpperCase() : undefined,
           displayLabel: effectiveId || (effectiveToken ? `Token ${effectiveToken}` : 'Scanned Pass'),
-          isGuardianPass,
+          isGuardianPass: urlIsGuardian,
           isGuestPass: urlIsGuest,
           raw: trimmed.toUpperCase(),
         };
@@ -340,8 +353,7 @@ export function findRegistrationByTokenOrId<T extends { id: string; qrToken?: st
     const rToken = String(r.qrToken || r.qr_token || '').toUpperCase().trim();
 
     if (parsed.token && rToken && rToken === parsed.token) return true;
-    if (parsed.id && rId && rId === parsed.id) return true;
-    if (parsed.id && (rId === parsed.id.trim() || rId.includes(parsed.id) || parsed.id.includes(rId))) return true;
+    if (parsed.id && rId && rId === parsed.id.trim()) return true;
     if (parsed.raw && (rId === parsed.raw || rToken === parsed.raw)) return true;
     return false;
   });
