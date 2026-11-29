@@ -155,21 +155,27 @@ BEGIN
     );
   END IF;
 
-  v_category      := COALESCE(NULLIF(trim(v_order.form_data->>'category'), ''), 'former');
-  v_gender        := COALESCE(NULLIF(trim(v_order.form_data->>'gender'), ''), 'male');
+  v_category      := NULLIF(trim(COALESCE(v_order.form_data->>'category', '')), '');
+  IF v_category IS NULL THEN
+    v_category := 'former';
+  END IF;
+  v_gender        := COALESCE(NULLIF(lower(trim(v_order.form_data->>'gender')), ''), 'male');
   v_current_class := NULLIF(trim(v_order.form_data->>'currentClass'), '');
   v_has_parent    := COALESCE((v_order.form_data->>'hasParent')::boolean, false);
   v_don_amt       := COALESCE((v_order.fees->>'donationAmount')::numeric, 0);
   v_norm_method   := public.rpc_normalize_payment_method(p_method);
 
   v_fee_eval := public.rpc_compute_expected_order_amount(
-    'registration',
+    COALESCE(NULLIF(trim(v_order.order_type), ''), 'registration'),
     v_category,
     v_has_parent,
     v_don_amt,
-    v_norm_method,
-    v_gender,
-    v_current_class
+    p_method,
+    CASE
+      WHEN COALESCE((v_order.fees->>'gatewayCharge')::numeric, 0) > 0
+        OR COALESCE((v_order.form_data->>'payWithCharge')::integer, 0) = 1 THEN 1
+      ELSE 0
+    END
   );
 
   IF COALESCE((v_fee_eval->>'valid')::boolean, false) IS NOT TRUE THEN
