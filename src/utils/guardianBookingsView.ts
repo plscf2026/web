@@ -61,6 +61,21 @@ export function resolveGuardianRelation(guardian: GuardianBookingRecord): string
 }
 
 /**
+ * Resolve the guardian's photo URL, preferring `guardian.photo_url` and falling
+ * back to the linked student's `parentPhotoUrl` when present.
+ */
+export function resolveGuardianPhotoUrl(
+  guardian: GuardianBookingRecord,
+  student?: Pick<RegistrationRecord, 'parentPhotoUrl'> | null
+): string {
+  const gUrl = typeof guardian?.photo_url === 'string' ? guardian.photo_url.trim() : '';
+  if (gUrl && !gUrl.includes('via.placeholder.com')) return gUrl;
+  const fallbackUrl = typeof student?.parentPhotoUrl === 'string' ? student.parentPhotoUrl.trim() : '';
+  if (fallbackUrl && !fallbackUrl.includes('via.placeholder.com')) return fallbackUrl;
+  return '';
+}
+
+/**
  * App confirmation rules for guardian bookings:
  * - payment_status must be 'paid'
  * - registration_approval_status must not be 'pending' or 'rejected'

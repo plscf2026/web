@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   GuardianBookingRecord,
   countConfirmedGuardianBookings,
@@ -9,6 +11,7 @@ import {
   matchesStudentOrGuardianSearch,
   resolveGuardianContact,
   resolveGuardianDisplayId,
+  resolveGuardianPhotoUrl,
   resolveGuardianRelation,
 } from './guardianBookingsView';
 import { FoodDistributionRecord, GateEventRecord, RegistrationRecord } from '../types';
@@ -162,4 +165,31 @@ test('4. Search keeps guardians grouped with their student and pagination/fetch 
   // Event-wide total across all guardians is independent of which student page is currently rendered
   const guardians = [g1, makeGuardian({ id: 'PLSCF-2027-G1002', student_registration_id: 'PLSCF-2027-F1002' })];
   assert.equal(countConfirmedGuardianBookings(guardians, 2027), 2);
+});
+
+
+test('5. Guardian photo resolves from guardian.photo_url or linked student parentPhotoUrl and renders in AdminDashboard', () => {
+  const gWithPhoto = makeGuardian({
+    photo_url: 'https://example.supabase.co/storage/v1/object/public/student-photos/parent.webp',
+  });
+  const student = makeStudent({
+    parentPhotoUrl: 'https://example.supabase.co/storage/v1/object/public/student-photos/fallback.webp',
+  });
+  assert.equal(
+    resolveGuardianPhotoUrl(gWithPhoto, student),
+    'https://example.supabase.co/storage/v1/object/public/student-photos/parent.webp'
+  );
+
+  const gWithoutPhoto = makeGuardian({ photo_url: '' });
+  assert.equal(
+    resolveGuardianPhotoUrl(gWithoutPhoto, student),
+    'https://example.supabase.co/storage/v1/object/public/student-photos/fallback.webp'
+  );
+
+  const gPlaceholder = makeGuardian({ photo_url: 'https://via.placeholder.com/150' });
+  assert.equal(resolveGuardianPhotoUrl(gPlaceholder, { parentPhotoUrl: '' }), '');
+
+  const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/AdminDashboard.tsx'), 'utf8');
+  assert.match(adminSrc, /const gPhotoUrl = resolveGuardianPhotoUrl\(g, reg\);/);
+  assert.match(adminSrc, /src=\{gPhotoUrl\}/);
 });

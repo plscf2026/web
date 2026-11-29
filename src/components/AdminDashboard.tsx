@@ -8,6 +8,7 @@ import {
   matchesStudentOrGuardianSearch,
   resolveGuardianContact,
   resolveGuardianDisplayId,
+  resolveGuardianPhotoUrl,
   resolveGuardianRelation,
 } from '../utils/guardianBookingsView';
 import {
@@ -3237,6 +3238,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           const gDisplayId = resolveGuardianDisplayId(g);
                           const gContact = resolveGuardianContact(g);
                           const gRelation = resolveGuardianRelation(g);
+                          const gPhotoUrl = resolveGuardianPhotoUrl(g, reg);
                           const gGate = getGuardianGateStatus(g, gateEvents);
                           const gBreakfast = getGuardianMealStatus(g, 'breakfast', foodDistributions, isFoodTrackingSynced || foodDistributions.length > 0);
                           const gLunch = getGuardianMealStatus(g, 'lunch', foodDistributions, isFoodTrackingSynced || foodDistributions.length > 0);
@@ -3251,6 +3253,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <td className="py-2.5 pl-8 pr-3">
                                 <div className="flex items-center gap-2.5">
                                   <span className="text-indigo-400 font-bold select-none">↳</span>
+                                  {gPhotoUrl ? (
+                                    <a
+                                      href={gPhotoUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title="View guardian photo"
+                                      className="shrink-0 block"
+                                    >
+                                      <img
+                                        src={gPhotoUrl}
+                                        alt={g.guardian_name || 'Guardian'}
+                                        className="w-10 h-10 rounded-xl object-cover border border-indigo-200 hover:ring-2 hover:ring-indigo-400 transition-all shadow-xs"
+                                      />
+                                    </a>
+                                  ) : (
+                                    <div
+                                      aria-label={g.guardian_name || 'Guardian'}
+                                      className="w-10 h-10 rounded-xl border border-indigo-200 bg-indigo-100/80 text-indigo-700 font-black text-xs flex items-center justify-center uppercase shrink-0 shadow-xs"
+                                    >
+                                      {(g.guardian_name || 'G').trim().charAt(0)}
+                                    </div>
+                                  )}
                                   <div>
                                     <div className="flex items-center gap-1.5 flex-wrap">
                                       <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-black uppercase">
@@ -3629,6 +3653,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         const gDisplayId = resolveGuardianDisplayId(g);
                         const gContact = resolveGuardianContact(g);
                         const gRelation = resolveGuardianRelation(g);
+                        const gPhotoUrl = resolveGuardianPhotoUrl(g, reg);
                         const gGate = getGuardianGateStatus(g, gateEvents);
                         const gBreakfast = getGuardianMealStatus(g, 'breakfast', foodDistributions, isFoodTrackingSynced || foodDistributions.length > 0);
                         const gLunch = getGuardianMealStatus(g, 'lunch', foodDistributions, isFoodTrackingSynced || foodDistributions.length > 0);
@@ -3639,7 +3664,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             className="ml-3 pl-3 border-l-2 border-indigo-300 bg-indigo-50/45 rounded-r-xl p-3 space-y-2 text-xs"
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {gPhotoUrl ? (
+                                  <a
+                                    href={gPhotoUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="View guardian photo"
+                                    className="shrink-0 block"
+                                  >
+                                    <img
+                                      src={gPhotoUrl}
+                                      alt={g.guardian_name || 'Guardian'}
+                                      className="w-10 h-10 rounded-xl object-cover border border-indigo-200 shadow-xs"
+                                    />
+                                  </a>
+                                ) : (
+                                  <div
+                                    aria-label={g.guardian_name || 'Guardian'}
+                                    className="w-10 h-10 rounded-xl border border-indigo-200 bg-indigo-100/80 text-indigo-700 font-black text-sm flex items-center justify-center uppercase shrink-0"
+                                  >
+                                    {(g.guardian_name || 'G').trim().charAt(0)}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-black uppercase">
                                     Guardian / অভিভাবক
@@ -3649,6 +3697,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <span className="font-mono text-[10px] text-indigo-700 font-bold block mt-0.5">
                                   {gDisplayId} • {gRelation}
                                 </span>
+                              </div>
                               </div>
                               <span
                                 className={`px-2 py-0.5 rounded text-[10px] font-black shrink-0 ${
