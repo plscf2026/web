@@ -715,6 +715,135 @@ export const SupabaseService = {
   },
 
   /**
+   * Authoritatively update all user-submitted & operational fields of a single
+   * registration record in Supabase via `rpc_admin_update_registration` (with
+   * direct RLS-protected update fallback if RPC is unavailable).
+   */
+  async adminUpdateRegistration(
+    registrationId: string,
+    updates: Partial<RegistrationRecord>,
+    adminUser?: { id?: string; fullName?: string; username?: string; role?: string },
+    year: number = 2027
+  ): Promise<{
+    success: boolean;
+    registration?: RegistrationRecord;
+    guardian?: Record<string, any> | null;
+    error?: string;
+  }> {
+    const cleanId = (registrationId || '').trim();
+    if (!cleanId) {
+      return { success: false, error: 'Registration ID is required.' };
+    }
+
+    const dbUpdates: Record<string, any> = {};
+    if (updates.fullName !== undefined) dbUpdates.full_name = String(updates.fullName).trim();
+    if (updates.fullNameBn !== undefined) dbUpdates.full_name_bn = updates.fullNameBn ? String(updates.fullNameBn).trim() : null;
+    if (updates.mobileNumber !== undefined) dbUpdates.mobile_number = String(updates.mobileNumber).trim();
+    if (updates.email !== undefined) dbUpdates.email = updates.email ? String(updates.email).trim() : null;
+    if (updates.address !== undefined) dbUpdates.address = String(updates.address).trim();
+    if (updates.gender !== undefined) dbUpdates.gender = updates.gender || null;
+    if (updates.bloodGroup !== undefined) dbUpdates.blood_group = updates.bloodGroup ? String(updates.bloodGroup).trim() : null;
+
+    if (updates.category !== undefined) dbUpdates.category = updates.category;
+    if (updates.studentId !== undefined) dbUpdates.student_id = updates.studentId ? String(updates.studentId).trim() : null;
+    if (updates.passingYear !== undefined) dbUpdates.passing_year = updates.passingYear ? String(updates.passingYear).trim() : null;
+    if (updates.lastClassAttended !== undefined) dbUpdates.last_class_attended = updates.lastClassAttended ? String(updates.lastClassAttended).trim() : null;
+    if (updates.currentClass !== undefined) dbUpdates.current_class = updates.currentClass ? String(updates.currentClass).trim() : null;
+    if (updates.batchName !== undefined) dbUpdates.batch_name = String(updates.batchName).trim();
+    if (updates.groupOrSection !== undefined) dbUpdates.group_or_section = updates.groupOrSection ? String(updates.groupOrSection).trim() : null;
+    if (updates.rollNumber !== undefined) dbUpdates.roll_number = updates.rollNumber ? String(updates.rollNumber).trim() : null;
+
+    if (updates.tShirtSize !== undefined) dbUpdates.t_shirt_size = updates.tShirtSize;
+    if (updates.photoUrl !== undefined && updates.photoUrl.trim()) dbUpdates.photo_url = updates.photoUrl.trim();
+    if (updates.photoStoragePath !== undefined) dbUpdates.photo_storage_path = updates.photoStoragePath || null;
+
+    if (updates.hasParent !== undefined) dbUpdates.has_parent = Boolean(updates.hasParent);
+    if (updates.parentName !== undefined) dbUpdates.parent_name = updates.parentName ? String(updates.parentName).trim() : null;
+    if (updates.parentAge !== undefined) dbUpdates.parent_age = updates.parentAge !== null && String(updates.parentAge).trim() !== '' ? String(updates.parentAge).trim() : null;
+    if (updates.parentPhone !== undefined) dbUpdates.parent_phone = updates.parentPhone ? String(updates.parentPhone).trim() : null;
+    if (updates.parentRelation !== undefined) dbUpdates.parent_relation = updates.parentRelation ? String(updates.parentRelation).trim() : null;
+    if (updates.parentPhotoUrl !== undefined) dbUpdates.parent_photo_url = updates.parentPhotoUrl ? String(updates.parentPhotoUrl).trim() : null;
+    if (updates.parentPhotoStoragePath !== undefined) dbUpdates.parent_photo_storage_path = updates.parentPhotoStoragePath || null;
+    if (updates.parentFee !== undefined) dbUpdates.parent_fee = Number(updates.parentFee) || 0;
+
+    if (updates.registrationFee !== undefined) dbUpdates.registration_fee = Number(updates.registrationFee) || 0;
+    if (updates.donationAmount !== undefined) dbUpdates.donation_amount = Number(updates.donationAmount) || 0;
+    if (updates.gatewayCharge !== undefined) dbUpdates.gateway_charge = Number(updates.gatewayCharge) || 0;
+    if (updates.totalPaid !== undefined) dbUpdates.total_paid = Number(updates.totalPaid) || 0;
+    if (updates.paymentStatus !== undefined) dbUpdates.payment_status = updates.paymentStatus;
+    if (updates.paymentMethod !== undefined) dbUpdates.payment_method = updates.paymentMethod;
+    if (updates.transactionId !== undefined) dbUpdates.transaction_id = updates.transactionId ? String(updates.transactionId).trim() : null;
+
+    if (updates.registrationApprovalStatus !== undefined) dbUpdates.registration_approval_status = updates.registrationApprovalStatus;
+    if (updates.approvalNotes !== undefined) dbUpdates.approval_notes = updates.approvalNotes ? String(updates.approvalNotes).trim() : null;
+    if (updates.notes !== undefined) dbUpdates.notes = updates.notes ? String(updates.notes).trim() : null;
+    if (updates.isTShirtCollected !== undefined) dbUpdates.is_tshirt_collected = Boolean(updates.isTShirtCollected);
+    if (updates.isCheckedIn !== undefined) dbUpdates.is_checked_in = Boolean(updates.isCheckedIn);
+    if (updates.gateStatus !== undefined) dbUpdates.gate_status = updates.gateStatus;
+
+    const adminId = adminUser?.id || 'SUPER_ADMIN';
+    const adminName = adminUser?.fullName || adminUser?.username || 'Administrator';
+
+    try {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('rpc_admin_update_registration', {
+        p_id: cleanId,
+        p_updates: dbUpdates,
+        p_admin_id: adminId,
+        p_admin_name: adminName,
+      });
+
+      if (!rpcErr && rpcData) {
+        if (rpcData.success && rpcData.registration) {
+          this.clearRegistrationCache(year);
+          this.clearRegistrationCache(2027);
+          const mapped = fromRegistrationDbRow(rpcData.registration);
+          if (rpcData.guardian) {
+            mapped.guardianRegistrationId = rpcData.guardian.id || mapped.guardianRegistrationId;
+            mapped.guardianQrToken = rpcData.guardian.qr_token || mapped.guardianQrToken;
+            mapped.parentName = rpcData.guardian.guardian_name || mapped.parentName;
+            mapped.parentPhone = rpcData.guardian.guardian_phone || rpcData.guardian.mobile_number || mapped.parentPhone;
+            mapped.parentRelation = rpcData.guardian.guardian_relation || mapped.parentRelation;
+            if (rpcData.guardian.photo_storage_path) {
+              mapped.parentPhotoStoragePath = rpcData.guardian.photo_storage_path;
+            }
+          }
+          return { success: true, registration: mapped, guardian: rpcData.guardian || null };
+        }
+        return {
+          success: false,
+          error: rpcData.message || rpcData.error || 'Failed to update registration in Supabase.',
+        };
+      }
+
+      if (rpcErr && !/could not find the function|does not exist/i.test(String(rpcErr.message || ''))) {
+        return { success: false, error: rpcErr.message || 'Database update failed.' };
+      }
+
+      // Fallback only if RPC does not exist yet
+      const tableUsed = getRegistrationsTableName(year);
+      const { data: directRow, error: directErr } = await supabase
+        .from(tableUsed)
+        .update(dbUpdates)
+        .eq('id', cleanId)
+        .select('*')
+        .maybeSingle();
+
+      if (directErr) {
+        return { success: false, error: directErr.message || 'Database update failed.' };
+      }
+      if (!directRow) {
+        return { success: false, error: `Registration record "${cleanId}" was not found or could not be updated.` };
+      }
+
+      this.clearRegistrationCache(year);
+      this.clearRegistrationCache(2027);
+      return { success: true, registration: fromRegistrationDbRow(directRow) };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Unexpected error saving changes to Supabase.' };
+    }
+  },
+
+  /**
    * Fetch all bookings/registrations for a given year from Supabase.
    * Employs selective column projection, in-flight deduplication, and a short memory cache
    * to eradicate redundant egress and eliminate infinite fetch loops.

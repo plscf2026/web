@@ -487,11 +487,35 @@ export class AppStore {
     if (updates.isTShirtCollected !== undefined) dbUpdates.is_tshirt_collected = updates.isTShirtCollected;
     if (updates.tShirtSize !== undefined) dbUpdates.t_shirt_size = updates.tShirtSize;
     if (updates.fullName !== undefined) dbUpdates.full_name = updates.fullName;
+    if (updates.fullNameBn !== undefined) dbUpdates.full_name_bn = updates.fullNameBn;
     if (updates.mobileNumber !== undefined) dbUpdates.mobile_number = updates.mobileNumber;
+    if (updates.email !== undefined) dbUpdates.email = updates.email;
+    if (updates.address !== undefined) dbUpdates.address = updates.address;
+    if (updates.gender !== undefined) dbUpdates.gender = updates.gender;
+    if (updates.bloodGroup !== undefined) dbUpdates.blood_group = updates.bloodGroup;
+    if (updates.category !== undefined) dbUpdates.category = updates.category;
+    if (updates.studentId !== undefined) dbUpdates.student_id = updates.studentId;
+    if (updates.passingYear !== undefined) dbUpdates.passing_year = updates.passingYear;
+    if (updates.lastClassAttended !== undefined) dbUpdates.last_class_attended = updates.lastClassAttended;
+    if (updates.currentClass !== undefined) dbUpdates.current_class = updates.currentClass;
+    if (updates.batchName !== undefined) dbUpdates.batch_name = updates.batchName;
+    if (updates.groupOrSection !== undefined) dbUpdates.group_or_section = updates.groupOrSection;
+    if (updates.rollNumber !== undefined) dbUpdates.roll_number = updates.rollNumber;
     if (updates.photoUrl !== undefined) dbUpdates.photo_url = updates.photoUrl;
     if (updates.photoStoragePath !== undefined) dbUpdates.photo_storage_path = updates.photoStoragePath;
+    if (updates.hasParent !== undefined) dbUpdates.has_parent = updates.hasParent;
+    if (updates.parentName !== undefined) dbUpdates.parent_name = updates.parentName;
+    if (updates.parentAge !== undefined) dbUpdates.parent_age = updates.parentAge;
+    if (updates.parentPhone !== undefined) dbUpdates.parent_phone = updates.parentPhone;
+    if (updates.parentRelation !== undefined) dbUpdates.parent_relation = updates.parentRelation;
+    if (updates.parentPhotoUrl !== undefined) dbUpdates.parent_photo_url = updates.parentPhotoUrl;
+    if (updates.parentPhotoStoragePath !== undefined) dbUpdates.parent_photo_storage_path = updates.parentPhotoStoragePath;
+    if (updates.parentFee !== undefined) dbUpdates.parent_fee = updates.parentFee;
     if (updates.isCheckedIn !== undefined) dbUpdates.is_checked_in = updates.isCheckedIn;
     if (updates.paymentStatus !== undefined) dbUpdates.payment_status = updates.paymentStatus;
+    if (updates.paymentMethod !== undefined) dbUpdates.payment_method = updates.paymentMethod;
+    if (updates.registrationFee !== undefined) dbUpdates.registration_fee = updates.registrationFee;
+    if (updates.donationAmount !== undefined) dbUpdates.donation_amount = updates.donationAmount;
     if (updates.totalPaid !== undefined) dbUpdates.total_paid = updates.totalPaid;
     if (updates.transactionId !== undefined) dbUpdates.transaction_id = updates.transactionId;
     if (updates.notes !== undefined) dbUpdates.notes = updates.notes;
@@ -532,6 +556,41 @@ export class AppStore {
     }
 
     return list[index];
+  }
+
+  /**
+   * Synchronizes an already-authoritatively-persisted registration update into
+   * local browser storage and broadcasts cross-tab events without duplicating records
+   * or issuing a redundant background Supabase write.
+   */
+  static applyUpdatedRegistration(updatedRecord: RegistrationRecord, year: number = 2027): RegistrationRecord {
+    const list = this.getRegistrations();
+    const cleanId = (updatedRecord.id || '').trim().toLowerCase();
+    const index = list.findIndex((r) => (r.id || '').trim().toLowerCase() === cleanId);
+    const merged = index >= 0 ? { ...list[index], ...updatedRecord } : updatedRecord;
+
+    if (index >= 0) {
+      list[index] = merged;
+    } else {
+      list.unshift(merged);
+    }
+
+    this.saveRegistrations(list);
+    SupabaseService.clearRegistrationCache(year);
+    SupabaseService.clearRegistrationCache(2027);
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('plscf_registration_updated', { detail: merged }));
+      if ('BroadcastChannel' in window) {
+        try {
+          const bc = new (window as any).BroadcastChannel('plscf_realtime_events');
+          bc.postMessage({ type: 'plscf_registration_updated', payload: merged, timestamp: Date.now() });
+          bc.close();
+        } catch (_) {}
+      }
+    }
+
+    return merged;
   }
 
   static deleteRegistration(id: string, year: number = 2027): boolean {

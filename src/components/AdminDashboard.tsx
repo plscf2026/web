@@ -120,6 +120,7 @@ import { ManualRegistrationTab } from './admin/manual/ManualRegistrationTab';
 import { ManualApprovalTab } from './admin/manual/ManualApprovalTab';
 import { UserAccessManagementTab } from './admin/UserAccessManagementTab';
 import { AdminStudentPhotoModal } from './admin/photos/AdminStudentPhotoModal';
+import { AdminEditAttendeeModal } from './admin/AdminEditAttendeeModal';
 import { ThankYouCardModal } from './ThankYouCardModal';
 // Heavy administrative portals loaded lazily to preserve bundle performance
 const IdCardManagementPortal = lazy(() =>
@@ -5339,100 +5340,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* MODAL: EDIT STUDENT */}
       {showEditStudentModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200 space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="font-bold text-slate-900 text-sm">
-                Edit Attendee: {showEditStudentModal.id}
-              </h3>
-              <button
-                onClick={() => setShowEditStudentModal(null)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
-                <input
-                  type="text"
-                  value={showEditStudentModal.fullName}
-                  onChange={(e) =>
-                    setShowEditStudentModal({ ...showEditStudentModal, fullName: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Mobile Number</label>
-                <input
-                  type="text"
-                  value={showEditStudentModal.mobileNumber}
-                  onChange={(e) =>
-                    setShowEditStudentModal({ ...showEditStudentModal, mobileNumber: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">T-Shirt Size</label>
-                  <select
-                    value={showEditStudentModal.tShirtSize}
-                    onChange={(e) =>
-                      setShowEditStudentModal({
-                        ...showEditStudentModal,
-                        tShirtSize: e.target.value as any,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                  >
-                    {tshirtSizes.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Status</label>
-                  <select
-                    value={showEditStudentModal.paymentStatus}
-                    onChange={(e) =>
-                      setShowEditStudentModal({
-                        ...showEditStudentModal,
-                        paymentStatus: e.target.value as any,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                  >
-                    <option value="paid">paid</option>
-                    <option value="pending">pending</option>
-                    <option value="refunded">refunded</option>
-                  </select>
-                </div>
-              </div>
-
-              <button
-                onClick={() => {
-                  AppStore.updateRegistration(
-                    showEditStudentModal.id,
-                    showEditStudentModal,
-                    selectedYear
-                  );
-                  setShowEditStudentModal(null);
-                  refreshAll();
-                }}
-                className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
-              >
-                Save Changes (Supabase & Local)
-              </button>
-            </div>
-          </div>
-        </div>
+        <AdminEditAttendeeModal
+          key={showEditStudentModal.id}
+          registration={showEditStudentModal}
+          language={language}
+          selectedYear={selectedYear}
+          adminUser={effectiveAdmin}
+          tshirtSizes={tshirtSizes}
+          onClose={() => setShowEditStudentModal(null)}
+          onSaved={(updatedReg) => {
+            setRegistrations((prev) => prev.map((r) => (r.id === updatedReg.id ? updatedReg : r)));
+            setShowEditStudentModal(null);
+            refreshAll();
+          }}
+        />
       )}
 
       {/* MODAL: MANDATORY AUDIT POP-UP BEFORE DELETING BOOKING */}
