@@ -480,3 +480,83 @@ export async function printOfficialCard(
   doc.close();
   triggerPrint();
 }
+
+export interface MobileDownloadContext {
+  isMobile: boolean;
+  isIOS: boolean;
+  isInAppWebView: boolean;
+  canShareFiles: boolean;
+}
+
+/**
+ * Inspect userAgent & Web Share Level 2 capability without mutating globals.
+ */
+export function detectMobileDownloadContext(userAgentOverride?: string): MobileDownloadContext {
+  const ua =
+    typeof userAgentOverride === 'string'
+      ? userAgentOverride
+      : typeof navigator !== 'undefined' && navigator.userAgent
+      ? navigator.userAgent
+      : '';
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || isIOS;
+  const isInAppWebView =
+    /FBAN|FBAV|FBIOS|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|; wv\)/i.test(ua) ||
+    (isIOS && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua));
+  const canShareFiles =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function';
+
+  return { isMobile, isIOS, isInAppWebView, canShareFiles };
+}
+
+/**
+ * Trigger a browser file download using an Object URL (`blob:`) instead of a raw
+ * multi-megabyte `data:` URI (which hits Chrome/Android DownloadManager URL limits
+ * and fails silently on mobile browsers). Delays DOM node & Object URL cleanup so
+ * mobile browsers finish reading the Blob stream asynchronously.
+ */
+export function triggerBlobDownload(
+  blob: Blob,
+  filename: string,
+  options?: {
+    revokeDelayMs?: number;
+    skipAutoRevoke?: boolean;
+  }
+): { blobUrl: string } {
+  const URLObj: typeof URL =
+    (typeof window !== 'undefined' && ((window as any).URL || (window as any).webkitURL)) || URL;
+  const blobUrl = URLObj.createObjectURL(blob);
+
+  if (typeof document !== 'undefined') {
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+
+    // Defer DOM removal & Object URL revocation so mobile browsers/WebKit can complete the read
+    setTimeout(() => {
+      try {
+        if (link.parentNode) {
+          link.parentNode.removeChild(link);
+        }
+      } catch {}
+    }, 1000);
+  }
+
+  if (!options?.skipAutoRevoke) {
+    const delay = typeof options?.revokeDelayMs === 'number' ? options.revokeDelayMs : 60000;
+    setTimeout(() => {
+      try {
+        URLObj.revokeObjectURL(blobUrl);
+      } catch {}
+    }, delay);
+  }
+
+  return { blobUrl };
+}
+
