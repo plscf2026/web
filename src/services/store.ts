@@ -9,6 +9,10 @@ import {
   GovernanceClosureNotices,
   ScanLog,
   DEFAULT_HOME_PAGE_SECTIONS,
+  DEFAULT_REGISTRATION_STATS_FILTERS,
+  DEFAULT_MANUAL_REGISTRATION_STATS,
+  RegistrationStatsFilters,
+  ManualRegistrationStatsValues,
   reconcileHomePageSections,
 } from '../types';
 import { SupabaseService, supabase } from './supabase';
@@ -199,7 +203,45 @@ export const INITIAL_FEE_SETTINGS: FeeSettings = {
   simulateEventCompleted: false,
   hideDonationAmounts: false,
   homePageSections: DEFAULT_HOME_PAGE_SECTIONS,
+  registrationStatsVisible: true,
+  registrationStatsMode: 'automatic',
+  registrationStatsFilters: { ...DEFAULT_REGISTRATION_STATS_FILTERS },
+  manualRegistrationStats: { ...DEFAULT_MANUAL_REGISTRATION_STATS },
 };
+
+export function normalizeRegistrationStatsFilters(
+  raw: Partial<RegistrationStatsFilters> | Record<string, any> | null | undefined
+): RegistrationStatsFilters {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    totalRegistered: typeof src.totalRegistered === 'boolean' ? src.totalRegistered : DEFAULT_REGISTRATION_STATS_FILTERS.totalRegistered,
+    paidParticipants: typeof src.paidParticipants === 'boolean' ? src.paidParticipants : DEFAULT_REGISTRATION_STATS_FILTERS.paidParticipants,
+    totalStudents: typeof src.totalStudents === 'boolean' ? src.totalStudents : DEFAULT_REGISTRATION_STATS_FILTERS.totalStudents,
+    formerStudents: typeof src.formerStudents === 'boolean' ? src.formerStudents : DEFAULT_REGISTRATION_STATS_FILTERS.formerStudents,
+    currentStudents: typeof src.currentStudents === 'boolean' ? src.currentStudents : DEFAULT_REGISTRATION_STATS_FILTERS.currentStudents,
+    guardians: typeof src.guardians === 'boolean' ? src.guardians : DEFAULT_REGISTRATION_STATS_FILTERS.guardians,
+    batchesRepresented: typeof src.batchesRepresented === 'boolean' ? src.batchesRepresented : DEFAULT_REGISTRATION_STATS_FILTERS.batchesRepresented,
+  };
+}
+
+export function normalizeManualRegistrationStats(
+  raw: Partial<ManualRegistrationStatsValues> | Record<string, any> | null | undefined
+): ManualRegistrationStatsValues {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const toNonNegInt = (val: unknown): number => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.min(10000000, Math.floor(n)) : 0;
+  };
+  return {
+    totalRegistered: toNonNegInt(src.totalRegistered),
+    paidParticipants: toNonNegInt(src.paidParticipants),
+    totalStudents: toNonNegInt(src.totalStudents),
+    formerStudents: toNonNegInt(src.formerStudents),
+    currentStudents: toNonNegInt(src.currentStudents),
+    guardians: toNonNegInt(src.guardians),
+    batchesRepresented: toNonNegInt(src.batchesRepresented),
+  };
+}
 
 export function normalizeFeeSettings(raw: Partial<FeeSettings> | Record<string, any> | null | undefined): FeeSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -251,6 +293,10 @@ export function normalizeFeeSettings(raw: Partial<FeeSettings> | Record<string, 
     simulateEventCompleted: Boolean(src.simulateEventCompleted),
     hideDonationAmounts: Boolean(src.hideDonationAmounts),
     homePageSections: reconcileHomePageSections(src.homePageSections),
+    registrationStatsVisible: typeof src.registrationStatsVisible === 'boolean' ? src.registrationStatsVisible : true,
+    registrationStatsMode: src.registrationStatsMode === 'manual' ? 'manual' : 'automatic',
+    registrationStatsFilters: normalizeRegistrationStatsFilters(src.registrationStatsFilters),
+    manualRegistrationStats: normalizeManualRegistrationStats(src.manualRegistrationStats),
   };
 }
 

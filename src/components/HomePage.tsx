@@ -40,7 +40,11 @@ import {
   reconcileHomePageSections,
 } from '../types';
 import { translations } from '../i18n/translations';
-import { AppStore } from '../services/store';
+import {
+  AppStore,
+  normalizeRegistrationStatsFilters,
+  normalizeManualRegistrationStats,
+} from '../services/store';
 import { SupabaseService, isDevTestBypassAllowed } from '../services/supabase';
 import { ReunionStatsService, ReunionStatsSnapshot } from '../services/reunionStatsService';
 import { FinancialTransparencyDashboard } from './financials/FinancialTransparencyDashboard';
@@ -344,100 +348,140 @@ export const HomePage: React.FC<HomePageProps> = ({
       </section>
 
       {/* FLOATING STATS BAR */}
-      <div className="-mt-12 sm:-mt-16 relative z-25 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-        <div className="bg-white/95 backdrop-blur-xl rounded-3xl shadow-[0_12px_40px_-10px_rgba(2,132,199,0.14)] border border-[#E2EEF8] px-4 py-4 sm:px-6 sm:py-5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 lg:divide-x divide-[#E2EEF8] text-center">
-          {/* Stat 1: Total Registered */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-sky-100/80 border border-sky-200/60 flex items-center justify-center shrink-0 shadow-2xs">
-              <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />
-            </div>
-            <div className="text-center sm:text-left min-w-0">
-              <div data-testid="stat-total-registered" className="text-xl sm:text-2xl font-black text-[#0F172A] leading-tight tabular-nums flex items-center justify-center sm:justify-start gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0 inline-block" />
-                <span>{formatStatCount(statsSnapshot.stats?.totalRegistered)}</span>
-              </div>
-              <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
-                {language === 'bn' ? 'মোট নিবন্ধিত' : 'Total Registered'}
-              </div>
-            </div>
-          </div>
+      {(() => {
+        if (feeSettings.registrationStatsVisible === false) {
+          return null;
+        }
+        const isManualMode = feeSettings.registrationStatsMode === 'manual';
+        const statsFilters = normalizeRegistrationStatsFilters(feeSettings.registrationStatsFilters);
+        const manualValues = normalizeManualRegistrationStats(feeSettings.manualRegistrationStats);
+        const autoStats = statsSnapshot.stats;
 
-          {/* Stat 2: Total Students */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-sky-100/80 border border-sky-200/60 flex items-center justify-center shrink-0 shadow-2xs">
-              <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />
-            </div>
-            <div className="text-center sm:text-left min-w-0">
-              <div data-testid="stat-total-students" className="text-xl sm:text-2xl font-black text-[#0F172A] leading-tight tabular-nums">
-                {formatStatCount(statsSnapshot.stats?.totalStudents)}
-              </div>
-              <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
-                {language === 'bn' ? 'মোট শিক্ষার্থী' : 'Total Students'}
-              </div>
-            </div>
-          </div>
+        const allStatCards = [
+          {
+            key: 'totalRegistered' as const,
+            enabled: statsFilters.totalRegistered,
+            testId: 'stat-total-registered',
+            value: isManualMode ? manualValues.totalRegistered : autoStats?.totalRegistered,
+            label: language === 'bn' ? 'মোট নিবন্ধিত' : 'Total Registered',
+            iconBg: 'bg-sky-100/80 border-sky-200/60',
+            icon: <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />,
+            showPulse: true,
+          },
+          {
+            key: 'paidParticipants' as const,
+            enabled: statsFilters.paidParticipants,
+            testId: 'stat-paid-participants',
+            value: isManualMode
+              ? manualValues.paidParticipants
+              : autoStats
+                ? (autoStats.paidParticipants ?? autoStats.totalRegistered)
+                : undefined,
+            label: language === 'bn' ? 'পরিশোধিত অংশগ্রহণকারী' : 'Paid Participants',
+            iconBg: 'bg-emerald-100/80 border-emerald-200/60',
+            icon: <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600" />,
+            showPulse: false,
+          },
+          {
+            key: 'totalStudents' as const,
+            enabled: statsFilters.totalStudents,
+            testId: 'stat-total-students',
+            value: isManualMode ? manualValues.totalStudents : autoStats?.totalStudents,
+            label: language === 'bn' ? 'মোট শিক্ষার্থী' : 'Total Students',
+            iconBg: 'bg-sky-100/80 border-sky-200/60',
+            icon: <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />,
+            showPulse: false,
+          },
+          {
+            key: 'formerStudents' as const,
+            enabled: statsFilters.formerStudents,
+            testId: 'stat-former-students',
+            value: isManualMode ? manualValues.formerStudents : autoStats?.formerStudents,
+            label: language === 'bn' ? 'প্রাক্তন শিক্ষার্থী' : 'Former Students',
+            iconBg: 'bg-sky-100/80 border-sky-200/60',
+            icon: <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />,
+            showPulse: false,
+          },
+          {
+            key: 'currentStudents' as const,
+            enabled: statsFilters.currentStudents,
+            testId: 'stat-current-students',
+            value: isManualMode ? manualValues.currentStudents : autoStats?.currentStudents,
+            label: language === 'bn' ? 'বর্তমান শিক্ষার্থী' : 'Current Students',
+            iconBg: 'bg-sky-100/80 border-sky-200/60',
+            icon: <User className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />,
+            showPulse: false,
+          },
+          {
+            key: 'guardians' as const,
+            enabled: statsFilters.guardians,
+            testId: 'stat-guardians',
+            value: isManualMode ? manualValues.guardians : autoStats?.guardians,
+            label: language === 'bn' ? 'অভিভাবক' : 'Guardians',
+            iconBg: 'bg-amber-100/80 border-amber-200/60',
+            icon: <Users className="w-4 h-4 sm:w-5 sm:h-5 text-amber-700" />,
+            showPulse: false,
+          },
+          {
+            key: 'batchesRepresented' as const,
+            enabled: statsFilters.batchesRepresented,
+            testId: 'stat-batches-represented',
+            value: isManualMode ? manualValues.batchesRepresented : autoStats?.batchesRepresented,
+            label: language === 'bn' ? 'ব্যাচ প্রতিনিধিত্বকারী' : 'Batches Represented',
+            iconBg: 'bg-sky-100/80 border-sky-200/60',
+            icon: <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />,
+            showPulse: false,
+          },
+        ];
 
-          {/* Stat 3: Former Students */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-sky-100/80 border border-sky-200/60 flex items-center justify-center shrink-0 shadow-2xs">
-              <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />
-            </div>
-            <div className="text-center sm:text-left min-w-0">
-              <div data-testid="stat-former-students" className="text-xl sm:text-2xl font-black text-[#0F172A] leading-tight tabular-nums">
-                {formatStatCount(statsSnapshot.stats?.formerStudents)}
-              </div>
-              <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
-                {language === 'bn' ? 'প্রাক্তন শিক্ষার্থী' : 'Former Students'}
-              </div>
-            </div>
-          </div>
+        const visibleCards = allStatCards.filter((card) => card.enabled);
+        if (visibleCards.length === 0) {
+          return null;
+        }
 
-          {/* Stat 4: Current Students */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-sky-100/80 border border-sky-200/60 flex items-center justify-center shrink-0 shadow-2xs">
-              <User className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />
-            </div>
-            <div className="text-center sm:text-left min-w-0">
-              <div data-testid="stat-current-students" className="text-xl sm:text-2xl font-black text-[#0F172A] leading-tight tabular-nums">
-                {formatStatCount(statsSnapshot.stats?.currentStudents)}
-              </div>
-              <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
-                {language === 'bn' ? 'বর্তমান শিক্ষার্থী' : 'Current Students'}
-              </div>
-            </div>
-          </div>
+        const lgGridColsClass: Record<number, string> = {
+          1: 'lg:grid-cols-1',
+          2: 'lg:grid-cols-2',
+          3: 'lg:grid-cols-3',
+          4: 'lg:grid-cols-4',
+          5: 'lg:grid-cols-5',
+          6: 'lg:grid-cols-6',
+          7: 'lg:grid-cols-7',
+        };
 
-          {/* Stat 5: Guardians */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-amber-100/80 border border-amber-200/60 flex items-center justify-center shrink-0 shadow-2xs">
-              <Users className="w-4 h-4 sm:w-5 sm:h-5 text-amber-700" />
-            </div>
-            <div className="text-center sm:text-left min-w-0">
-              <div data-testid="stat-guardians" className="text-xl sm:text-2xl font-black text-[#0F172A] leading-tight tabular-nums">
-                {formatStatCount(statsSnapshot.stats?.guardians)}
-              </div>
-              <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
-                {language === 'bn' ? 'অভিভাবক' : 'Guardians'}
-              </div>
+        return (
+          <div className="-mt-12 sm:-mt-16 relative z-25 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+            <div
+              className={`bg-white/95 backdrop-blur-xl rounded-3xl shadow-[0_12px_40px_-10px_rgba(2,132,199,0.14)] border border-[#E2EEF8] px-4 py-4 sm:px-6 sm:py-5 grid grid-cols-2 md:grid-cols-3 ${lgGridColsClass[visibleCards.length] || 'lg:grid-cols-6'} gap-2.5 sm:gap-3 lg:divide-x divide-[#E2EEF8] text-center`}
+            >
+              {visibleCards.map((card) => (
+                <div
+                  key={card.key}
+                  className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]"
+                >
+                  <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${card.iconBg} border flex items-center justify-center shrink-0 shadow-2xs`}>
+                    {card.icon}
+                  </div>
+                  <div className="text-center sm:text-left min-w-0">
+                    <div
+                      data-testid={card.testId}
+                      className={`text-xl sm:text-2xl font-black text-[#0F172A] leading-tight tabular-nums ${card.showPulse ? 'flex items-center justify-center sm:justify-start gap-1' : ''}`}
+                    >
+                      {card.showPulse && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0 inline-block" />
+                      )}
+                      <span>{formatStatCount(card.value)}</span>
+                    </div>
+                    <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
+                      {card.label}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-
-          {/* Stat 6: Batches Represented */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-sky-100/80 border border-sky-200/60 flex items-center justify-center shrink-0 shadow-2xs">
-              <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[#0284C7]" />
-            </div>
-            <div className="text-center sm:text-left min-w-0">
-              <div data-testid="stat-batches-represented" className="text-xl sm:text-2xl font-black text-[#0F172A] leading-tight tabular-nums">
-                {formatStatCount(statsSnapshot.stats?.batchesRepresented)}
-              </div>
-              <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
-                {language === 'bn' ? 'ব্যাচ প্রতিনিধিত্বকারী' : 'Batches Represented'}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* THREE MAIN FEATURE CARDS */}
       <section

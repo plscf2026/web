@@ -258,6 +258,48 @@ export interface GovernanceClosureNotices {
   donation: ClosureNoticeContent;
 }
 
+export type RegistrationStatsSourceMode = 'automatic' | 'manual';
+
+export interface RegistrationStatsFilters {
+  totalRegistered: boolean;
+  paidParticipants: boolean;
+  totalStudents: boolean;
+  formerStudents: boolean;
+  currentStudents: boolean;
+  guardians: boolean;
+  batchesRepresented: boolean;
+}
+
+export interface ManualRegistrationStatsValues {
+  totalRegistered: number;
+  paidParticipants: number;
+  totalStudents: number;
+  formerStudents: number;
+  currentStudents: number;
+  guardians: number;
+  batchesRepresented: number;
+}
+
+export const DEFAULT_REGISTRATION_STATS_FILTERS: RegistrationStatsFilters = {
+  totalRegistered: true,
+  paidParticipants: false,
+  totalStudents: true,
+  formerStudents: true,
+  currentStudents: true,
+  guardians: true,
+  batchesRepresented: true,
+};
+
+export const DEFAULT_MANUAL_REGISTRATION_STATS: ManualRegistrationStatsValues = {
+  totalRegistered: 0,
+  paidParticipants: 0,
+  totalStudents: 0,
+  formerStudents: 0,
+  currentStudents: 0,
+  guardians: 0,
+  batchesRepresented: 0,
+};
+
 export interface FeeSettings {
   formerStudentFee: number;
   currentStudentFee: number;
@@ -282,6 +324,10 @@ export interface FeeSettings {
   simulateEventCompleted?: boolean;
   homePageSections?: HomePageSectionSetting[];
   hideDonationAmounts?: boolean;
+  registrationStatsVisible?: boolean;
+  registrationStatsMode?: RegistrationStatsSourceMode;
+  registrationStatsFilters?: RegistrationStatsFilters;
+  manualRegistrationStats?: ManualRegistrationStatsValues;
   updatedAt?: string;
   updatedBy?: string;
 }

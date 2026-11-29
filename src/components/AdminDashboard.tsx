@@ -75,6 +75,9 @@ import {
   HomePageSectionSetting,
   DEFAULT_HOME_PAGE_SECTIONS,
   reconcileHomePageSections,
+  RegistrationStatsSourceMode,
+  RegistrationStatsFilters,
+  ManualRegistrationStatsValues,
   PortalRole,
   normalizePortalRole,
   getPortalRoleFromSlug,
@@ -86,7 +89,13 @@ import { AccessDeniedGate } from './auth/AccessDeniedGate';
 import { ForcePasswordChangeGate } from './auth/ForcePasswordChangeGate';
 import { subscribeToAuthSync } from '../services/authSync';
 import { translations } from '../i18n/translations';
-import { AppStore, INITIAL_STAFF_USERS } from '../services/store';
+import {
+  AppStore,
+  INITIAL_STAFF_USERS,
+  normalizeRegistrationStatsFilters,
+  normalizeManualRegistrationStats,
+} from '../services/store';
+import { ReunionStatsService } from '../services/reunionStatsService';
 import { calculateFinancialSummary } from '../utils/rules';
 import {
   SupabaseService,
@@ -586,6 +595,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [hideDonationAmountsInput, setHideDonationAmountsInput] = useState<boolean>(
     Boolean(feeSettings.hideDonationAmounts)
   );
+  const [statsVisibleInput, setStatsVisibleInput] = useState<boolean>(
+    feeSettings.registrationStatsVisible !== false
+  );
+  const [statsModeInput, setStatsModeInput] = useState<RegistrationStatsSourceMode>(
+    feeSettings.registrationStatsMode === 'manual' ? 'manual' : 'automatic'
+  );
+  const [statsFiltersInput, setStatsFiltersInput] = useState<RegistrationStatsFilters>(
+    () => normalizeRegistrationStatsFilters(feeSettings.registrationStatsFilters)
+  );
+  const [manualStatsInput, setManualStatsInput] = useState<ManualRegistrationStatsValues>(
+    () => normalizeManualRegistrationStats(feeSettings.manualRegistrationStats)
+  );
+  const [isSyncingLiveStatsToManual, setIsSyncingLiveStatsToManual] = useState(false);
   const [selectedCardDonation, setSelectedCardDonation] = useState<DonationRecord | null>(null);
   const [settingsSuccessNotice, setSettingsSuccessNotice] = useState(false);
   const [settingsErrorNotice, setSettingsErrorNotice] = useState<string | null>(null);
@@ -772,6 +794,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setHomePageSectionsInput(reconcileHomePageSections(freshSettings.homePageSections));
     setEndDateInput(freshSettings.endDate || '2026-12-15');
     setHideDonationAmountsInput(Boolean(freshSettings.hideDonationAmounts));
+    setStatsVisibleInput(freshSettings.registrationStatsVisible !== false);
+    setStatsModeInput(freshSettings.registrationStatsMode === 'manual' ? 'manual' : 'automatic');
+    setStatsFiltersInput(normalizeRegistrationStatsFilters(freshSettings.registrationStatsFilters));
+    setManualStatsInput(normalizeManualRegistrationStats(freshSettings.manualRegistrationStats));
   };
 
   useEffect(() => {
@@ -789,6 +815,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           setHomePageSectionsInput(reconcileHomePageSections(s.homePageSections));
           setEndDateInput(s.endDate || '2026-12-15');
           setHideDonationAmountsInput(Boolean(s.hideDonationAmounts));
+          setStatsVisibleInput(s.registrationStatsVisible !== false);
+          setStatsModeInput(s.registrationStatsMode === 'manual' ? 'manual' : 'automatic');
+          setStatsFiltersInput(normalizeRegistrationStatsFilters(s.registrationStatsFilters));
+          setManualStatsInput(normalizeManualRegistrationStats(s.manualRegistrationStats));
         }
       }
     });
@@ -1045,6 +1075,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           homePageSections: homePageSectionsInput,
           endDate: endDateInput,
           hideDonationAmounts: Boolean(hideDonationAmountsInput),
+          registrationStatsVisible: Boolean(statsVisibleInput),
+          registrationStatsMode: statsModeInput,
+          registrationStatsFilters: statsFiltersInput,
+          manualRegistrationStats: manualStatsInput,
         },
         effectiveAdmin.fullName || 'Super Admin',
         language
@@ -1057,6 +1091,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setCurrentFeeInput(res.settings.currentStudentFee);
         setParentFeeInput(res.settings.parentFee ?? 1500);
         setHomePageSectionsInput(reconcileHomePageSections(res.settings.homePageSections));
+        setStatsVisibleInput(res.settings.registrationStatsVisible !== false);
+        setStatsModeInput(res.settings.registrationStatsMode === 'manual' ? 'manual' : 'automatic');
+        setStatsFiltersInput(normalizeRegistrationStatsFilters(res.settings.registrationStatsFilters));
+        setManualStatsInput(normalizeManualRegistrationStats(res.settings.manualRegistrationStats));
         setSettingsSuccessNotice(true);
         setTimeout(() => setSettingsSuccessNotice(false), 4000);
       } else {
@@ -1070,6 +1108,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setHomePageSectionsInput(reconcileHomePageSections(confirmed.homePageSections));
         setEndDateInput(confirmed.endDate || '2026-12-15');
         setHideDonationAmountsInput(Boolean(confirmed.hideDonationAmounts));
+        setStatsVisibleInput(confirmed.registrationStatsVisible !== false);
+        setStatsModeInput(confirmed.registrationStatsMode === 'manual' ? 'manual' : 'automatic');
+        setStatsFiltersInput(normalizeRegistrationStatsFilters(confirmed.registrationStatsFilters));
+        setManualStatsInput(normalizeManualRegistrationStats(confirmed.manualRegistrationStats));
         setSettingsErrorNotice(
           res.error ||
           (language === 'bn'
@@ -4037,6 +4079,258 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
 
+                  {/* REGISTRATION STATISTICS GOVERNANCE CONTROL */}
+                  <section className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                          <BarChart3 className="w-4 h-4 text-[#0284C7]" />
+                          <span>
+                            {language === 'bn'
+                              ? 'হোমপেজ নিবন্ধন পরিসংখ্যান নিয়ন্ত্রণ (Registration Statistics Governance)'
+                              : 'Registration Statistics Governance Control'}
+                          </span>
+                        </h3>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {language === 'bn'
+                            ? 'হোমপেজে নিবন্ধন পরিসংখ্যান বার প্রদর্শন/লুকানো, ডাটাবেজ অটোমেটিক বা ম্যানুয়াল মোড এবং প্রদর্শিত ফিল্টার নির্বাচন করুন।'
+                            : 'Control homepage registration statistics visibility, exclusive source mode (Automatic Database vs Manual), and displayed metrics.'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-bold text-slate-600">
+                          {language === 'bn' ? 'সেকশন দৃশ্যমানতা:' : 'Section Visibility:'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markSettingsFormDirty(true);
+                            setStatsVisibleInput((prev) => !prev);
+                          }}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs ${
+                            statsVisibleInput
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              : 'bg-rose-600 text-white hover:bg-rose-700'
+                          }`}
+                        >
+                          {statsVisibleInput ? (
+                            <>
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>ON</span>
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>OFF</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Mutually Exclusive Statistics Source Mode */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                        {language === 'bn' ? 'পরিসংখ্যান উৎস (Statistics Source)' : 'Statistics Source (Exclusive Mode)'}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markSettingsFormDirty(true);
+                            setStatsModeInput('automatic');
+                          }}
+                          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            statsModeInput === 'automatic'
+                              ? 'border-[#0284C7] bg-sky-50/80 ring-2 ring-[#0284C7]/20'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                              <Database className="w-3.5 h-3.5 text-[#0284C7]" />
+                              <span>{language === 'bn' ? 'অটোমেটিক ডাটাবেজ মোড' : 'Automatic Database Mode'}</span>
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                statsModeInput === 'automatic'
+                                  ? 'bg-[#0284C7] text-white'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {statsModeInput === 'automatic' ? 'ACTIVE' : 'INACTIVE'}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-600">
+                            {language === 'bn'
+                              ? 'নিবন্ধন ও পেমেন্ট ডাটাবেজ থেকে সরাসরি পরিসংখ্যান গণনা করে প্রদর্শন করবে।'
+                              : 'Statistics are calculated directly from the registration database.'}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markSettingsFormDirty(true);
+                            setStatsModeInput('manual');
+                          }}
+                          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            statsModeInput === 'manual'
+                              ? 'border-amber-600 bg-amber-50/80 ring-2 ring-amber-500/20'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                              <Edit2 className="w-3.5 h-3.5 text-amber-600" />
+                              <span>{language === 'bn' ? 'ম্যানুয়াল মোড' : 'Manual Mode'}</span>
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                statsModeInput === 'manual'
+                                  ? 'bg-amber-600 text-white'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {statsModeInput === 'manual' ? 'ACTIVE' : 'INACTIVE'}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-600">
+                            {language === 'bn'
+                              ? 'সুপার অ্যাডমিন ম্যানুয়ালি সংখ্যা নির্ধারণ করবেন। মূল নিবন্ধন রেকর্ডে কোনো পরিবর্তন হবে না।'
+                              : 'Super Admin manually enters all statistics and controls the displayed numbers (never alters registration records).'}
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Statistics Filters (7 Metrics) */}
+                    <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                        {language === 'bn'
+                          ? 'প্রদর্শিত পরিসংখ্যান ফিল্টারসমূহ (Automatic / Displayed Metrics)'
+                          : 'Automatic Statistics Filters (Visible Homepage Cards)'}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {(
+                          [
+                            { key: 'totalRegistered', labelEn: 'Total Registered Participants', labelBn: 'মোট নিবন্ধিত অংশগ্রহণকারী' },
+                            { key: 'paidParticipants', labelEn: 'Paid Participants', labelBn: 'পরিশোধিত অংশগ্রহণকারী (Paid)' },
+                            { key: 'totalStudents', labelEn: 'Total Students', labelBn: 'মোট শিক্ষার্থী' },
+                            { key: 'formerStudents', labelEn: 'Former Students', labelBn: 'প্রাক্তন শিক্ষার্থী' },
+                            { key: 'currentStudents', labelEn: 'Current Students', labelBn: 'বর্তমান শিক্ষার্থী' },
+                            { key: 'guardians', labelEn: 'Guardians', labelBn: 'অভিভাবক' },
+                            { key: 'batchesRepresented', labelEn: 'Total Batches Represented', labelBn: 'মোট ব্যাচ প্রতিনিধিত্বকারী' },
+                          ] as const
+                        ).map((item) => (
+                          <label
+                            key={item.key}
+                            className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100/70"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(statsFiltersInput[item.key])}
+                              onChange={(e) => {
+                                markSettingsFormDirty(true);
+                                setStatsFiltersInput((prev) => ({
+                                  ...prev,
+                                  [item.key]: e.target.checked,
+                                }));
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 text-[#0284C7]"
+                            />
+                            <span>{language === 'bn' ? item.labelBn : item.labelEn}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Manual Mode Inputs (separate from registration records) */}
+                    {statsModeInput === 'manual' && (
+                      <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold text-amber-900">
+                              {language === 'bn' ? 'ম্যানুয়াল পরিসংখ্যান মানসমূহ' : 'Manual Statistics Numbers'}
+                            </div>
+                            <p className="text-[11px] text-amber-800/90">
+                              {language === 'bn'
+                                ? 'এই সংখ্যাগুলো শুধুমাত্র সেটিংস টেবিলে সংরক্ষিত হবে এবং মূল নিবন্ধন রেকর্ডকে কখনোই পরিবর্তন করবে না।'
+                                : 'Stored separately in governance settings — never modifies actual registration records.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isSyncingLiveStatsToManual}
+                            onClick={async () => {
+                              setIsSyncingLiveStatsToManual(true);
+                              try {
+                                const snap = await ReunionStatsService.fetchFromSupabase();
+                                if (snap.stats) {
+                                  markSettingsFormDirty(true);
+                                  setManualStatsInput({
+                                    totalRegistered: snap.stats.totalRegistered,
+                                    paidParticipants: snap.stats.paidParticipants ?? snap.stats.totalRegistered,
+                                    totalStudents: snap.stats.totalStudents,
+                                    formerStudents: snap.stats.formerStudents,
+                                    currentStudents: snap.stats.currentStudents,
+                                    guardians: snap.stats.guardians,
+                                    batchesRepresented: snap.stats.batchesRepresented,
+                                  });
+                                }
+                              } finally {
+                                setIsSyncingLiveStatsToManual(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-[11px] font-bold text-amber-800 hover:bg-amber-50 transition cursor-pointer shrink-0 flex items-center gap-1.5"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${isSyncingLiveStatsToManual ? 'animate-spin' : ''}`} />
+                            <span>
+                              {language === 'bn' ? 'বর্তমান ডাটাবেজ সংখ্যা কপি করুন' : 'Copy Current Database Numbers'}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          {(
+                            [
+                              { key: 'totalRegistered', label: language === 'bn' ? 'মোট নিবন্ধিত' : 'Total Registered Participants' },
+                              { key: 'paidParticipants', label: language === 'bn' ? 'পরিশোধিত (Paid)' : 'Paid Participants' },
+                              { key: 'totalStudents', label: language === 'bn' ? 'মোট শিক্ষার্থী' : 'Total Students' },
+                              { key: 'formerStudents', label: language === 'bn' ? 'প্রাক্তন শিক্ষার্থী' : 'Former Students' },
+                              { key: 'currentStudents', label: language === 'bn' ? 'বর্তমান শিক্ষার্থী' : 'Current Students' },
+                              { key: 'guardians', label: language === 'bn' ? 'অভিভাবক' : 'Guardians' },
+                              { key: 'batchesRepresented', label: language === 'bn' ? 'মোট ব্যাচ' : 'Total Batches Represented' },
+                            ] as const
+                          ).map((field) => (
+                            <div key={field.key}>
+                              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                {field.label}
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={10000000}
+                                value={manualStatsInput[field.key]}
+                                onChange={(e) => {
+                                  const rawVal = Number(e.target.value);
+                                  const safeVal = Number.isFinite(rawVal) && rawVal >= 0 ? Math.floor(rawVal) : 0;
+                                  markSettingsFormDirty(true);
+                                  setManualStatsInput((prev) => ({
+                                    ...prev,
+                                    [field.key]: safeVal,
+                                  }));
+                                }}
+                                className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white text-sm font-bold text-slate-900 focus:border-amber-500 focus:outline-hidden"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+
                   <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
@@ -4203,6 +4497,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setHomePageSectionsInput(reconcileHomePageSections(confirmed.homePageSections));
                             setEndDateInput(confirmed.endDate || '2026-12-15');
                             setHideDonationAmountsInput(Boolean(confirmed.hideDonationAmounts));
+                            setStatsVisibleInput(confirmed.registrationStatsVisible !== false);
+                            setStatsModeInput(confirmed.registrationStatsMode === 'manual' ? 'manual' : 'automatic');
+                            setStatsFiltersInput(normalizeRegistrationStatsFilters(confirmed.registrationStatsFilters));
+                            setManualStatsInput(normalizeManualRegistrationStats(confirmed.manualRegistrationStats));
                           }}
                           className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline cursor-pointer"
                         >

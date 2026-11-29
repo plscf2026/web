@@ -2,6 +2,8 @@ import { supabase } from './supabase';
 
 export interface PublicReunionStats {
   totalRegistered: number;
+  paidParticipants?: number;
+  unpaidParticipants?: number;
   totalStudents: number;
   formerStudents: number;
   currentStudents: number;
@@ -44,7 +46,7 @@ export function normalizePublicReunionStats(raw: unknown): PublicReunionStats | 
     ? toNonNegInt(obj.total_registered ?? obj.totalRegistered)
     : totalStudents + guardians;
 
-  return {
+  const normalized: PublicReunionStats = {
     totalRegistered,
     totalStudents,
     formerStudents,
@@ -53,6 +55,13 @@ export function normalizePublicReunionStats(raw: unknown): PublicReunionStats | 
     batchesRepresented: toNonNegInt(obj.batches_represented ?? obj.batchesRepresented),
     updatedAt: typeof obj.updated_at === 'string' ? obj.updated_at : new Date().toISOString(),
   };
+  if (obj.paid_participants !== undefined || obj.paidParticipants !== undefined) {
+    normalized.paidParticipants = toNonNegInt(obj.paid_participants ?? obj.paidParticipants);
+  }
+  if (obj.unpaid_participants !== undefined || obj.unpaidParticipants !== undefined) {
+    normalized.unpaidParticipants = toNonNegInt(obj.unpaid_participants ?? obj.unpaidParticipants);
+  }
+  return normalized;
 }
 
 export class ReunionStatsService {
@@ -193,6 +202,29 @@ export class ReunionStatsService {
       }
     }, STATS_POLL_INTERVAL_MS);
 
+    let realtimeChannel: any = null;
+    try {
+      realtimeChannel = supabase
+        .channel('public_reunion_stats_live_sync')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'registrations_2027' },
+          () => {
+            void this.fetchFromSupabase();
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'guardian_registrations_2027' },
+          () => {
+            void this.fetchFromSupabase();
+          }
+        )
+        .subscribe();
+    } catch {
+      realtimeChannel = null;
+    }
+
     return () => {
       this.syncRefCount = Math.max(0, this.syncRefCount - 1);
       if (this.syncRefCount === 0) {
@@ -209,6 +241,12 @@ export class ReunionStatsService {
         if (this.pollTimer) {
           clearInterval(this.pollTimer);
           this.pollTimer = null;
+        }
+        if (realtimeChannel) {
+          try {
+            supabase.removeChannel(realtimeChannel);
+          } catch {}
+          realtimeChannel = null;
         }
       }
     };
