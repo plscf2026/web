@@ -766,6 +766,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     setFormerFeeInput(freshSettings.formerStudentFee);
     setCurrentFeeInput(freshSettings.currentStudentFee);
+    setParentFeeInput(freshSettings.parentFee ?? 1500);
     setEventTargetDateInput(freshSettings.eventTargetDate || '2027-01-29T09:00:00');
     setSimulateEventCompletedInput(Boolean(freshSettings.simulateEventCompleted));
     setHomePageSectionsInput(reconcileHomePageSections(freshSettings.homePageSections));
@@ -782,6 +783,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (!hasUnsavedSettingsChangesRef.current) {
           setFormerFeeInput(s.formerStudentFee);
           setCurrentFeeInput(s.currentStudentFee);
+          setParentFeeInput(s.parentFee ?? 1500);
           setEventTargetDateInput(s.eventTargetDate || '2027-01-29T09:00:00');
           setSimulateEventCompletedInput(Boolean(s.simulateEventCompleted));
           setHomePageSectionsInput(reconcileHomePageSections(s.homePageSections));
@@ -1051,6 +1053,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (res.success && res.settings) {
         markSettingsFormDirty(false);
         setFeeSettings(res.settings);
+        setFormerFeeInput(res.settings.formerStudentFee);
+        setCurrentFeeInput(res.settings.currentStudentFee);
+        setParentFeeInput(res.settings.parentFee ?? 1500);
         setHomePageSectionsInput(reconcileHomePageSections(res.settings.homePageSections));
         setSettingsSuccessNotice(true);
         setTimeout(() => setSettingsSuccessNotice(false), 4000);
@@ -1059,6 +1064,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         markSettingsFormDirty(false);
         setFormerFeeInput(confirmed.formerStudentFee);
         setCurrentFeeInput(confirmed.currentStudentFee);
+        setParentFeeInput(confirmed.parentFee ?? 1500);
         setEventTargetDateInput(confirmed.eventTargetDate || '2027-01-29T09:00:00');
         setSimulateEventCompletedInput(Boolean(confirmed.simulateEventCompleted));
         setHomePageSectionsInput(reconcileHomePageSections(confirmed.homePageSections));
@@ -3932,6 +3938,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </label>
                       <input
                         type="number"
+                        min={0}
+                        max={100000}
                         value={parentFeeInput}
                         onChange={(e) => {
                           markSettingsFormDirty(true);
@@ -4189,6 +4197,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             markSettingsFormDirty(false);
                             setFormerFeeInput(confirmed.formerStudentFee);
                             setCurrentFeeInput(confirmed.currentStudentFee);
+                            setParentFeeInput(confirmed.parentFee ?? 1500);
                             setEventTargetDateInput(confirmed.eventTargetDate || '2027-01-29T09:00:00');
                             setSimulateEventCompletedInput(Boolean(confirmed.simulateEventCompleted));
                             setHomePageSectionsInput(reconcileHomePageSections(confirmed.homePageSections));
