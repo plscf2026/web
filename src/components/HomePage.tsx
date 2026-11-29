@@ -863,214 +863,292 @@ export const HomePage: React.FC<HomePageProps> = ({
         className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full"
         style={getHomePageSectionStyle('status')}
       >
-        <div className="max-w-4xl mx-auto bg-white rounded-3xl p-6 sm:p-10 border border-[#E2EEF8] shadow-xl space-y-6">
-          <div className="text-center max-w-xl mx-auto space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E2EEF8] text-[#0284C7] text-xs font-bold border border-[#0284C7]/20">
-              <Search className="w-3.5 h-3.5" />
-              <span>{language === 'bn' ? 'অনলাইন যাচাইকরণ সেবা' : 'Online Verification Portal'}</span>
-            </div>
-            <h2 className="text-2xl font-black text-[#0F172A] tracking-tight">
-              {t.checkStatusHeading}
-            </h2>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {t.checkStatusSubtitle}
-            </p>
-          </div>
+        <div className="max-w-4xl mx-auto bg-white rounded-3xl border border-[#E2EEF8] shadow-[0_18px_50px_-15px_rgba(2,132,199,0.16)] overflow-hidden">
+          <div className="h-1.5 w-full bg-gradient-to-r from-[#0284C7] via-[#0EA5E9] to-[#0F172A]" />
 
-          {/* Testing Credentials Banner (Development only) */}
-          {isDevTestBypassAllowed() && (
-            <div className="max-w-2xl mx-auto p-3 bg-[#E2EEF8]/70 border border-[#0284C7]/30 text-[#0F172A] rounded-2xl text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-              <div className="flex items-center gap-1.5 font-medium flex-wrap">
-                <span className="font-bold text-[#0F172A]">🧪 Testing Credentials:</span>
-                <span className="font-mono bg-white px-2 py-0.5 rounded-lg border border-[#0284C7]/20 text-[#0284C7] font-bold">PLSCF-2026-F1001</span>
-                <span className="text-slate-400">/</span>
-                <span className="font-mono bg-white px-2 py-0.5 rounded-lg border border-[#0284C7]/20 text-[#0284C7] font-bold">01712345678</span>
+          <div className="p-6 sm:p-9 space-y-6">
+            {/* Header */}
+            <div className="text-center max-w-2xl mx-auto space-y-2.5">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-50 text-[#0284C7] text-xs font-bold border border-sky-200/80 shadow-2xs">
+                <QrCode className="w-3.5 h-3.5" />
+                <span>{language === 'bn' ? 'অনলাইন টিকেট ও আইডি কার্ড সেবা' : 'Online Verification & ID Card Portal'}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchRegId('PLSCF-2026-F1001');
-                  setSearchMobile('01712345678');
-                }}
-                className="text-[10px] text-[#0284C7] bg-white hover:bg-[#E2EEF8] border border-[#0284C7]/30 px-3 py-1 rounded-full font-bold cursor-pointer transition-colors shadow-2xs"
-              >
-                Auto-fill
-              </button>
-            </div>
-          )}
+              <h2 className="text-2xl sm:text-3xl font-black text-[#0F172A] tracking-tight">
+                {t.checkStatusHeading}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {language === 'bn'
+                  ? 'আপনার নিবন্ধিত মোবাইল নম্বর দিয়ে সহজেই পেমেন্ট যাচাই করুন এবং আপনার রিইউনিয়ন আইডি কার্ড ডাউনলোড করুন।'
+                  : 'Enter your registered mobile number to instantly verify your registration and download your Reunion ID Card.'}
+              </p>
 
-          {/* Verification Form */}
-          <form onSubmit={handleCheckStatus} className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl mx-auto">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-bold text-[#0F172A] mb-1">
+              {/* Simple 3-Step Visual Guide */}
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold text-slate-600">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-50 border border-slate-200/80">
+                  <span className="w-4 h-4 rounded-full bg-[#0284C7] text-white text-[10px] flex items-center justify-center">1</span>
+                  <span>{language === 'bn' ? 'মোবাইল নম্বর লিখুন' : 'Enter Mobile'}</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-50 border border-slate-200/80">
+                  <span className="w-4 h-4 rounded-full bg-[#0284C7] text-white text-[10px] flex items-center justify-center">2</span>
+                  <span>{language === 'bn' ? 'স্ট্যাটাস যাচাই করুন' : 'Verify Status'}</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-50 border border-slate-200/80">
+                  <span className="w-4 h-4 rounded-full bg-emerald-600 text-white text-[10px] flex items-center justify-center">3</span>
+                  <span>{language === 'bn' ? 'আইডি কার্ড নিন' : 'Get ID Card'}</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Testing Credentials Banner (Development only) */}
+            {isDevTestBypassAllowed() && (
+              <div className="max-w-xl mx-auto p-3 bg-[#E2EEF8]/70 border border-[#0284C7]/30 text-[#0F172A] rounded-2xl text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-1.5 font-medium flex-wrap">
+                  <span className="font-bold text-[#0F172A]">🧪 Testing Credentials:</span>
+                  <span className="font-mono bg-white px-2 py-0.5 rounded-lg border border-[#0284C7]/20 text-[#0284C7] font-bold">PLSCF-2026-F1001</span>
+                  <span className="text-slate-400">/</span>
+                  <span className="font-mono bg-white px-2 py-0.5 rounded-lg border border-[#0284C7]/20 text-[#0284C7] font-bold">01712345678</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchRegId('PLSCF-2026-F1001');
+                    setSearchMobile('01712345678');
+                  }}
+                  className="text-[10px] text-[#0284C7] bg-white hover:bg-[#E2EEF8] border border-[#0284C7]/30 px-3 py-1 rounded-full font-bold cursor-pointer transition-colors shadow-2xs"
+                >
+                  Auto-fill
+                </button>
+              </div>
+            )}
+
+            {/* Smart Search Bar */}
+            <form
+              onSubmit={handleCheckStatus}
+              className="max-w-xl mx-auto p-3 sm:p-3.5 rounded-2xl bg-[#F8FBFE] border border-[#E2EEF8] shadow-inner"
+            >
+              <label className="block text-xs font-bold text-[#0F172A] mb-2 px-1">
                 {language === 'bn' ? 'নিবন্ধিত মোবাইল নম্বর' : 'Registered Mobile Number'}
-                <span className="text-[10px] text-sky-600 font-semibold ml-1">
-                  ({language === 'bn' ? 'যথেষ্ট' : 'Enough'})
+                <span className="text-[11px] text-[#0284C7] font-semibold ml-1.5">
+                  ({language === 'bn' ? 'উদা: 01711223344' : 'e.g. 01711223344'})
                 </span>
               </label>
-              <input
-                type="text"
-                value={searchMobile}
-                onChange={(e) => setSearchMobile(e.target.value)}
-                placeholder={t.inputMobilePlaceholder}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EEF8] text-xs sm:text-sm font-mono focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] focus:outline-hidden"
-              />
-            </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    value={searchMobile}
+                    onChange={(e) => setSearchMobile(e.target.value)}
+                    placeholder={t.inputMobilePlaceholder}
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-white border border-slate-200 text-sm font-mono text-[#0F172A] placeholder:text-slate-400 focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/20 focus:outline-hidden transition-all"
+                  />
+                </div>
 
-            <div className="sm:col-span-1 flex items-end">
-              <button
-                type="submit"
-                disabled={isCheckingStatus}
-                className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] disabled:opacity-60 text-white font-bold text-xs sm:text-sm shadow-sm transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <Search className="w-4 h-4" />
-                <span>{isCheckingStatus ? (language === 'bn' ? 'যাচাই হচ্ছে...' : 'Checking...') : t.btnCheckStatus}</span>
-              </button>
-            </div>
-          </form>
-
-          {/* RESULT CARD IF FOUND (STUDENT REGISTRATION) */}
-          {searchAttempted && foundRegistration && (
-            <div className="p-5 rounded-2xl bg-[#E2EEF8]/60 border-2 border-[#0284C7] shadow-md animate-fade-in">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  {foundRegistration.photoUrl ? (
-                    <img
-                      src={foundRegistration.photoUrl}
-                      alt={foundRegistration.fullName}
-                      className="w-16 h-16 rounded-xl object-cover border-2 border-white shadow-sm shrink-0"
-                    />
+                <button
+                  type="submit"
+                  disabled={isCheckingStatus}
+                  className="sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#0EA5E9] hover:from-[#0369A1] hover:to-[#0284C7] disabled:opacity-70 text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2 shrink-0"
+                >
+                  {isCheckingStatus ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>{language === 'bn' ? 'খোঁজা হচ্ছে...' : 'Searching...'}</span>
+                    </>
                   ) : (
-                    <div
-                      aria-label={foundRegistration.fullName}
-                      className="w-16 h-16 rounded-xl border-2 border-white shadow-sm bg-[#0284C7]/15 text-[#0284C7] font-black text-xl flex items-center justify-center uppercase shrink-0"
-                    >
-                      {(foundRegistration.fullName || 'P').trim().charAt(0)}
-                    </div>
+                    <>
+                      <Search className="w-4 h-4" />
+                      <span>{t.btnCheckStatus}</span>
+                    </>
                   )}
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-[#0284C7] text-white">
-                        {foundRegistration.id}
-                      </span>
-                      <span className="flex items-center gap-1 text-xs font-bold text-[#0284C7]">
-                        <CheckCircle className="w-3.5 h-3.5 text-[#0284C7]" />
-                        {t.statusFoundTitle}
-                      </span>
+                </button>
+              </div>
+            </form>
+
+            {/* ANIMATED WAITING / LOADING STATE WHILE FETCHING ID CARD */}
+            {isCheckingStatus && (
+              <div
+                data-testid="status-lookup-loading"
+                className="max-w-xl mx-auto p-5 rounded-2xl bg-gradient-to-br from-sky-50/90 to-white border border-sky-200 shadow-sm space-y-4"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="relative w-11 h-11 rounded-2xl bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0">
+                    <QrCode className="w-5 h-5 text-[#0284C7] animate-pulse" />
+                    <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0284C7] border-t-transparent animate-spin" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold text-[#0F172A]">
+                      {language === 'bn'
+                        ? 'আপনার আইডি কার্ড ও নিবন্ধন তথ্য খোঁজা হচ্ছে...'
+                        : 'Searching for your verified ID Card & ticket...'}
                     </div>
-
-                    <h4 className="font-extrabold text-[#0F172A] text-base mt-1">
-                      {foundRegistration.fullName}
-                    </h4>
-
-                    <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap gap-2">
-                      <span>{foundRegistration.batchName}</span>
-                      <span>•</span>
-                      <span>{t.statusTShirtLabel} <strong className="text-[#0F172A]">{foundRegistration.tShirtSize}</strong></span>
-                      <span>•</span>
-                      <span>
-                        {t.statusPaymentStatusLabel}{' '}
-                        <strong className="text-[#0284C7] uppercase">
-                          {foundRegistration.paymentStatus} (৳{foundRegistration.totalPaid})
-                        </strong>
-                      </span>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {language === 'bn'
+                        ? 'অনুগ্রহ করে কয়েক মুহূর্ত অপেক্ষা করুন, ডাটাবেজ থেকে তথ্য যাচাই করা হচ্ছে।'
+                        : 'Please wait a moment while we securely check the verified registration records.'}
                     </div>
                   </div>
                 </div>
 
-                <div className="w-full sm:w-auto pt-2 sm:pt-0">
-                  <button
-                    onClick={() => {
-                      if (onSelectTicket) {
-                        onSelectTicket(foundRegistration);
-                      } else {
-                        onNavigate('find-ticket');
-                      }
-                    }}
-                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold text-xs shadow-md transition-all cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    <QrCode className="w-4 h-4" />
-                    <span>{t.btnOpenTicketDirect}</span>
-                  </button>
+                {/* Smooth Skeleton Preview */}
+                <div className="p-3.5 rounded-xl bg-white border border-sky-100 flex items-center justify-between gap-3 animate-pulse">
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div className="w-12 h-12 rounded-xl bg-sky-100 shrink-0" />
+                    <div className="space-y-2 flex-1">
+                      <div className="h-3 w-28 rounded-full bg-sky-100" />
+                      <div className="h-3.5 w-44 max-w-full rounded-full bg-slate-200" />
+                    </div>
+                  </div>
+                  <div className="h-9 w-28 rounded-xl bg-sky-100 shrink-0 hidden sm:block" />
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* RESULT CARD IF FOUND (PATRON / DONATION) */}
-          {searchAttempted && foundDonation && (
-            <div className="p-5 rounded-2xl bg-amber-50/80 border-2 border-amber-500 shadow-md animate-fade-in">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-amber-500/20 text-amber-700 border-2 border-amber-400 flex items-center justify-center shrink-0 shadow-inner">
-                    <Award className="w-8 h-8" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-600 text-white">
-                        {foundDonation.id}
-                      </span>
-                      <span className="flex items-center gap-1 text-xs font-bold text-amber-800">
-                        <CheckCircle className="w-3.5 h-3.5 text-amber-700" />
-                        {language === 'bn' ? 'যাচাইকৃত অনুদাতা' : 'Verified Patron & Donor'}
-                      </span>
+            {/* RESULT CARD IF FOUND (STUDENT REGISTRATION) */}
+            {!isCheckingStatus && searchAttempted && foundRegistration && (
+              <div className="p-5 rounded-2xl bg-gradient-to-br from-[#E2EEF8]/70 to-white border-2 border-[#0284C7] shadow-md animate-fade-in">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    {foundRegistration.photoUrl ? (
+                      <img
+                        src={foundRegistration.photoUrl}
+                        alt={foundRegistration.fullName}
+                        className="w-16 h-16 rounded-2xl object-cover border-2 border-white shadow-sm shrink-0"
+                      />
+                    ) : (
+                      <div
+                        aria-label={foundRegistration.fullName}
+                        className="w-16 h-16 rounded-2xl border-2 border-white shadow-sm bg-[#0284C7]/15 text-[#0284C7] font-black text-xl flex items-center justify-center uppercase shrink-0"
+                      >
+                        {(foundRegistration.fullName || 'P').trim().charAt(0)}
+                      </div>
+                    )}
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase bg-[#0284C7] text-white">
+                          {foundRegistration.id}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                          {t.statusFoundTitle}
+                        </span>
+                      </div>
+
+                      <h4 className="font-extrabold text-[#0F172A] text-base sm:text-lg mt-1.5">
+                        {foundRegistration.fullName}
+                      </h4>
+
+                      <div className="text-xs text-slate-600 mt-1 flex flex-wrap gap-2">
+                        <span>{foundRegistration.batchName}</span>
+                        <span>•</span>
+                        <span>{t.statusTShirtLabel} <strong className="text-[#0F172A]">{foundRegistration.tShirtSize}</strong></span>
+                        <span>•</span>
+                        <span>
+                          {t.statusPaymentStatusLabel}{' '}
+                          <strong className="text-[#0284C7] uppercase">
+                            {foundRegistration.paymentStatus} (৳{foundRegistration.totalPaid})
+                          </strong>
+                        </span>
+                      </div>
                     </div>
-
-                    <h4 className="font-extrabold text-[#0F172A] text-base mt-1">
-                      {foundDonation.donorName}
-                    </h4>
-
-                    <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap gap-2">
-                      <span>Token: <strong className="font-mono text-indigo-700">{foundDonation.token || foundDonation.qrToken || 'N/A'}</strong></span>
-                      <span>•</span>
-                      <span>{foundDonation.purpose}</span>
-                      <span>•</span>
-                      <span>
-                        <strong className="text-[#0284C7] font-bold">
-                          ৳{foundDonation.amount.toLocaleString()} BDT
-                        </strong>
-                      </span>
-                    </div>
                   </div>
-                </div>
 
-                <div className="w-full sm:w-auto pt-2 sm:pt-0">
-                  <button
-                    onClick={() => setSelectedCardDonation(foundDonation)}
-                    className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white font-bold text-xs shadow-md transition-all cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    <Award className="w-4 h-4" />
-                    <span>{language === 'bn' ? 'থ্যাঙ্ক ইউ কার্ড দেখুন' : 'View Thank You Card'}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* RESULT ALERT IF NOT FOUND */}
-          {searchAttempted && !foundRegistration && !foundDonation && (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h4 className="font-bold text-xs sm:text-sm text-rose-800">
-                  {t.statusNotFoundTitle}
-                </h4>
-                <p className="text-xs text-rose-700">
-                  {statusLookupError || t.statusNotFoundDesc}
-                </p>
-                {isGovernanceReady && isGlobalRegistrationOpen(feeSettings) && (
-                  <div className="pt-2">
+                  <div className="w-full sm:w-auto pt-2 sm:pt-0">
                     <button
-                      onClick={() => onNavigate('register')}
-                      className="text-xs font-bold text-rose-800 underline hover:text-rose-950 cursor-pointer"
+                      onClick={() => {
+                        if (onSelectTicket) {
+                          onSelectTicket(foundRegistration);
+                        } else {
+                          onNavigate('find-ticket');
+                        }
+                      }}
+                      className="w-full sm:w-auto px-5 py-3 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center justify-center gap-2"
                     >
-                      {language === 'bn' ? 'নতুন শিক্ষার্থী নিবন্ধন করুন →' : 'Register as New Attendee →'}
+                      <QrCode className="w-4 h-4" />
+                      <span>{t.btnOpenTicketDirect}</span>
                     </button>
                   </div>
-                )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+
+            {/* RESULT CARD IF FOUND (PATRON / DONATION) */}
+            {!isCheckingStatus && searchAttempted && foundDonation && (
+              <div className="p-5 rounded-2xl bg-amber-50/80 border-2 border-amber-500 shadow-md animate-fade-in">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-2xl bg-amber-500/20 text-amber-700 border-2 border-amber-400 flex items-center justify-center shrink-0 shadow-inner">
+                      <Award className="w-8 h-8" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase bg-amber-600 text-white">
+                          {foundDonation.id}
+                        </span>
+                        <span className="flex items-center gap-1 text-xs font-bold text-amber-800">
+                          <CheckCircle className="w-3.5 h-3.5 text-amber-700" />
+                          {language === 'bn' ? 'যাচাইকৃত অনুদাতা' : 'Verified Patron & Donor'}
+                        </span>
+                      </div>
+
+                      <h4 className="font-extrabold text-[#0F172A] text-base sm:text-lg mt-1">
+                        {foundDonation.donorName}
+                      </h4>
+
+                      <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap gap-2">
+                        <span>Token: <strong className="font-mono text-indigo-700">{foundDonation.token || foundDonation.qrToken || 'N/A'}</strong></span>
+                        <span>•</span>
+                        <span>{foundDonation.purpose}</span>
+                        <span>•</span>
+                        <span>
+                          <strong className="text-[#0284C7] font-bold">
+                            ৳{foundDonation.amount.toLocaleString()} BDT
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="w-full sm:w-auto pt-2 sm:pt-0">
+                    <button
+                      onClick={() => setSelectedCardDonation(foundDonation)}
+                      className="w-full sm:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      <Award className="w-4 h-4" />
+                      <span>{language === 'bn' ? 'থ্যাঙ্ক ইউ কার্ড দেখুন' : 'View Thank You Card'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* RESULT ALERT IF NOT FOUND */}
+            {!isCheckingStatus && searchAttempted && !foundRegistration && !foundDonation && (
+              <div className="max-w-xl mx-auto p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h4 className="font-bold text-xs sm:text-sm text-rose-800">
+                    {t.statusNotFoundTitle}
+                  </h4>
+                  <p className="text-xs text-rose-700">
+                    {statusLookupError || t.statusNotFoundDesc}
+                  </p>
+                  {isGovernanceReady && isGlobalRegistrationOpen(feeSettings) && (
+                    <div className="pt-2">
+                      <button
+                        onClick={() => onNavigate('register')}
+                        className="text-xs font-bold text-rose-800 underline hover:text-rose-950 cursor-pointer"
+                      >
+                        {language === 'bn' ? 'নতুন শিক্ষার্থী নিবন্ধন করুন →' : 'Register as New Attendee →'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
