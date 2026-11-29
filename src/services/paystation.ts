@@ -751,7 +751,7 @@ export class PayStationService {
     const nowIso = new Date().toISOString();
 
     const categoryPrefix = formData.category === 'current' ? 'C' : 'F';
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const randomSuffix = Math.floor(10000 + Math.random() * 90000);
     const regId = existingRegId || `PLSCF-${year}-${categoryPrefix}${randomSuffix}`;
 
     const existingTokens = new Set(
@@ -1206,6 +1206,68 @@ export class PayStationService {
     }
 
     return finalDonation;
+  }
+
+  /**
+   * Cross-browser / in-app browser payment return recovery.
+   * When PayStation redirects back with `invoice_number` (and optional `trx_id`)
+   * without localStorage `pendingSession`, verify server-side via Edge Function
+   * so paid orders still promote atomically into registrations_2027.
+   */
+  static async recoverOrderByInvoice(
+    invoiceNumber: string,
+    urlTrxId?: string | null
+  ): Promise<{
+    recovered: boolean;
+    registrationId?: string;
+    orderType?: string;
+    qrToken?: string;
+    error?: string;
+  }> {
+    const cleanInvoice = String(invoiceNumber || '').trim();
+    if (!cleanInvoice) {
+      return { recovered: false, error: 'Missing invoice number.' };
+    }
+
+    try {
+      let trxId = String(urlTrxId || '').trim();
+      let amount = 0;
+      let method = 'paystation';
+
+      const v1 = await this.getTransactionStatusV1(cleanInvoice);
+      if (v1.success && v1.data) {
+        const rawSt = String(v1.data.trx_status || '').toLowerCase().trim();
+        if (['success', 'successful', 'completed', 'captured', 'paid'].includes(rawSt)) {
+          trxId = String(v1.data.trx_id || trxId || '').trim();
+          amount = Number(v1.data.payment_amount || 0);
+          method = normalizePaymentMethod(v1.data.payment_method);
+        }
+      }
+
+      if (!trxId) {
+        return { recovered: false, error: 'Payment transaction is not confirmed yet.' };
+      }
+
+      const edgeRes = await this.verifyWithSupabaseEdge(
+        cleanInvoice,
+        cleanInvoice,
+        trxId,
+        amount,
+        method
+      );
+      if (edgeRes.success && edgeRes.result) {
+        const rpcRes = edgeRes.result.rpc_result || {};
+        return {
+          recovered: true,
+          registrationId: rpcRes.registration_id || undefined,
+          orderType: rpcRes.order_type || 'registration',
+          qrToken: rpcRes.qr_token || undefined,
+        };
+      }
+      return { recovered: false, error: edgeRes.error || 'Could not recover order.' };
+    } catch (err: any) {
+      return { recovered: false, error: err?.message || 'Unexpected recovery error.' };
+    }
   }
 
   /**

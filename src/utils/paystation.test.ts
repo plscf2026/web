@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { PayStationService, PayStationPaymentResult } from '../services/paystation';
 import { RegistrationFormData } from './rules';
 import { AppStore } from '../services/store';
@@ -629,5 +631,78 @@ test('PayStation verifyWithSupabaseEdge surfaces server JSON message from Functi
     assert.equal(res.error, 'Unsupported or unconfigured payment method: CyberSource');
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('20270412000000 migration prioritizes authoritative invoice_number over draft candidate registrationId collisions', () => {
+  const sql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/migrations/20270412000000_fix_rpc_verify_payment_invoice_priority.sql'),
+    'utf8'
+  );
+  assert.match(sql, /WHERE invoice_number = v_invoice_hint/);
+  assert.match(sql, /IF v_order_inv IS NULL AND v_invoice_hint IS NULL THEN/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.rpc_verify_payment\(text, text, text, numeric, text, text, jsonb\) TO service_role/);
+});
+
+test('PayStation recoverOrderByInvoice promotes cross-browser return without local pendingSession', async () => {
+  const origFunctionsDesc = Object.getOwnPropertyDescriptor(supabase, 'functions');
+  const invokedActions: any[] = [];
+  try {
+    Object.defineProperty(supabase, 'functions', {
+      configurable: true,
+      value: {
+        invoke: async (_fnName: string, options: { body?: any }) => {
+          const action = options?.body?.action;
+          invokedActions.push(options?.body);
+          if (action === 'transaction-status-v1') {
+            return {
+              data: {
+                status_code: '200',
+                status: 'success',
+                data: {
+                  invoice_number: 'PLSCF27-RECOVER-01',
+                  trx_id: 'TRX-REC-99',
+                  trx_status: 'successful',
+                  payment_amount: '1527.00',
+                  payment_method: 'bKash',
+                },
+              },
+              error: null,
+            };
+          }
+          if (action === 'verify-payment') {
+            return {
+              data: {
+                success: true,
+                verified: true,
+                rpc_result: {
+                  status: 'PROMOTED',
+                  registration_id: 'PLSCF-2027-F8685',
+                  qr_token: '68FI81',
+                  order_type: 'registration',
+                },
+              },
+              error: null,
+            };
+          }
+          return { data: null, error: null };
+        },
+      },
+    });
+
+    const res = await PayStationService.recoverOrderByInvoice('PLSCF27-RECOVER-01', 'TRX-REC-99');
+    assert.equal(res.recovered, true);
+    assert.equal(res.registrationId, 'PLSCF-2027-F8685');
+    assert.equal(res.qrToken, '68FI81');
+    assert.equal(invokedActions[0]?.action, 'transaction-status-v1');
+    assert.equal(invokedActions[1]?.action, 'verify-payment');
+    assert.equal(invokedActions[1]?.invoice_number, 'PLSCF27-RECOVER-01');
+  } finally {
+    if (origFunctionsDesc) {
+      Object.defineProperty(supabase, 'functions', origFunctionsDesc);
+    } else {
+      delete (supabase as any).functions;
+    }
   }
 });

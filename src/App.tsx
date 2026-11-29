@@ -243,6 +243,7 @@ export default function App() {
         const payType = params.get('type') as 'registration' | 'donation' | null;
         const statusParam = (params.get('status') || params.get('trx_status') || '').toLowerCase();
         const invoiceFromUrl = params.get('invoice') || params.get('invoice_number');
+        const trxIdFromUrl = (params.get('trx_id') || params.get('trxId') || '').trim();
 
         // Clean the URL immediately to prevent re-triggering on refresh
         const cleanUrl = window.location.pathname;
@@ -318,8 +319,25 @@ export default function App() {
           }
           handleNavigate('donate', true);
         } else if (invoiceFromUrl) {
-          // Cross-browser return with invoice but without local pendingSession -> route to ticket recovery lookup
+          // Cross-browser / in-app browser return without local pendingSession:
+          // Attempt server-side verification & order promotion first before routing to ticket lookup.
           handleNavigate('find-ticket', true);
+          if (!statusParam.includes('fail') && !statusParam.includes('cancel')) {
+            PayStationService.recoverOrderByInvoice(invoiceFromUrl, trxIdFromUrl)
+              .then(async (rec) => {
+                if (rec.recovered && rec.orderType !== 'donation') {
+                  const lookupKey = rec.registrationId || rec.qrToken || '';
+                  if (lookupKey) {
+                    const ticket = await AppStore.findRegistrationAsync(lookupKey);
+                    if (ticket) {
+                      setActiveTicket(ticket);
+                      handleNavigate('ticket', true, { id: ticket.id });
+                    }
+                  }
+                }
+              })
+              .catch(() => { });
+          }
         } else {
           handleNavigate('register', true);
         }
