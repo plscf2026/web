@@ -112,3 +112,31 @@ test('Registration Stats Governance: SQL migration enforces Super Admin auth and
   assert.match(sql, /super_admin/);
   assert.match(sql, /v_stats_mode NOT IN \('automatic', 'manual'\)/);
 });
+
+test('Registration Stats Governance: incomplete stats payloads are rejected to prevent temporary zero flickers', () => {
+  assert.equal(normalizePublicReunionStats({}), null);
+  assert.equal(normalizePublicReunionStats({ updated_at: '2026-11-30T00:00:00Z' }), null);
+  assert.equal(normalizePublicReunionStats({ guardians: 2 }), null);
+});
+
+test('Registration Stats Governance: HomePage waits for governance & automatic stats and isolates Manual Mode', () => {
+  const homeSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/HomePage.tsx'),
+    'utf8'
+  );
+  assert.match(homeSrc, /if \(!isGovernanceReady\)/);
+  assert.match(homeSrc, /if \(!isManualMode && !autoStats\)/);
+  assert.match(homeSrc, /formatStatCount\(card\.value, isManualMode\)/);
+
+  const govSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/services/governanceSettingsService.ts'),
+    'utf8'
+  );
+  assert.match(govSrc, /fetchVersion < this\.stateVersion/);
+
+  const statsSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/services/reunionStatsService.ts'),
+    'utf8'
+  );
+  assert.match(statsSrc, /seq < this\.latestAppliedSeq/);
+});

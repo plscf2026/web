@@ -34,6 +34,7 @@ export class GovernanceSettingsService {
   private static syncRefCount = 0;
   private static pollTimer: ReturnType<typeof setInterval> | null = null;
   private static inflightFetch: Promise<GovernanceSettingsSnapshot> | null = null;
+  private static stateVersion = 0;
 
   static getSnapshot(): GovernanceSettingsSnapshot {
     return { ...this.snapshot };
@@ -87,9 +88,14 @@ export class GovernanceSettingsService {
       });
     }
 
+    const fetchVersion = ++this.stateVersion;
     this.inflightFetch = (async () => {
       try {
         const { data, error } = await supabase.rpc('rpc_get_public_governance_settings');
+
+        if (fetchVersion < this.stateVersion) {
+          return this.snapshot;
+        }
 
         if (error) {
           const msg = error.message || 'Unable to load portal governance settings from Supabase.';
@@ -175,6 +181,7 @@ export class GovernanceSettingsService {
       }
 
       const confirmed = normalizeFeeSettings(data as Record<string, any>);
+      this.stateVersion += 1;
       const next: GovernanceSettingsSnapshot = {
         status: 'ready',
         settings: confirmed,
@@ -256,19 +263,8 @@ export class GovernanceSettingsService {
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === SETTINGS_STORAGE_KEY && e.newValue) {
-        try {
-          const parsed = normalizeFeeSettings(JSON.parse(e.newValue));
-          this.attemptedLoad = true;
-          this.emit(
-            {
-              status: 'ready',
-              settings: parsed,
-              error: null,
-              lastSyncedAt: parsed.updatedAt || new Date().toISOString(),
-            },
-            false
-          );
-        } catch (_) {}
+        // Re-fetch authoritative state from Supabase rather than trusting unverified localStorage
+        void this.fetchFromSupabase();
       }
     };
 

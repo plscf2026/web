@@ -29,6 +29,18 @@ export function normalizePublicReunionStats(raw: unknown): PublicReunionStats | 
     return null;
   }
   const obj = raw as Record<string, unknown>;
+  const hasAnyCoreField =
+    obj.total_registered !== undefined ||
+    obj.totalRegistered !== undefined ||
+    obj.total_students !== undefined ||
+    obj.totalStudents !== undefined ||
+    obj.former_students !== undefined ||
+    obj.formerStudents !== undefined ||
+    obj.current_students !== undefined ||
+    obj.currentStudents !== undefined;
+  if (!hasAnyCoreField) {
+    return null;
+  }
   const toNonNegInt = (val: unknown): number => {
     const n = Number(val);
     return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
@@ -74,6 +86,8 @@ export class ReunionStatsService {
   private static inflight: Promise<ReunionStatsSnapshot> | null = null;
   private static syncRefCount = 0;
   private static pollTimer: ReturnType<typeof setInterval> | null = null;
+  private static requestSeq = 0;
+  private static latestAppliedSeq = 0;
 
   static getSnapshot(): ReunionStatsSnapshot {
     return { ...this.snapshot };
@@ -106,15 +120,20 @@ export class ReunionStatsService {
       this.emit({ status: 'loading', stats: null, error: null });
     }
 
+    const seq = ++this.requestSeq;
     this.inflight = (async () => {
       try {
         const { data, error } = await supabase.rpc('rpc_get_public_reunion_stats');
+        if (seq < this.latestAppliedSeq) {
+          return this.snapshot;
+        }
         if (error) {
           const next: ReunionStatsSnapshot = {
             status: this.snapshot.stats ? 'ready' : 'error',
             stats: this.snapshot.stats,
             error: error.message || 'Unable to fetch live registration stats from Supabase.',
           };
+          this.latestAppliedSeq = seq;
           this.emit(next);
           return next;
         }
@@ -126,6 +145,7 @@ export class ReunionStatsService {
             stats: this.snapshot.stats,
             error: 'Invalid reunion stats payload returned from Supabase.',
           };
+          this.latestAppliedSeq = seq;
           this.emit(next);
           return next;
         }
@@ -135,14 +155,19 @@ export class ReunionStatsService {
           stats: parsed,
           error: null,
         };
+        this.latestAppliedSeq = seq;
         this.emit(next);
         return next;
       } catch (err: any) {
+        if (seq < this.latestAppliedSeq) {
+          return this.snapshot;
+        }
         const next: ReunionStatsSnapshot = {
           status: this.snapshot.stats ? 'ready' : 'error',
           stats: this.snapshot.stats,
           error: err?.message || 'Network error while fetching reunion stats.',
         };
+        this.latestAppliedSeq = seq;
         this.emit(next);
         return next;
       } finally {
@@ -202,6 +227,17 @@ export class ReunionStatsService {
       }
     }, STATS_POLL_INTERVAL_MS);
 
+    let realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRealtimeFetch = () => {
+      if (realtimeDebounceTimer) {
+        clearTimeout(realtimeDebounceTimer);
+      }
+      realtimeDebounceTimer = setTimeout(() => {
+        realtimeDebounceTimer = null;
+        void this.fetchFromSupabase();
+      }, 150);
+    };
+
     let realtimeChannel: any = null;
     try {
       realtimeChannel = supabase
@@ -209,16 +245,12 @@ export class ReunionStatsService {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'registrations_2027' },
-          () => {
-            void this.fetchFromSupabase();
-          }
+          scheduleRealtimeFetch
         )
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'guardian_registrations_2027' },
-          () => {
-            void this.fetchFromSupabase();
-          }
+          scheduleRealtimeFetch
         )
         .subscribe();
     } catch {
@@ -228,6 +260,10 @@ export class ReunionStatsService {
     return () => {
       this.syncRefCount = Math.max(0, this.syncRefCount - 1);
       if (this.syncRefCount === 0) {
+        if (realtimeDebounceTimer) {
+          clearTimeout(realtimeDebounceTimer);
+          realtimeDebounceTimer = null;
+        }
         if (typeof document !== 'undefined') {
           document.removeEventListener('visibilitychange', handleRefresh);
         }

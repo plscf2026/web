@@ -124,10 +124,15 @@ export const HomePage: React.FC<HomePageProps> = ({
     };
   }, []);
 
-  const formatStatCount = (val?: number): string => {
-    if (statsSnapshot.status === 'loading') return '...';
-    if (statsSnapshot.status === 'error' || typeof val !== 'number') return '—';
-    return val.toLocaleString();
+  const formatStatCount = (val?: number, isManualMode = false): string => {
+    if (isManualMode) {
+      return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)).toLocaleString() : '0';
+    }
+    if (!statsSnapshot.stats) {
+      return statsSnapshot.status === 'error' ? '—' : '...';
+    }
+    if (typeof val !== 'number' || !Number.isFinite(val)) return '—';
+    return Math.max(0, Math.floor(val)).toLocaleString();
   };
 
   const [isVideoModalOpen, setIsVideoModalOpen] = useState(false);
@@ -343,6 +348,10 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* FLOATING STATS BAR */}
       {(() => {
+        // Wait for authoritative governance settings before rendering to prevent initial 20 <-> 83 or layout flicker
+        if (!isGovernanceReady) {
+          return null;
+        }
         if (feeSettings.registrationStatsVisible === false) {
           return null;
         }
@@ -350,6 +359,11 @@ export const HomePage: React.FC<HomePageProps> = ({
         const statsFilters = normalizeRegistrationStatsFilters(feeSettings.registrationStatsFilters);
         const manualValues = normalizeManualRegistrationStats(feeSettings.manualRegistrationStats);
         const autoStats = statsSnapshot.stats;
+
+        // In Automatic Mode, do not render incomplete/placeholder statistics while initial DB stats load
+        if (!isManualMode && !autoStats) {
+          return null;
+        }
 
         const allStatCards = [
           {
@@ -451,7 +465,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               {visibleCards.map((card) => (
                 <div
                   key={card.key}
-                  className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]"
+                  className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-2.5 p-3 sm:p-2 min-h-[82px] sm:min-h-[68px] rounded-2xl sm:rounded-none bg-[#F8FBFE] sm:bg-transparent border border-[#E2EEF8] sm:border-0 min-w-0 transition-transform hover:scale-[1.02]"
                 >
                   <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${card.iconBg} border flex items-center justify-center shrink-0 shadow-2xs`}>
                     {card.icon}
@@ -464,7 +478,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                       {card.showPulse && (
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0 inline-block" />
                       )}
-                      <span>{formatStatCount(card.value)}</span>
+                      <span>{formatStatCount(card.value, isManualMode)}</span>
                     </div>
                     <div className="text-[11px] sm:text-xs text-slate-600 font-bold leading-snug">
                       {card.label}
