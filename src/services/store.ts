@@ -183,7 +183,7 @@ export const INITIAL_FEE_SETTINGS: FeeSettings = {
   formerStudentFee: 1500,
   currentStudentFee: 500,
   parentFee: 1500,
-  minDonation: 100,
+  minDonation: 200,
   maxDonation: 50000,
   gatewayChargePercent: 1.8,
   registrationOpen: true,
@@ -273,7 +273,9 @@ export function normalizeFeeSettings(raw: Partial<FeeSettings> | Record<string, 
       ? Number(src.currentStudentFee)
       : INITIAL_FEE_SETTINGS.currentStudentFee,
     parentFee: Number.isFinite(Number(src.parentFee)) ? Number(src.parentFee) : INITIAL_FEE_SETTINGS.parentFee,
-    minDonation: Number.isFinite(Number(src.minDonation)) ? Number(src.minDonation) : INITIAL_FEE_SETTINGS.minDonation,
+    minDonation: Number.isFinite(Number(src.minDonation))
+      ? Math.max(200, Number(src.minDonation))
+      : INITIAL_FEE_SETTINGS.minDonation,
     maxDonation: Number.isFinite(Number(src.maxDonation)) ? Number(src.maxDonation) : INITIAL_FEE_SETTINGS.maxDonation,
     gatewayChargePercent: Number.isFinite(Number(src.gatewayChargePercent))
       ? Number(src.gatewayChargePercent)

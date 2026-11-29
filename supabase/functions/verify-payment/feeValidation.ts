@@ -98,7 +98,7 @@ export function computeAuthoritativeOrderAmount(
   const currentStudentFee = Number(s.currentStudentFee);
   const formerStudentFee = Number(s.formerStudentFee);
   const parentFeeCfg = Number(s.parentFee);
-  const minDonation = Number(s.minDonation);
+  const rawMinDonation = Number(s.minDonation);
   const maxDonation = Number(s.maxDonation);
   const maxTotalPayable = Number(s.maxTotalPayable);
   const ratesObj = s.gatewayChargeRates as Record<string, unknown> | undefined;
@@ -107,8 +107,8 @@ export function computeAuthoritativeOrderAmount(
     !Number.isFinite(currentStudentFee) || currentStudentFee <= 0 ||
     !Number.isFinite(formerStudentFee) || formerStudentFee <= 0 ||
     !isFiniteNonNeg(parentFeeCfg) ||
-    !Number.isFinite(minDonation) || minDonation <= 0 ||
-    !Number.isFinite(maxDonation) || maxDonation < minDonation ||
+    !Number.isFinite(rawMinDonation) || rawMinDonation <= 0 ||
+    !Number.isFinite(maxDonation) || maxDonation < Math.max(200, rawMinDonation) ||
     !Number.isFinite(maxTotalPayable) || maxTotalPayable <= 0 ||
     !ratesObj || typeof ratesObj !== 'object' || Array.isArray(ratesObj)
   ) {
@@ -118,6 +118,7 @@ export function computeAuthoritativeOrderAmount(
       message: 'Required authoritative fee configuration keys are missing or invalid.',
     };
   }
+  const minDonation = Math.max(200, rawMinDonation);
 
   const rawType = typeof input.orderType === 'string' ? input.orderType.trim().toLowerCase() : '';
   if (rawType !== 'registration' && rawType !== 'donation') {
@@ -206,7 +207,7 @@ export function computeAuthoritativeOrderAmount(
       return {
         valid: false,
         error: 'INVALID_DONATION_AMOUNT',
-        message: `Donation amount must be at least ${minDonation} BDT.`,
+        message: `Minimum donation amount is BDT ${minDonation}.`,
       };
     }
   }

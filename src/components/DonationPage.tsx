@@ -299,9 +299,11 @@ export const DonationPage: React.FC<DonationPageProps> = ({
     return () => clearInterval(interval);
   }, [pendingPayment, completedDonation]);
 
-  const minDonation = typeof feeSettings.minDonation === 'number' && feeSettings.minDonation > 0 ? feeSettings.minDonation : 100;
+  const minDonation = typeof feeSettings.minDonation === 'number' && feeSettings.minDonation >= 200 ? feeSettings.minDonation : 200;
   const maxDonation = typeof feeSettings.maxDonation === 'number' && feeSettings.maxDonation >= minDonation ? feeSettings.maxDonation : 50000;
   const effectiveAmount = customAmount ? Math.max(0, Number(customAmount) || 0) : selectedAmount;
+  const isCustomAmountBelowMin = customAmount.trim() !== '' && effectiveAmount < minDonation;
+  const isDonationAmountBelowMin = isCustomAmountBelowMin || effectiveAmount < minDonation;
   const donationGatewayCharge = calculateGatewayCharge(effectiveAmount);
   const donationTotalPayable = Math.round((effectiveAmount + donationGatewayCharge) * 100) / 100;
   const { totalRaised, verifiedDonorCount, top10Donors } = useMemo(
@@ -403,8 +405,8 @@ export const DonationPage: React.FC<DonationPageProps> = ({
     if (effectiveAmount < minDonation) {
       setErrorMessage(
         isBangla
-          ? `অনুদানের সর্বনিম্ন পরিমাণ ৳${minDonation} টাকা।`
-          : `Minimum donation amount is ${minDonation} BDT.`
+          ? `সর্বনিম্ন অনুদানের পরিমাণ ৳${minDonation}। Minimum donation amount is BDT ${minDonation}.`
+          : `Minimum donation amount is BDT ${minDonation}.`
       );
       return;
     }
@@ -791,18 +793,40 @@ export const DonationPage: React.FC<DonationPageProps> = ({
                   })}
                 </div>
 
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
-                    ৳
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    placeholder={isBangla ? 'অথবা যেকোনো কাস্টম পরিমাণ লিখুন...' : 'Or enter custom amount in BDT...'}
-                    value={customAmount}
-                    onChange={(e) => handleCustomAmountChange(e.target.value)}
-                    className="w-full pl-8 pr-4 py-2.5 border border-slate-300 rounded-xl text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-                  />
+                <div>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+                      ৳
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-invalid={isCustomAmountBelowMin}
+                      data-testid="custom-donation-input"
+                      placeholder={isBangla ? 'অথবা যেকোনো কাস্টম পরিমাণ লিখুন...' : 'Or enter custom amount in BDT...'}
+                      value={customAmount}
+                      onChange={(e) => handleCustomAmountChange(e.target.value)}
+                      className={`w-full pl-8 pr-4 py-2.5 border rounded-xl text-sm font-mono focus:outline-hidden focus:ring-2 transition-colors ${
+                        isCustomAmountBelowMin
+                          ? 'border-rose-500 bg-rose-50/40 text-rose-900 focus:ring-rose-500 focus:border-rose-500'
+                          : 'border-slate-300 focus:ring-indigo-500 focus:border-indigo-500'
+                      }`}
+                    />
+                  </div>
+                  {isCustomAmountBelowMin && (
+                    <p
+                      role="alert"
+                      data-testid="custom-donation-min-error"
+                      className="mt-1.5 text-xs font-semibold text-rose-600 flex items-center gap-1.5"
+                    >
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isBangla
+                          ? `সর্বনিম্ন অনুদানের পরিমাণ ৳${minDonation}। Minimum donation amount is BDT ${minDonation}.`
+                          : `Minimum donation amount is BDT ${minDonation}.`}
+                      </span>
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -996,8 +1020,9 @@ export const DonationPage: React.FC<DonationPageProps> = ({
               ) : (
                 <button
                   type="submit"
-                  disabled={isProcessing}
-                  className="w-full py-4 px-6 rounded-full bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-extrabold text-base shadow-lg shadow-sky-600/30 hover:shadow-xl transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                  disabled={isProcessing || isDonationAmountBelowMin}
+                  data-testid="donate-submit-button"
+                  className="w-full py-4 px-6 rounded-full bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-extrabold text-base shadow-lg shadow-sky-600/30 hover:shadow-xl transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isProcessing ? (
                     <>

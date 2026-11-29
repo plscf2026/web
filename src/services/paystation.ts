@@ -274,6 +274,14 @@ export class PayStationService {
           error: 'Online donations are currently disabled by Super Admin.',
         };
       }
+      const configuredMinDonation = Math.max(200, Number(settings.minDonation || 200));
+      const requestedDonation = Number(order.donation_amount ?? 0);
+      if (!Number.isFinite(requestedDonation) || requestedDonation < configuredMinDonation) {
+        return {
+          success: false,
+          error: `Minimum donation amount is BDT ${configuredMinDonation}.`,
+        };
+      }
     } else {
       if (!isGlobalRegistrationOpen(settings)) {
         return {
