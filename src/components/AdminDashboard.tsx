@@ -572,6 +572,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Fee settings form (non-governance event/fee/layout fields only)
   const [formerFeeInput, setFormerFeeInput] = useState(feeSettings.formerStudentFee);
   const [currentFeeInput, setCurrentFeeInput] = useState(feeSettings.currentStudentFee);
+  const [parentFeeInput, setParentFeeInput] = useState(feeSettings.parentFee ?? 1500);
   const [eventTargetDateInput, setEventTargetDateInput] = useState(
     feeSettings.eventTargetDate || '2027-01-29T09:00:00'
   );
@@ -1036,6 +1037,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {
           formerStudentFee: Number(formerFeeInput),
           currentStudentFee: Number(currentFeeInput),
+          parentFee: Number(parentFeeInput),
           eventTargetDate: eventTargetDateInput,
           simulateEventCompleted: Boolean(simulateEventCompletedInput),
           homePageSections: homePageSectionsInput,
@@ -3891,7 +3893,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <form onSubmit={handleSaveFeeSettings} className="space-y-6">
 
                   {/* 3. REGISTRATION FEES */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Former Student Fee (BDT)
@@ -3918,6 +3920,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onChange={(e) => {
                           markSettingsFormDirty(true);
                           setCurrentFeeInput(Number(e.target.value));
+                        }}
+                        className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-emerald-500 focus:outline-hidden"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Parent / Guardian Fee (BDT)
+                      </label>
+                      <input
+                        type="number"
+                        value={parentFeeInput}
+                        onChange={(e) => {
+                          markSettingsFormDirty(true);
+                          setParentFeeInput(Number(e.target.value));
                         }}
                         className="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:border-emerald-500 focus:outline-hidden"
                         required
