@@ -185,7 +185,7 @@ export const INITIAL_FEE_SETTINGS: FeeSettings = {
   parentFee: 1500,
   minDonation: 200,
   maxDonation: 50000,
-  gatewayChargePercent: 1.8,
+  gatewayChargePercent: 2,
   registrationOpen: true,
   alumniRegistrationOpen: true,
   currentStudentRegistrationOpen: true,

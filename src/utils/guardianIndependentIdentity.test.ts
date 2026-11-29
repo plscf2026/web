@@ -27,11 +27,11 @@ const FEE_SETTINGS = {
   currentStudentRegistrationOpen: true,
   donationOpen: true,
   gatewayChargeRates: {
-    bkash: 0.018,
-    nagad: 0.018,
-    rocket: 0.018,
-    card: 0.018,
-    paystation: 0.018,
+    bkash: 0.02,
+    nagad: 0.02,
+    rocket: 0.02,
+    card: 0.02,
+    paystation: 0.02,
   },
 };
 
@@ -132,7 +132,7 @@ test('2. Client & Server Eligibility + Fee Enforcement: rejects ineligible guard
   assert.equal(serverIneligible.valid, false);
   assert.equal(serverIneligible.error, 'GUARDIAN_NOT_ELIGIBLE');
 
-  // Eligible current male Class 5 student combined checkout (500 + 500 = 1000 + 18 = 1018)
+  // Eligible current male Class 5 student combined checkout (500 + 500 = 1000 + 20 = 1020)
   const serverCombined = computeAuthoritativeOrderAmount(FEE_SETTINGS, {
     orderType: 'registration',
     category: 'current',
@@ -145,8 +145,8 @@ test('2. Client & Server Eligibility + Fee Enforcement: rejects ineligible guard
   assert.equal(serverCombined.valid, true);
   assert.equal(serverCombined.registrationFee, 500);
   assert.equal(serverCombined.parentFee, 500);
-  assert.equal(serverCombined.gatewayCharge, 18);
-  assert.equal(serverCombined.expectedTotal, 1018);
+  assert.equal(serverCombined.gatewayCharge, 20);
+  assert.equal(serverCombined.expectedTotal, 1020);
 
   // Student-only checkout produces zero parentFee and no guardian identity
   const studentOnlyPayload = validateAndBuildPendingRegistrationData(
@@ -207,10 +207,10 @@ test('2. Client & Server Eligibility + Fee Enforcement: rejects ineligible guard
       current_class: 'Class 8',
       has_parent: true,
       payment_method: 'bkash',
-      payment_amount: 1018,
+      payment_amount: 1020,
       registration_fee: 500,
       parent_fee: 500,
-      gateway_charge: 18,
+      gateway_charge: 20,
       cust_name: 'Nusrat Jahan',
       cust_phone: '01711111112',
       callback_url: 'https://www.plscf65.online/?payment=callback',
@@ -291,7 +291,7 @@ test('3. Independent Scanner Resolution, Gate Entry/Exit, Meal Limits, and Guard
       registrationFee: 500,
       parentFee: 500,
       donationAmount: 0,
-      totalPaid: 1018,
+      totalPaid: 1020,
       paymentStatus: 'paid',
       transactionId: 'TRX-GUARD-901',
       paymentMethod: 'bkash',

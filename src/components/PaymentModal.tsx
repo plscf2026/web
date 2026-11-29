@@ -12,7 +12,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { Language, RegistrationRecord } from '../types';
-import { RegistrationFormData, calculateGatewayCharge } from '../utils/rules';
+import { RegistrationFormData, calculateGatewayCharge, getGatewayChargeRate } from '../utils/rules';
 import { PayStationService, PayStationPaymentResult } from '../services/paystation';
 import { StudentIdCardBadge } from './idcard/StudentIdCardBadge';
 import { ParentIdCardBadge } from './idcard/ParentIdCardBadge';
@@ -73,7 +73,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [activeCardTab, setActiveCardTab] = useState<'student' | 'parent'>('student');
   const [pollCount, setPollCount] = useState(0);
 
-  // Uniform 1.8% gateway charge added on top of every payment subtotal
+  // Uniform 2% gateway charge added on top of every payment subtotal
   const configuredParentFee = AppStore.getFeeSettings().parentFee ?? 500;
   const parentFee = registrationData?.hasParent ? (registrationData.parentFee ?? configuredParentFee) : 0;
   const subtotal = registrationFee + parentFee + donationAmount;
@@ -124,7 +124,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setStep('processing');
     setProcessingStep(isBangla ? 'ডিজিটাল টিকিট তৈরি হচ্ছে...' : 'Generating secure digital ticket...');
     try {
-      // Recover net donation after backing out the uniform 1.8% gateway charge
+      // Recover net donation after backing out the uniform 2% gateway charge
       const feeSettings = AppStore.getFeeSettings();
       const effectiveBaseFee =
         registrationData.category === 'current'
@@ -132,7 +132,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           : feeSettings.formerStudentFee;
       const currentParentFee = registrationData.hasParent ? (registrationData.parentFee ?? (feeSettings.parentFee ?? 1500)) : 0;
       const currentSubtotal = effectiveBaseFee + currentParentFee;
-      const impliedSubtotal = Math.round((payment.amount / 1.018) * 100) / 100;
+      const gatewayRate = getGatewayChargeRate();
+      const impliedSubtotal = Math.round((payment.amount / (1 + gatewayRate)) * 100) / 100;
       const effectiveCharge = Math.max(0, Math.round((payment.amount - impliedSubtotal) * 100) / 100);
       const effectiveDonation = Math.max(0, Math.round((impliedSubtotal - currentSubtotal) * 100) / 100);
       const synchronizedFormData: RegistrationFormData = {

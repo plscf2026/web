@@ -362,9 +362,9 @@ export function calculateTotalFee(
 
 /**
  * Uniform Payment Gateway Service Charge:
- * Flat 1.8% added to total payable for every online payment.
+ * Flat 2% added to total payable for every online payment.
  */
-export const UNIFORM_GATEWAY_CHARGE_RATE = 0.018;
+export const UNIFORM_GATEWAY_CHARGE_RATE = 0.02;
 
 export function getGatewayChargeRate(_method?: string): number {
   return UNIFORM_GATEWAY_CHARGE_RATE;

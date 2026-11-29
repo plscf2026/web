@@ -18,27 +18,27 @@ const TEST_FEE_SETTINGS = {
   minDonation: 100,
   maxDonation: 50000,
   maxTotalPayable: 100000,
-  gatewayChargeRates: { paystation: 0.018, bkash: 0.018, nagad: 0.018 },
+  gatewayChargeRates: { paystation: 0.02, bkash: 0.02, nagad: 0.02 },
 };
 
-test('F-09: resolveAuthoritativeDonationPrincipal recovers exact net donation without double 1.8% charge', () => {
-  // 50,000 BDT max donation + 1.8% charge (900) = 50,900 BDT reported by PayStation
+test('F-09: resolveAuthoritativeDonationPrincipal recovers exact net donation without double 2% charge', () => {
+  // 50,000 BDT max donation + 2% charge (1,000) = 51,000 BDT reported by PayStation
   const resWithOrder = resolveAuthoritativeDonationPrincipal(
     TEST_FEE_SETTINGS,
-    50900,
+    51000,
     'bkash',
-    { donationAmount: 50000, gatewayCharge: 900 }
+    { donationAmount: 50000, gatewayCharge: 1000 }
   );
   assert.equal(resWithOrder.valid, true);
   assert.equal(resWithOrder.donationAmount, 50000);
-  assert.equal(resWithOrder.gatewayCharge, 900);
-  assert.equal(resWithOrder.expectedTotal, 50900);
+  assert.equal(resWithOrder.gatewayCharge, 1000);
+  assert.equal(resWithOrder.expectedTotal, 51000);
 
-  // Without pendingOrder.fees, recovers 2,500 BDT net principal from 2,545 BDT paid
-  const resInferred = resolveAuthoritativeDonationPrincipal(TEST_FEE_SETTINGS, 2545, 'paystation');
+  // Without pendingOrder.fees, recovers 2,500 BDT net principal from 2,550 BDT paid
+  const resInferred = resolveAuthoritativeDonationPrincipal(TEST_FEE_SETTINGS, 2550, 'paystation');
   assert.equal(resInferred.valid, true);
   assert.equal(resInferred.donationAmount, 2500);
-  assert.equal(resInferred.expectedTotal, 2545);
+  assert.equal(resInferred.expectedTotal, 2550);
 });
 
 test('F-05: calculateTotalFee dynamically reads feeSettings.parentFee', () => {

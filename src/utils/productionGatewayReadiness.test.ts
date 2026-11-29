@@ -17,7 +17,7 @@ const PRODUCTION_SETTINGS = {
   minDonation: 100,
   maxDonation: 50000,
   maxTotalPayable: 100000,
-  gatewayChargeRates: { paystation: 0.018, bkash: 0.018, nagad: 0.018 },
+  gatewayChargeRates: { paystation: 0.02, bkash: 0.02, nagad: 0.02 },
   registrationOpen: true,
   alumniRegistrationOpen: true,
   currentStudentRegistrationOpen: true,

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   isValidBangladeshiMobile,
   isValidEmail,
@@ -9,8 +11,10 @@ import {
   calculateFinancialSummary,
   getGatewayChargeRate,
   calculateGatewayCharge,
+  UNIFORM_GATEWAY_CHARGE_RATE,
   RegistrationFormData,
 } from './rules';
+import { INITIAL_FEE_SETTINGS } from '../services/store';
 import { RegistrationRecord, DonationRecord, ExpenseRecord, FeeSettings } from '../types';
 
 test('Bangladeshi mobile number validation', () => {
@@ -391,23 +395,50 @@ test('Accompanying Parent / Guardian validation & fee calculation rules', () => 
   assert.equal(resValidSister.isValid, true);
 });
 
-test('Uniform Payment Gateway Service Charge: Flat 1.8% across every payment', () => {
-  // 1. Uniform 1.8% rate lookup across all channels
-  assert.equal(getGatewayChargeRate('bkash'), 0.018);
-  assert.equal(getGatewayChargeRate('nagad'), 0.018);
-  assert.equal(getGatewayChargeRate('rocket'), 0.018);
-  assert.equal(getGatewayChargeRate('card'), 0.018);
-  assert.equal(getGatewayChargeRate('amex'), 0.018);
-  assert.equal(getGatewayChargeRate('paystation'), 0.018);
+test('Uniform Payment Gateway Service Charge: Flat 2% across every payment', () => {
+  // 1. Uniform 2% rate lookup across all channels
+  assert.equal(UNIFORM_GATEWAY_CHARGE_RATE, 0.02);
+  assert.equal(INITIAL_FEE_SETTINGS.gatewayChargePercent, 2);
+  assert.equal(getGatewayChargeRate('bkash'), 0.02);
+  assert.equal(getGatewayChargeRate('nagad'), 0.02);
+  assert.equal(getGatewayChargeRate('rocket'), 0.02);
+  assert.equal(getGatewayChargeRate('card'), 0.02);
+  assert.equal(getGatewayChargeRate('amex'), 0.02);
+  assert.equal(getGatewayChargeRate('paystation'), 0.02);
 
-  // 2. Exact 1.8% calculation on ৳1,500 base amount
-  assert.equal(calculateGatewayCharge(1500, 'bkash'), 27);      // 1500 * 1.8%
-  assert.equal(calculateGatewayCharge(1500, 'nagad'), 27);
-  assert.equal(calculateGatewayCharge(1500, 'rocket'), 27);
-  assert.equal(calculateGatewayCharge(1500, 'card'), 27);
-  assert.equal(calculateGatewayCharge(1500, 'paystation'), 27);
+  // 2. Exact 2% calculation on ৳1,500 base amount
+  assert.equal(calculateGatewayCharge(1500, 'bkash'), 30);      // 1500 * 2%
+  assert.equal(calculateGatewayCharge(1500, 'nagad'), 30);
+  assert.equal(calculateGatewayCharge(1500, 'rocket'), 30);
+  assert.equal(calculateGatewayCharge(1500, 'card'), 30);
+  assert.equal(calculateGatewayCharge(1500, 'paystation'), 30);
 
-  // 3. Exact 1.8% calculation on ৳3,000 and ৳2,000
-  assert.equal(calculateGatewayCharge(3000, 'bkash'), 54);
-  assert.equal(calculateGatewayCharge(2000, 'paystation'), 36);
+  // 3. Exact 2% calculation on ৳3,000, ৳2,000, and ৳200
+  assert.equal(calculateGatewayCharge(3000, 'bkash'), 60);
+  assert.equal(calculateGatewayCharge(2000, 'paystation'), 40);
+  assert.equal(calculateGatewayCharge(200, 'paystation'), 4);
+
+  // 4. UI labels & checkout math remain synchronized to 2% (no stale 1.8% / 1.018)
+  const regSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/RegistrationPage.tsx'), 'utf8');
+  const donSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/DonationPage.tsx'), 'utf8');
+  const modalSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/PaymentModal.tsx'), 'utf8');
+  const sql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/migrations/20270414000000_update_gateway_charge_2_percent.sql'),
+    'utf8'
+  );
+
+  assert.match(regSrc, /Gateway Charge \(2%\)/);
+  assert.match(regSrc, /গেটওয়ে চার্জ \(২%\)/);
+  assert.equal(regSrc.includes('1.8%'), false);
+  assert.equal(regSrc.includes('১.৮%'), false);
+
+  assert.match(donSrc, /Gateway Charge \(2%\)/);
+  assert.match(donSrc, /গেটওয়ে চার্জ \(২%\)/);
+  assert.equal(donSrc.includes('1.8%'), false);
+  assert.equal(donSrc.includes('১.৮%'), false);
+
+  assert.match(modalSrc, /1 \+ gatewayRate/);
+  assert.equal(modalSrc.includes('1.018'), false);
+  assert.match(sql, /'\{gatewayChargePercent\}',\s*'2'::jsonb/);
+  assert.match(sql, /'paystation',\s*0\.02/);
 });

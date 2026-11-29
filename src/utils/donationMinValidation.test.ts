@@ -21,7 +21,7 @@ const TEST_SETTINGS = {
   paymentEnabled: true,
   donationOpen: true,
   registrationOpen: true,
-  gatewayChargeRates: { paystation: 0.018, bkash: 0.018, nagad: 0.018, card: 0.018 },
+  gatewayChargeRates: { paystation: 0.02, bkash: 0.02, nagad: 0.02, card: 0.02 },
 };
 
 test('Minimum Donation 200: store defaults and normalization enforce BDT 200 floor', () => {
@@ -51,15 +51,15 @@ test('Minimum Donation 200: backend feeValidation rejects < 200 even if settings
   });
   assert.equal(minOk.valid, true);
   assert.equal(minOk.donationAmount, 200);
-  assert.equal(minOk.gatewayCharge, 3.6);
-  assert.equal(minOk.expectedTotal, 203.6);
+  assert.equal(minOk.gatewayCharge, 4);
+  assert.equal(minOk.expectedTotal, 204);
 
   // Verify resolveAuthoritativeDonationPrincipal also enforces >= 200
-  const lowSettlement = resolveAuthoritativeDonationPrincipal(TEST_SETTINGS, 101.8, 'paystation');
+  const lowSettlement = resolveAuthoritativeDonationPrincipal(TEST_SETTINGS, 102, 'paystation');
   assert.equal(lowSettlement.valid, false);
   assert.equal(lowSettlement.error, 'INVALID_DONATION_AMOUNT');
 
-  const okSettlement = resolveAuthoritativeDonationPrincipal(TEST_SETTINGS, 203.6, 'paystation');
+  const okSettlement = resolveAuthoritativeDonationPrincipal(TEST_SETTINGS, 204, 'paystation');
   assert.equal(okSettlement.valid, true);
   assert.equal(okSettlement.donationAmount, 200);
 });
@@ -72,7 +72,7 @@ test('Minimum Donation 200: executeInitiatePayment rejects tampered backend requ
       order_type: 'donation',
       donation_amount: 199,
       payment_method: 'paystation',
-      payment_amount: 202.58,
+      payment_amount: 202.98,
       pay_with_charge: 0,
       cust_name: 'Tamper Check',
       cust_phone: '01712345678',
@@ -122,7 +122,7 @@ test('Minimum Donation 200: PayStationService.createPayment blocks < 200 BDT bef
       order_type: 'donation',
       donation_amount: 150,
       currency: 'BDT',
-      payment_amount: 152.7,
+      payment_amount: 153,
       cust_name: 'Donor',
       cust_phone: '01711111111',
       callback_url: 'https://www.plscf65.online/donate',
@@ -135,7 +135,7 @@ test('Minimum Donation 200: PayStationService.createPayment blocks < 200 BDT bef
   }
 });
 
-test('Minimum Donation 200: DonationPage UI enforces inline error, red border, disabled button, and keeps presets/1.8%', () => {
+test('Minimum Donation 200: DonationPage UI enforces inline error, red border, disabled button, and keeps presets/2%', () => {
   const src = fs.readFileSync(path.join(process.cwd(), 'src/components/DonationPage.tsx'), 'utf8');
   assert.match(src, /const PRESET_AMOUNTS = \[500, 1000, 2500, 5000, 10000, 25000\];/);
   assert.match(src, /Minimum donation amount is BDT \$\{minDonation\}\./);

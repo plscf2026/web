@@ -438,17 +438,17 @@ test('Registration & Donation Governance: 10. All 4 combinations (Donation ON/OF
     maxDonation: 50000,
     maxTotalPayable: 100000,
     paymentEnabled: true,
-    gatewayChargeRates: { paystation: 0.018, bkash: 0.018, card: 0.018 },
+    gatewayChargeRates: { paystation: 0.02, bkash: 0.02, card: 0.02 },
   };
 
   const donationOrder = {
     invoice_number: 'INV-DON-COMBO-001',
     order_type: 'donation' as const,
     donation_amount: 1000,
-    gateway_charge: 18,
+    gateway_charge: 20,
     payment_method: 'paystation',
     currency: 'BDT',
-    payment_amount: 1018,
+    payment_amount: 1020,
     pay_with_charge: 0 as const,
     reference: 'Donation: Reunion Welfare Fund',
     cust_name: 'Patron Test',

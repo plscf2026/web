@@ -2359,7 +2359,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
               </div>
             )}
             <div className="pt-2 border-t border-slate-800/80 flex justify-between text-slate-300">
-              <span>{language === 'bn' ? 'গেটওয়ে চার্জ (১.৮%)' : 'Gateway Charge (1.8%)'}</span>
+              <span>{language === 'bn' ? 'গেটওয়ে চার্জ (২%)' : 'Gateway Charge (2%)'}</span>
               <span className="font-semibold text-indigo-300">+ ৳ {gatewayCharge.toLocaleString()}</span>
             </div>
             <div className="pt-3 border-t border-slate-800 flex justify-between items-center text-lg sm:text-xl font-black text-[#38BDF8]">

@@ -261,7 +261,7 @@ const BASE_TEST_FEE_SETTINGS = {
   minDonation: 100,
   maxDonation: 50000,
   maxTotalPayable: 100000,
-  gatewayChargeRates: { paystation: 0.018, bkash: 0.018, nagad: 0.018 },
+  gatewayChargeRates: { paystation: 0.02, bkash: 0.02, nagad: 0.02 },
   registrationOpen: true,
   alumniRegistrationOpen: true,
   currentStudentRegistrationOpen: true,
@@ -464,7 +464,7 @@ test('P0-3 Initiation Gate: succeeds for valid registration & donation when auth
   assert.equal(regRes.status, 200);
   assert.equal(regRes.body.success, true);
   assert.equal(regRes.body.registrationId, 'PLSCF-2027-F7777');
-  assert.equal(regRes.body.payment_amount, '1527');
+  assert.equal(regRes.body.payment_amount, '1530');
   assert.equal(persistedOrders.length, 1);
   assert.equal(persistedOrders[0].order_type, 'registration');
   assert.equal(gatewayUrls.length, 1);
@@ -492,7 +492,7 @@ test('P0-3 Initiation Gate: succeeds for valid registration & donation when auth
 
   assert.equal(donRes.status, 200);
   assert.equal(donRes.body.success, true);
-  assert.equal(donRes.body.payment_amount, '509');
+  assert.equal(donRes.body.payment_amount, '510');
   assert.equal(persistedOrders.length, 2);
   assert.equal(persistedOrders[1].order_type, 'donation');
   assert.equal(gatewayUrls.length, 2);

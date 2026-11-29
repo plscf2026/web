@@ -14,7 +14,7 @@ const BASE_SETTINGS: FeeSettings = {
   parentFee: 1500,
   minDonation: 100,
   maxDonation: 50000,
-  gatewayChargePercent: 1.8,
+  gatewayChargePercent: 2,
   startDate: '2026-01-01',
   endDate: '2027-01-20',
   lateFeeEnabled: false,

@@ -461,7 +461,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
         });
       } catch { }
 
-      // Create PayStation hosted checkout session (total includes flat 1.8% gateway fee; pay_with_charge=0)
+      // Create PayStation hosted checkout session (total includes flat 2% gateway fee; pay_with_charge=0)
       const createRes = await PayStationService.createPayment({
         invoice_number: invoiceNumber,
         order_type: 'donation',
@@ -911,7 +911,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
                 </div>
               </div>
 
-              {/* Step 3: Uniform 1.8% Gateway Charge Summary (PayStation Hosted Checkout) */}
+              {/* Step 3: Uniform 2% Gateway Charge Summary (PayStation Hosted Checkout) */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-1.5 font-bold text-slate-700 pb-1.5 border-b border-slate-200">
                   <span className="flex items-center gap-1.5">
@@ -927,7 +927,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
                   <span className="font-semibold">৳ {effectiveAmount.toLocaleString('en-US')}</span>
                 </div>
                 <div className="flex justify-between text-slate-600">
-                  <span>{isBangla ? 'গেটওয়ে চার্জ (১.৮%)' : 'Gateway Charge (1.8%)'}:</span>
+                  <span>{isBangla ? 'গেটওয়ে চার্জ (২%)' : 'Gateway Charge (2%)'}:</span>
                   <span className="font-semibold text-indigo-700">+ ৳ {donationGatewayCharge.toLocaleString('en-US')}</span>
                 </div>
                 <div className="flex justify-between text-sm font-black text-slate-900 pt-1.5 border-t border-slate-200">
