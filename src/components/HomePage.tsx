@@ -251,12 +251,6 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         <div className="max-w-7xl mx-auto relative z-10 w-full">
           <div className="max-w-2xl space-y-3.5 sm:space-y-5 text-left">
-            {/* Institutional Celebration Eyebrow Badge */}
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-sky-200/90 text-[#0284C7] text-xs font-bold shadow-xs">
-              <Sparkles className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" />
-              <span>{language === 'bn' ? 'ঐতিহ্যের ৬৫ বছর পূর্তি মহোৎসব • ২০২৭' : '65th Anniversary Historic Milestone • 2027'}</span>
-            </div>
-
             {/* Stylized Italic Tagline */}
             <div className="font-serif italic text-xl sm:text-3xl text-[#0284C7] tracking-wide font-medium drop-shadow-xs">
               {language === 'bn' ? 'একবার পিএলসিয়ান, চিরকাল পিএলসিয়ান...' : 'Once a PLSian, Always a PLSian...'}
@@ -892,7 +886,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           )}
 
           {/* Verification Form */}
-          <form onSubmit={handleCheckStatus} className="grid grid-cols-1 sm:grid-cols-5 gap-3 max-w-2xl mx-auto">
+          <form onSubmit={handleCheckStatus} className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl mx-auto">
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-[#0F172A] mb-1">
                 {language === 'bn' ? 'নিবন্ধিত মোবাইল নম্বর' : 'Registered Mobile Number'}
@@ -906,19 +900,6 @@ export const HomePage: React.FC<HomePageProps> = ({
                 onChange={(e) => setSearchMobile(e.target.value)}
                 placeholder={t.inputMobilePlaceholder}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EEF8] text-xs sm:text-sm font-mono focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] focus:outline-hidden"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-bold text-[#0F172A] mb-1">
-                {language === 'bn' ? 'অথবা রেজিস্ট্রেশন আইডি / টোকেন' : 'OR Reg ID / Token'}
-              </label>
-              <input
-                type="text"
-                value={searchRegId}
-                onChange={(e) => setSearchRegId(e.target.value)}
-                placeholder={t.inputRegIdPlaceholder}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EEF8] text-xs sm:text-sm font-mono uppercase focus:border-[#0284C7] focus:ring-1 focus:ring-[#0284C7] focus:outline-hidden"
               />
             </div>
 
