@@ -286,11 +286,11 @@ test('Student ID Deletion Engine: Existing and dynamic IDs delete permanently wi
   // Clear any previous test deleted tracking
   clearDeletedStudentIds();
 
-  // 1. Initial list has the seed IDs (e.g. PLSC-2026-102)
+  // 1. Initial list has the active seed ID(s) (e.g. PLSC-2026-101)
   const initialList = StudentIdService.getAllStudentIds();
-  const targetId = 'PLSC-2026-102';
+  const targetId = initialList[0]?.studentId || 'PLSC-2026-101';
   const existsBefore = initialList.some((s) => s.studentId === targetId);
-  assert.equal(existsBefore, true, 'PLSC-2026-102 should initially exist');
+  assert.equal(existsBefore, true, `${targetId} should initially exist`);
 
   // 2. Delete the existing seed Student ID
   const deleteRes = await StudentIdService.deleteRecordAsync(targetId, 'Audit Test: Admin removal of test seed ID');
@@ -299,15 +299,15 @@ test('Student ID Deletion Engine: Existing and dynamic IDs delete permanently wi
   // 3. Verify it is removed immediately from getAllStudentIds()
   const listAfterDelete = StudentIdService.getAllStudentIds();
   const existsAfter = listAfterDelete.some((s) => s.studentId === targetId);
-  assert.equal(existsAfter, false, 'PLSC-2026-102 must NOT exist in student list after deletion');
+  assert.equal(existsAfter, false, `${targetId} must NOT exist in student list after deletion`);
 
   // 4. Verify deleted tracking contains targetId
   const deletedSet = getDeletedStudentIds();
-  assert.equal(deletedSet.has(targetId), true, 'PLSC-2026-102 must be registered in deleted tracking set');
+  assert.equal(deletedSet.has(targetId), true, `${targetId} must be registered in deleted tracking set`);
 
   // 5. Subsequent call (simulating page reload or component re-render) must NEVER resurrect it
   const listSubsequent = StudentIdService.getAllStudentIds();
-  assert.equal(listSubsequent.some((s) => s.studentId === targetId), false, 'PLSC-2026-102 must remain absent on re-fetch');
+  assert.equal(listSubsequent.some((s) => s.studentId === targetId), false, `${targetId} must remain absent on re-fetch`);
 
   // 6. Test USED student ID protection
   const usedTarget = initialList.find((s) => s.verificationStatus === 'USED');

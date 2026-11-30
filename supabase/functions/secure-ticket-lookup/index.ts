@@ -130,6 +130,180 @@ serve(async (req) => {
       );
     }
 
+    const resolveSafePhoto = (rawUrl: unknown, storagePath: unknown): string => {
+      const storage = typeof storagePath === 'string' ? storagePath.trim().replace(/^\/+/, '') : '';
+      if (storage) {
+        return `${supabaseUrl}/storage/v1/object/public/student-photos/${storage}`;
+      }
+      const url = String(rawUrl ?? '').trim();
+      if (/^https:\/\//i.test(url) || /^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(url)) {
+        return url;
+      }
+      return '';
+    };
+
+    const upperRegId = registrationId.toUpperCase();
+    const isExplicitParentLookup =
+      /^PAR-/i.test(upperRegId) ||
+      /^P-[A-Z0-9]{4,}$/i.test(upperRegId) ||
+      /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(upperRegId) ||
+      /^G-\d{4}-[A-Z0-9]+$/i.test(upperRegId);
+    const cleanLookupId = upperRegId.replace(/^PAR-/i, '').replace(/^P-/i, '').trim();
+
+    if (isExplicitParentLookup && cleanLookupId) {
+      let gMatch: any = null;
+      for (const [col, val] of [
+        ['id', cleanLookupId],
+        ['registration_id', cleanLookupId],
+        ['qr_token', cleanLookupId],
+        ['qr_token', upperRegId],
+        ['student_registration_id', cleanLookupId],
+      ] as const) {
+        const gRes = await supabase
+          .from('guardian_registrations_2027')
+          .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
+          .eq(col, val)
+          .eq('year', year)
+          .maybeSingle();
+        if (gRes.data) {
+          gMatch = gRes.data;
+          break;
+        }
+      }
+
+      if (gMatch) {
+        const { data: linkedStudent } = await supabase
+          .from(targetTable)
+          .select('id, full_name, mobile_number, category, batch_name, current_class, passing_year, qr_token')
+          .eq('id', gMatch.student_registration_id)
+          .maybeSingle();
+
+        const phoneMatches =
+          normalizeMobile(String(gMatch.guardian_phone ?? gMatch.mobile_number ?? '')) === mobileNumber ||
+          normalizeMobile(String(linkedStudent?.mobile_number ?? '')) === mobileNumber;
+
+        if (
+          phoneMatches &&
+          gMatch.payment_status === 'paid' &&
+          gMatch.registration_approval_status !== 'pending' &&
+          gMatch.registration_approval_status !== 'rejected' &&
+          gMatch.qr_token
+        ) {
+          const safeGPhoto = resolveSafePhoto(gMatch.photo_url, gMatch.photo_storage_path);
+          return jsonResponse(
+            {
+              success: true,
+              type: 'guardian',
+              ticket: {
+                id: gMatch.id,
+                participant_type: 'guardian',
+                student_registration_id: gMatch.student_registration_id,
+                full_name: gMatch.guardian_name,
+                photo_url: safeGPhoto,
+                photo_storage_path: gMatch.photo_storage_path || null,
+                mobile_number: gMatch.guardian_phone || gMatch.mobile_number || linkedStudent?.mobile_number || '',
+                category: linkedStudent?.category || 'current',
+                batch_name: linkedStudent?.batch_name || 'Guardian Pass',
+                current_class: linkedStudent?.current_class || null,
+                passing_year: linkedStudent?.passing_year || null,
+                payment_status: gMatch.payment_status,
+                qr_token: gMatch.qr_token,
+                year: gMatch.year,
+                registered_at: gMatch.registered_at,
+                has_parent: true,
+                parent_name: gMatch.guardian_name,
+                parent_phone: gMatch.guardian_phone || gMatch.mobile_number || linkedStudent?.mobile_number || '',
+                parent_relation: gMatch.guardian_relation,
+                parent_photo_url: safeGPhoto,
+                parent_photo_storage_path: gMatch.photo_storage_path || null,
+                guardian_registration_id: gMatch.id,
+                guardian_qr_token: gMatch.qr_token,
+              },
+              guardian: {
+                ...gMatch,
+                photo_url: safeGPhoto,
+                photo_storage_path: gMatch.photo_storage_path || null,
+              },
+            },
+            200,
+            headers
+          );
+        }
+      }
+
+      // Fallback to registrations_2027 only if has_parent is true and project as guardian
+      let legacyParentReg: any = null;
+      for (const col of ['id', 'qr_token'] as const) {
+        const legRes = await supabase
+          .from(targetTable)
+          .select('id, full_name, mobile_number, category, passing_year, current_class, batch_name, payment_status, registration_approval_status, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path')
+          .eq(col, cleanLookupId)
+          .eq('year', year)
+          .maybeSingle();
+        if (legRes.data) {
+          legacyParentReg = legRes.data;
+          break;
+        }
+      }
+
+      if (legacyParentReg) {
+        const phoneMatches =
+          normalizeMobile(String(legacyParentReg.parent_phone ?? '')) === mobileNumber ||
+          normalizeMobile(String(legacyParentReg.mobile_number ?? '')) === mobileNumber;
+        if (
+          legacyParentReg.has_parent &&
+          phoneMatches &&
+          legacyParentReg.payment_status === 'paid' &&
+          legacyParentReg.registration_approval_status !== 'pending' &&
+          legacyParentReg.registration_approval_status !== 'rejected' &&
+          legacyParentReg.qr_token
+        ) {
+          const safeLegacyGPhoto = resolveSafePhoto(
+            legacyParentReg.parent_photo_url,
+            legacyParentReg.parent_photo_storage_path
+          );
+          return jsonResponse(
+            {
+              success: true,
+              type: 'guardian',
+              ticket: {
+                id: `PAR-${legacyParentReg.id}`,
+                participant_type: 'guardian',
+                student_registration_id: legacyParentReg.id,
+                full_name: legacyParentReg.parent_name || 'Parent / Guardian',
+                photo_url: safeLegacyGPhoto,
+                photo_storage_path: legacyParentReg.parent_photo_storage_path || null,
+                mobile_number: legacyParentReg.parent_phone || legacyParentReg.mobile_number || '',
+                category: legacyParentReg.category || 'current',
+                batch_name: legacyParentReg.batch_name || 'Guardian Pass',
+                current_class: legacyParentReg.current_class || null,
+                passing_year: legacyParentReg.passing_year || null,
+                payment_status: legacyParentReg.payment_status,
+                qr_token: `P-${legacyParentReg.qr_token}`,
+                year: legacyParentReg.year,
+                registered_at: legacyParentReg.registered_at,
+                has_parent: true,
+                parent_name: legacyParentReg.parent_name || 'Parent / Guardian',
+                parent_phone: legacyParentReg.parent_phone || legacyParentReg.mobile_number || '',
+                parent_relation: legacyParentReg.parent_relation || 'Guardian',
+                parent_photo_url: safeLegacyGPhoto,
+                parent_photo_storage_path: legacyParentReg.parent_photo_storage_path || null,
+              },
+              guardian: null,
+            },
+            200,
+            headers
+          );
+        }
+      }
+
+      return jsonResponse(
+        { success: false, error: 'No verified guardian ticket matched those details.' },
+        404,
+        headers
+      );
+    }
+
     let { data: registration, error } = await supabase
       .from(targetTable)
       .select(
@@ -156,18 +330,6 @@ serve(async (req) => {
       console.error('Ticket lookup query failed:', error.message);
       return jsonResponse({ error: 'Ticket lookup is temporarily unavailable.' }, 503, headers);
     }
-
-    const resolveSafePhoto = (rawUrl: unknown, storagePath: unknown): string => {
-      const storage = typeof storagePath === 'string' ? storagePath.trim().replace(/^\/+/, '') : '';
-      if (storage) {
-        return `${supabaseUrl}/storage/v1/object/public/student-photos/${storage}`;
-      }
-      const url = String(rawUrl ?? '').trim();
-      if (/^https:\/\//i.test(url) || /^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(url)) {
-        return url;
-      }
-      return '';
-    };
 
     if (registration) {
       if (

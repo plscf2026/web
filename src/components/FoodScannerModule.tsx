@@ -1248,7 +1248,11 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                 <div className="space-y-1 min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                      {scannedStudent.category === 'former' ? 'Former Student' : 'Current Student'}
+                      {scannedStudent.participantType === 'guardian'
+                        ? 'Parent / Guardian'
+                        : scannedStudent.category === 'former'
+                        ? 'Former Student'
+                        : 'Current Student'}
                     </span>
                     <span className="font-mono text-xs font-black text-amber-600">
                       {scannedStudent.id}
@@ -2123,7 +2127,11 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                     <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                          {scannedStudent.category === 'former' ? 'Former Student' : 'Current Student'}
+                          {scannedStudent.participantType === 'guardian'
+                            ? 'Parent / Guardian'
+                            : scannedStudent.category === 'former'
+                            ? 'Former Student'
+                            : 'Current Student'}
                         </span>
                         <span className="font-mono text-xs font-black text-amber-600">
                           {scannedStudent.id}

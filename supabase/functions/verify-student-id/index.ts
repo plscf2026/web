@@ -19,13 +19,20 @@ function jsonResponse(
   });
 }
 
-function parseUrlOrToken(raw: string): { id?: string; token?: string } {
+function parseUrlOrToken(raw: string): { id?: string; token?: string; isParentPass?: boolean } {
   if (!raw) return {};
   const trimmed = raw.trim();
+  const rawLower = trimmed.toLowerCase();
+  const hasParentUrlMarker =
+    rawLower.includes('verify-parent-pass') ||
+    /(?:^|[?&])(?:guardianId|guardian_id|studentId|student_id)=/i.test(trimmed);
+
   if (trimmed.includes('?') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     try {
       const u = new URL(trimmed.startsWith('http') ? trimmed : `https://plscf.org/${trimmed.startsWith('/') ? '' : '/'}${trimmed}`);
       const id =
+        u.searchParams.get('guardianId') ||
+        u.searchParams.get('guardian_id') ||
         u.searchParams.get('id') ||
         u.searchParams.get('ID') ||
         u.searchParams.get('student_id') ||
@@ -38,19 +45,28 @@ function parseUrlOrToken(raw: string): { id?: string; token?: string } {
       // Check path segment for PLSCF-XXXX-XXXX
       let pathId: string | undefined;
       for (const seg of u.pathname.split('/').filter(Boolean)) {
-        if (/^PLSCF-\d{4}-[A-Z0-9]+$/i.test(seg)) {
+        if (/^PLSCF-\d{4}-[A-Z0-9]+$/i.test(seg) || /^G-\d{4}-[A-Z0-9]+$/i.test(seg)) {
           pathId = seg.toUpperCase();
           break;
         }
       }
 
+      const resolvedId = (id || pathId)?.trim().toUpperCase();
+      const resolvedTok = token?.trim().toUpperCase();
+      const isParentPass =
+        hasParentUrlMarker ||
+        u.pathname.toLowerCase().includes('verify-parent-pass') ||
+        Boolean(resolvedId && (/^PAR-/i.test(resolvedId) || /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(resolvedId) || /^G-\d{4}-[A-Z0-9]+$/i.test(resolvedId))) ||
+        Boolean(resolvedTok && /^P-/i.test(resolvedTok));
+
       return {
-        id: (id || pathId)?.trim().toUpperCase(),
-        token: token?.trim().toUpperCase(),
+        id: resolvedId,
+        token: resolvedTok,
+        isParentPass,
       };
     } catch {}
   }
-  return {};
+  return { isParentPass: hasParentUrlMarker };
 }
 
 serve(async (req) => {
@@ -128,11 +144,17 @@ serve(async (req) => {
     let studentId = '';
     let qrToken = '';
     let year = 2027;
+    let bodyGuardianFlag = false;
 
     if (req.method === 'GET') {
       const url = new URL(req.url);
-      studentId = url.searchParams.get('id')?.trim() || '';
+      studentId = url.searchParams.get('guardianId')?.trim() || url.searchParams.get('id')?.trim() || '';
       qrToken = url.searchParams.get('token')?.trim() || '';
+      bodyGuardianFlag =
+        url.pathname.toLowerCase().includes('verify-parent-pass') ||
+        url.searchParams.get('guardian') === 'true' ||
+        Boolean(url.searchParams.get('guardianId')) ||
+        Boolean(url.searchParams.get('studentId'));
       const parsedYear = Number(url.searchParams.get('year') || '2027');
       if (Number.isInteger(parsedYear) && parsedYear >= 2020 && parsedYear <= 2100) {
         year = parsedYear;
@@ -141,14 +163,16 @@ serve(async (req) => {
       const body = await req.json();
       studentId = typeof body.id === 'string' ? body.id.trim() : '';
       qrToken = typeof body.token === 'string' ? body.token.trim() : '';
+      bodyGuardianFlag = Boolean(body.is_guardian ?? body.isGuardian ?? body.isGuardianPass);
       const parsedYear = Number(body.year || '2027');
       if (Number.isInteger(parsedYear) && parsedYear >= 2020 && parsedYear <= 2100) {
         year = parsedYear;
       }
     }
 
-    // Auto-parse if full URL was passed in studentId
+    // Auto-parse if full URL was passed in studentId (preserve guardian signal before overwriting studentId)
     const parsedFromUrl = parseUrlOrToken(studentId);
+    const rawIdBeforeParse = studentId.toUpperCase().trim();
     if (parsedFromUrl.id) studentId = parsedFromUrl.id;
     if (!qrToken && parsedFromUrl.token) qrToken = parsedFromUrl.token;
 
@@ -169,16 +193,133 @@ serve(async (req) => {
       );
     }
 
-    // 1. Parameterized authoritative lookup in registrations_2027 (zero photo_url / zero PII)
-    const selectCols = 'id, full_name, full_name_bn, category, passing_year, current_class, batch_name, t_shirt_size, payment_status, registration_approval_status, qr_token, year';
+    // 1. Parameterized authoritative lookup: check Guardian Pass first, then registrations_2027 (zero photo_url / zero PII)
+    const isParentPassUrl = Boolean(
+      bodyGuardianFlag ||
+        parsedFromUrl.isParentPass ||
+        rawIdBeforeParse.includes('VERIFY-PARENT-PASS') ||
+        /^PAR-/i.test(studentId) ||
+        /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(studentId) ||
+        /^G-\d{4}-[A-Z0-9]+$/i.test(studentId) ||
+        /^P-/i.test(qrToken)
+    );
+    const cleanId = studentId.replace(/^PAR-/i, '').trim();
+    const cleanToken = qrToken.replace(/^P-/i, '').trim();
+
+    let guardian: any = null;
+    let guardianErr: any = null;
+    if (cleanId) {
+      const byGId = await supabase
+        .from('guardian_registrations_2027')
+        .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, year')
+        .eq('id', cleanId)
+        .eq('year', year)
+        .limit(1)
+        .maybeSingle();
+      guardian = byGId.data;
+      guardianErr = byGId.error;
+
+      if (!guardian && !guardianErr) {
+        const byGTok = await supabase
+          .from('guardian_registrations_2027')
+          .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, year')
+          .eq('qr_token', cleanId)
+          .eq('year', year)
+          .limit(1)
+          .maybeSingle();
+        guardian = byGTok.data;
+        guardianErr = byGTok.error;
+      }
+
+      if (!guardian && !guardianErr && isParentPassUrl) {
+        const byLinkedStudent = await supabase
+          .from('guardian_registrations_2027')
+          .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, year')
+          .eq('student_registration_id', cleanId)
+          .eq('year', year)
+          .limit(1)
+          .maybeSingle();
+        guardian = byLinkedStudent.data;
+        guardianErr = byLinkedStudent.error;
+      }
+    } else if (cleanToken) {
+      const byGTokOnly = await supabase
+        .from('guardian_registrations_2027')
+        .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, year')
+        .eq('qr_token', cleanToken)
+        .eq('year', year)
+        .limit(1)
+        .maybeSingle();
+      guardian = byGTokOnly.data;
+      guardianErr = byGTokOnly.error;
+    }
+
+    if (!guardianErr && guardian) {
+      if (guardian.registration_approval_status === 'pending') {
+        return jsonResponse({ success: false, verified: false, status: 'PENDING_APPROVAL', error: `Guardian pass "${guardian.id}" is pending Super Admin approval.` }, 403, headers);
+      }
+      if (guardian.registration_approval_status === 'rejected') {
+        return jsonResponse({ success: false, verified: false, status: 'REGISTRATION_REJECTED', error: `Guardian pass "${guardian.id}" has been rejected by Super Admin.` }, 403, headers);
+      }
+      if (guardian.payment_status !== 'paid') {
+        return jsonResponse({ success: false, verified: false, status: 'UNPAID', error: `Payment Pending: Guardian pass "${guardian.id}" is unpaid.` }, 403, headers);
+      }
+
+      const { data: linkedStudent } = await supabase
+        .from('registrations_2027')
+        .select('id, category, batch_name, passing_year, current_class, qr_token')
+        .eq('id', guardian.student_registration_id)
+        .maybeSingle();
+
+      const gToken = String(guardian.qr_token || '').trim().toUpperCase();
+      const sToken = String(linkedStudent?.qr_token || '').trim().toUpperCase();
+      const tokenMatchesGuardian = Boolean(
+        cleanToken &&
+          (gToken === cleanToken || gToken === qrToken || (isParentPassUrl && sToken && sToken === cleanToken))
+      );
+      if (cleanToken && !tokenMatchesGuardian) {
+        return jsonResponse({ success: false, verified: false, status: 'TOKEN_MISMATCH', error: `Cryptographic QR token mismatch for guardian "${guardian.id}".` }, 403, headers);
+      }
+
+      return jsonResponse(
+        {
+          success: true,
+          verified: true,
+          status: 'ELIGIBLE',
+          participantType: 'guardian',
+          institution: 'Police Lines School & College, Faridpur',
+          event: `Grand Reunion ${guardian.year || year}`,
+          student: {
+            id: guardian.id,
+            participantType: 'guardian',
+            studentRegistrationId: guardian.student_registration_id,
+            fullName: guardian.guardian_name,
+            category: linkedStudent?.category || 'current',
+            batchName: linkedStudent?.batch_name || 'Guardian Pass',
+            passingYear: linkedStudent?.passing_year || null,
+            currentClass: linkedStudent?.current_class || null,
+            parentName: guardian.guardian_name,
+            parentRelation: guardian.guardian_relation || 'Guardian',
+            isGuardianPass: true,
+            paymentStatus: guardian.payment_status,
+            cardStatus: 'ELIGIBLE',
+            verifiedAt: new Date().toISOString(),
+          },
+        },
+        200,
+        headers
+      );
+    }
+
+    const selectCols = 'id, full_name, full_name_bn, category, passing_year, current_class, batch_name, t_shirt_size, payment_status, registration_approval_status, qr_token, year, has_parent, parent_name, parent_relation';
     let registration: any = null;
     let error: any = null;
 
-    if (studentId) {
+    if (cleanId) {
       const byIdRes = await supabase
         .from('registrations_2027')
         .select(selectCols)
-        .eq('id', studentId)
+        .eq('id', cleanId)
         .eq('year', year)
         .limit(1)
         .maybeSingle();
@@ -189,7 +330,7 @@ serve(async (req) => {
         const byTokenRes = await supabase
           .from('registrations_2027')
           .select(selectCols)
-          .eq('qr_token', studentId)
+          .eq('qr_token', cleanId)
           .eq('year', year)
           .limit(1)
           .maybeSingle();
@@ -200,7 +341,7 @@ serve(async (req) => {
       const byQrRes = await supabase
         .from('registrations_2027')
         .select(selectCols)
-        .eq('qr_token', qrToken)
+        .eq('qr_token', cleanToken)
         .eq('year', year)
         .limit(1)
         .maybeSingle();
@@ -215,6 +356,19 @@ serve(async (req) => {
           verified: false,
           status: 'NOT_FOUND',
           error: `Student ticket "${studentId || qrToken}" not found in database.`,
+        },
+        404,
+        headers
+      );
+    }
+
+    if (isParentPassUrl && !registration.has_parent) {
+      return jsonResponse(
+        {
+          success: false,
+          verified: false,
+          status: 'GUARDIAN_NOT_REGISTERED',
+          error: 'Parent/Guardian pass not registered for this student.',
         },
         404,
         headers
@@ -275,7 +429,7 @@ serve(async (req) => {
       );
     }
     const regToken = String(registration.qr_token).trim().toUpperCase();
-    if (qrToken && regToken !== qrToken) {
+    if (cleanToken && regToken !== cleanToken) {
       return jsonResponse(
         {
           success: false,
@@ -287,7 +441,7 @@ serve(async (req) => {
         headers
       );
     }
-    if (!qrToken && regToken !== studentId) {
+    if (!cleanToken && regToken !== cleanId) {
       return jsonResponse(
         {
           success: false,
@@ -312,6 +466,38 @@ serve(async (req) => {
       cardStatus = idCardRecord.card_status;
     }
 
+    if (isParentPassUrl) {
+      return jsonResponse(
+        {
+          success: true,
+          verified: true,
+          status: 'ELIGIBLE',
+          participantType: 'guardian',
+          institution: 'Police Lines School & College, Faridpur',
+          event: `Grand Reunion ${registration.year || year}`,
+          student: {
+            id: `PAR-${registration.id}`,
+            participantType: 'guardian',
+            studentRegistrationId: registration.id,
+            fullName: registration.parent_name || 'Parent / Guardian',
+            category: registration.category,
+            batchName: registration.batch_name,
+            passingYear: registration.passing_year || null,
+            currentClass: registration.current_class || null,
+            hasParent: true,
+            parentName: registration.parent_name || 'Parent / Guardian',
+            parentRelation: registration.parent_relation || 'Guardian',
+            isGuardianPass: true,
+            paymentStatus: registration.payment_status,
+            cardStatus: cardStatus,
+            verifiedAt: new Date().toISOString(),
+          },
+        },
+        200,
+        headers
+      );
+    }
+
     // Return safe, sanitized verification payload (zero PII, omit raw qrToken)
     return jsonResponse(
       {
@@ -322,6 +508,7 @@ serve(async (req) => {
         event: `Grand Reunion ${registration.year || year}`,
         student: {
           id: registration.id,
+          participantType: 'student',
           fullName: registration.full_name,
           fullNameBn: registration.full_name_bn || null,
           category: registration.category,

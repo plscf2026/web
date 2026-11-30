@@ -635,7 +635,9 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
                 <div className="space-y-1.5 flex-1 min-w-0">
                   <div className="flex items-center justify-center sm:justify-start gap-2">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                      {scannedStudent.category === 'former'
+                      {scannedStudent.participantType === 'guardian'
+                        ? '👨‍👩‍👧 Parent / Guardian Pass'
+                        : scannedStudent.category === 'former'
                         ? '🎓 Former Student'
                         : (scannedStudent.category as string) === 'staff' || (scannedStudent.category as string) === 'teacher'
                         ? '🛡️ Staff / Teacher'
@@ -1148,7 +1150,9 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
                     <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                          {scannedStudent.category === 'former'
+                          {scannedStudent.participantType === 'guardian'
+                            ? '👨‍👩‍👧 Parent / Guardian Pass'
+                            : scannedStudent.category === 'former'
                             ? '🎓 Former Student'
                             : (scannedStudent.category as string) === 'staff' || (scannedStudent.category as string) === 'teacher'
                             ? '🛡️ Staff / Teacher'

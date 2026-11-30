@@ -16,7 +16,7 @@ import {
   reconcileHomePageSections,
 } from '../types';
 import { SupabaseService, supabase } from './supabase';
-import { isValidSixCharToken, generateUniqueSixCharToken, findRegistrationByTokenOrId, parseScannedInput } from '../utils/tokenGenerator';
+import { isValidSixCharToken, generateUniqueSixCharToken, findRegistrationByTokenOrId, parseScannedInput, toGuardianPassRecord } from '../utils/tokenGenerator';
 
 const STORAGE_KEY_REGISTRATIONS = 'plscf_reunion_registrations_v1';
 const STORAGE_KEY_DELETED_REGISTRATIONS = 'plscf_deleted_registrations_v1';
@@ -782,13 +782,22 @@ export class AppStore {
         (tokenInput && tokenInput.toUpperCase().startsWith('P-'))
     );
 
-    // 1. Instant check in local cache (strictly skip student cache for independent Guardian IDs so
-    // guardian QR codes never resolve to the student record or fail against the student's qrToken;
-    // legacy PAR- manual passes without independent -G IDs still use local fallback).
-    const local = isIndependentGuardianId ? undefined : this.findRegistration(clean);
+    // 1. Instant check in local cache (strictly skip online student cache for guardian passes so
+    // guardian QR codes always resolve the guardian's own identity & cloud gate status rather than the student's;
+    // manual passes and records with linked guardian metadata project cleanly to guardian view).
+    const shouldSkipLocalStudentCacheForGuardian = Boolean(
+      isGuardian &&
+        this.findRegistration(clean) &&
+        !this.findRegistration(clean)?.isManualRegistration &&
+        !this.findRegistration(clean)?.guardianRegistrationId &&
+        this.findRegistration(clean)?.participantType !== 'guardian'
+    );
+    const local = isIndependentGuardianId || shouldSkipLocalStudentCacheForGuardian
+      ? undefined
+      : this.findRegistration(clean);
     const localHasCompletePhotoAndSize = Boolean(local?.photoUrl && local?.tShirtSize);
     if (local && localHasCompletePhotoAndSize) {
-      if (isGuardian && !local.hasParent) {
+      if (isGuardian && !local.hasParent && local.participantType !== 'guardian') {
         return {
           success: false,
           verified: false,
@@ -826,7 +835,12 @@ export class AppStore {
       }
       if (safeToken && local.qrToken) {
         const rawToken = safeToken.replace(/^P-/i, '');
-        if (local.qrToken.toUpperCase() !== safeToken && local.qrToken.toUpperCase() !== rawToken) {
+        const validGuardianTok = local.guardianQrToken?.toUpperCase();
+        if (
+          local.qrToken.toUpperCase() !== safeToken &&
+          local.qrToken.toUpperCase() !== rawToken &&
+          (!validGuardianTok || (validGuardianTok !== safeToken && validGuardianTok !== rawToken))
+        ) {
           return {
             success: false,
             verified: false,
@@ -836,7 +850,11 @@ export class AppStore {
           };
         }
       }
-      return { success: true, verified: true, status: 'VERIFIED', student: local };
+      const resolvedLocal =
+        isGuardian && local.participantType !== 'guardian'
+          ? toGuardianPassRecord(local, { preserveId: Boolean(local.isManualRegistration && !local.guardianRegistrationId) })
+          : local;
+      return { success: true, verified: true, status: 'VERIFIED', student: resolvedLocal };
     }
 
     // 2. Authoritative verification via cloud
@@ -906,7 +924,12 @@ export class AppStore {
       }
       if (safeToken && local.qrToken) {
         const rawToken = safeToken.replace(/^P-/i, '');
-        if (local.qrToken.toUpperCase() !== safeToken && local.qrToken.toUpperCase() !== rawToken) {
+        const validGuardianTok = local.guardianQrToken?.toUpperCase();
+        if (
+          local.qrToken.toUpperCase() !== safeToken &&
+          local.qrToken.toUpperCase() !== rawToken &&
+          (!validGuardianTok || (validGuardianTok !== safeToken && validGuardianTok !== rawToken))
+        ) {
           return {
             success: false,
             verified: false,
@@ -916,7 +939,11 @@ export class AppStore {
           };
         }
       }
-      return { success: true, verified: true, status: 'VERIFIED', student: local };
+      const resolvedFallback =
+        isGuardian && local.participantType !== 'guardian'
+          ? toGuardianPassRecord(local, { preserveId: Boolean(local.isManualRegistration && !local.guardianRegistrationId) })
+          : local;
+      return { success: true, verified: true, status: 'VERIFIED', student: resolvedFallback };
     }
 
     if ((cloudRes as any).errorType === 'PENDING_APPROVAL') {
@@ -976,24 +1003,49 @@ export class AppStore {
   static async findRegistrationAsync(input: string, tokenInput?: string): Promise<RegistrationRecord | undefined> {
     if (!input || !input.trim()) return undefined;
     const clean = input.trim();
+    const parsed = parseScannedInput(clean);
+    const isGuardianScan = Boolean(
+      parsed.isGuardianPass ||
+        /^PAR-/i.test(clean) ||
+        /^P-/i.test(String(tokenInput || '')) ||
+        /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(parsed.id || '') ||
+        /^G-\d{4}-[A-Z0-9]+$/i.test(parsed.id || '')
+    );
 
     // 1. Instant check in local memory
     const local = this.findRegistration(clean);
-    if (local) return local;
+    if (local) {
+      if (isGuardianScan) {
+        if (local.participantType === 'guardian') return local;
+        if (local.hasParent && local.guardianRegistrationId) return toGuardianPassRecord(local);
+      } else if (local.participantType !== 'guardian') {
+        return local;
+      }
+    }
 
     // 2. Cloud lookup in Supabase
     try {
       const cloudRecord = await SupabaseService.lookupRegistrationByIdOrToken(clean, tokenInput);
       if (cloudRecord) {
-        // Cache to local storage
-        const current = this.getRegistrations();
-        if (!current.some((r) => r.id === cloudRecord.id)) {
-          this.saveRegistrations([cloudRecord, ...current]);
+        if (isGuardianScan && cloudRecord.participantType !== 'guardian') {
+          if (!cloudRecord.hasParent) return undefined;
+          return toGuardianPassRecord(cloudRecord);
+        }
+        // Cache student records locally for offline use (never overwrite student cache with guardian passes)
+        if (cloudRecord.participantType !== 'guardian') {
+          const current = this.getRegistrations();
+          if (!current.some((r) => r.id === cloudRecord.id)) {
+            this.saveRegistrations([cloudRecord, ...current]);
+          }
         }
         return cloudRecord;
       }
     } catch (err) {
       console.warn('[AppStore] findRegistrationAsync exception:', err);
+    }
+
+    if (isGuardianScan && local && local.hasParent) {
+      return toGuardianPassRecord(local);
     }
 
     return undefined;

@@ -31,6 +31,7 @@ export interface ResolvedRoute {
   tab?: string;
   category?: StudentCategory;
   ticketQuery?: string;
+  isGuardianPass?: boolean;
   isPaymentReturn?: boolean;
   notFoundPath?: string;
 }
@@ -92,10 +93,18 @@ export function resolveRouteFromLocation(): ResolvedRoute {
     const idParam = searchParams.get('id') || searchParams.get('verify') || searchParams.get('ticket');
     const tokenParam = searchParams.get('token');
     const ticketQuery = tokenParam || idParam;
+    const isGuardianPass =
+      rawPath.toLowerCase().includes('verify-parent-pass') ||
+      /^par-/i.test(idParam || '') ||
+      /^plscf-\d{4}-g[a-z0-9]+$/i.test(idParam || '') ||
+      /^g-\d{4}-[a-z0-9]+$/i.test(idParam || '') ||
+      /^p-/i.test(tokenParam || '') ||
+      Boolean(searchParams.get('studentId') || searchParams.get('student_id'));
     if (ticketQuery) {
       return {
         view: 'ticket',
-        ticketQuery: ticketQuery.trim().toUpperCase(),
+        ticketQuery: (idParam || ticketQuery).trim().toUpperCase(),
+        isGuardianPass,
       };
     }
 

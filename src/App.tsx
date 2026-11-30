@@ -15,7 +15,7 @@ import {
 import { AppStore, INITIAL_FEE_SETTINGS } from './services/store';
 import { RegistrationFormData } from './utils/rules';
 import { StudentIdService } from './services/studentIdStore';
-import { findRegistrationByTokenOrId } from './utils/tokenGenerator';
+import { findRegistrationByTokenOrId, toGuardianPassRecord } from './utils/tokenGenerator';
 import { PayStationService } from './services/paystation';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
@@ -165,7 +165,11 @@ export default function App() {
       if (resolved.ticketQuery) {
         const local = findRegistrationByTokenOrId(AppStore.getRegistrations(), resolved.ticketQuery);
         if (local) {
-          setActiveTicket(local);
+          const finalRecord =
+            resolved.isGuardianPass && local.hasParent && local.participantType !== 'guardian'
+              ? toGuardianPassRecord(local)
+              : local;
+          setActiveTicket(finalRecord);
         }
       }
     };
@@ -227,10 +231,20 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
+      const rawHref = window.location.href;
+      const rawPathname = window.location.pathname;
       const params = new URLSearchParams(window.location.search);
       const idParam = params.get('id') || params.get('verify') || params.get('ticket');
       const tokenParam = params.get('token');
+      const studentIdParam = params.get('studentId') || params.get('student_id');
       const query = tokenParam || idParam;
+      const isParentPassDeepLink =
+        rawPathname.toLowerCase().includes('verify-parent-pass') ||
+        /^PAR-/i.test(idParam || '') ||
+        /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(idParam || '') ||
+        /^G-\d{4}-[A-Z0-9]+$/i.test(idParam || '') ||
+        /^P-/i.test(tokenParam || '') ||
+        Boolean(studentIdParam);
 
       // ── PayStation payment return callback handling ───────────────────────
       const isPaymentReturn =
@@ -377,26 +391,81 @@ export default function App() {
       // ── Standard deep-link handling ──────────────────────────────────────
       const resolved = resolveRouteFromLocation();
       if (query || resolved.ticketQuery) {
-        const ticketIdOrToken = query || resolved.ticketQuery;
-        const local = findRegistrationByTokenOrId(AppStore.getRegistrations(), ticketIdOrToken!);
-        if (local) {
-          setActiveTicket(local);
-          handleNavigate('ticket', true, { id: ticketIdOrToken! });
-        } else {
-          // Resilient cloud lookup if attendee opens ticket on a different/mobile device
-          AppStore.findRegistrationAsync(ticketIdOrToken!)
-            .then((cloudRecord) => {
-              if (cloudRecord) {
-                setActiveTicket(cloudRecord);
-                handleNavigate('ticket', true, { id: ticketIdOrToken! });
-              } else {
-                handleNavigate('find-ticket', true);
+        const ticketIdOrToken = idParam || query || resolved.ticketQuery || '';
+        const local = findRegistrationByTokenOrId(AppStore.getRegistrations(), rawHref) ||
+          findRegistrationByTokenOrId(AppStore.getRegistrations(), ticketIdOrToken);
+
+        const resolveDeepLinkTicket = async (): Promise<RegistrationRecord | null> => {
+          // 1. If Parent / Guardian ID card QR was scanned, ALWAYS resolve the Guardian record (never the Student card)
+          if (isParentPassDeepLink) {
+            if (local && (local.participantType === 'guardian' || (local.hasParent && local.guardianRegistrationId))) {
+              return local.participantType === 'guardian' ? local : toGuardianPassRecord(local);
+            }
+
+            // Prefer authoritative rpc_lookup_ticket first (supports guardian ID/token + retains mobileNumber)
+            const lookupTarget = idParam || tokenParam || studentIdParam || ticketIdOrToken;
+            const lookupRes = await SupabaseService.lookupVerifiedTicket(lookupTarget, '').catch(() => null);
+            const candidates = lookupRes?.registrations || (lookupRes?.registration ? [lookupRes.registration] : []);
+            const directGuardian = candidates.find((c) => c.participantType === 'guardian');
+            if (directGuardian) {
+              return directGuardian;
+            }
+            const withParent = candidates.find((c) => c.hasParent);
+            if (withParent) {
+              return toGuardianPassRecord(withParent);
+            }
+
+            // Fallback: verifyStudentTicket with full URL so guardian identity is preserved cleanly
+            const verifyRes = await SupabaseService.verifyStudentTicket(rawHref, tokenParam || undefined).catch(() => null);
+            if (verifyRes?.verified && verifyRes.student) {
+              if (verifyRes.student.participantType === 'guardian') {
+                return verifyRes.student;
               }
-            })
-            .catch(() => {
+              if (verifyRes.student.hasParent) {
+                return toGuardianPassRecord(verifyRes.student);
+              }
+            }
+
+            if (local && local.hasParent) {
+              return toGuardianPassRecord(local);
+            }
+            return null;
+          }
+
+          // 2. Standard Student / Alumni ID card scan
+          if (local && local.participantType !== 'guardian') {
+            return local;
+          }
+
+          const lookupRes = await SupabaseService.lookupVerifiedTicket(ticketIdOrToken, '').catch(() => null);
+          const candidates = lookupRes?.registrations || (lookupRes?.registration ? [lookupRes.registration] : []);
+          const studentCandidate = candidates.find((c) => c.participantType !== 'guardian') || candidates[0];
+          if (studentCandidate && studentCandidate.participantType !== 'guardian') {
+            return studentCandidate;
+          }
+
+          const cloudRecord = await AppStore.findRegistrationAsync(rawHref, tokenParam || undefined);
+          return cloudRecord || null;
+        };
+
+        void resolveDeepLinkTicket()
+          .then((resolvedRecord) => {
+            if (resolvedRecord) {
+              if (resolvedRecord.participantType !== 'guardian') {
+                const current = AppStore.getRegistrations();
+                if (!current.some((r) => r.id === resolvedRecord.id)) {
+                  AppStore.saveRegistrations([resolvedRecord, ...current]);
+                }
+              }
+              setActiveTicket(resolvedRecord);
+              handleNavigate('ticket', true, { id: resolvedRecord.id });
+            } else {
               handleNavigate('find-ticket', true);
-            });
-        }
+            }
+          })
+          .catch(() => {
+            handleNavigate('find-ticket', true);
+          });
       } else if (resolved.view === '404') {
         setNotFoundPath(resolved.notFoundPath || (typeof window !== 'undefined' ? window.location.pathname : ''));
         setActiveView('404');

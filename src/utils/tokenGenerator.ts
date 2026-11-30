@@ -117,6 +117,7 @@ export function parseScannedInput(input: string): {
   const isGuardianPass =
     trimmed.toUpperCase().startsWith('PAR-') ||
     /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(trimmed) ||
+    /^G-\d{4}-[A-Z0-9]+$/i.test(trimmed) ||
     trimmed.toLowerCase().includes('verify-parent-pass') ||
     trimmed.toUpperCase().startsWith('P-');
 
@@ -214,7 +215,7 @@ export function parseScannedInput(input: string): {
       const urlIsGuardian =
         isGuardianPass ||
         Boolean(url.searchParams.get('guardianId') || url.searchParams.get('guardian_id')) ||
-        Boolean(effectiveId && /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(effectiveId));
+        Boolean(effectiveId && (/^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(effectiveId) || /^G-\d{4}-[A-Z0-9]+$/i.test(effectiveId)));
 
       let effectiveToken = t ? t.trim().toUpperCase() : undefined;
       if (effectiveToken && effectiveToken.startsWith('P-') && effectiveToken.length === 8) {
@@ -339,9 +340,57 @@ export function getCleanPassDisplayLabel(
 }
 
 /**
- * Finds a student record from a collection using token, ID, or parsed QR payload.
+ * Converts a student+parent registration record into a standalone Parent/Guardian view record.
+ * Used when a Parent/Guardian QR pass is scanned so the guardian's own card, name, and photo appear
+ * instead of the student's card.
  */
-export function findRegistrationByTokenOrId<T extends { id: string; qrToken?: string }>(
+export function toGuardianPassRecord<T extends Record<string, any>>(
+  record: T,
+  options?: { preserveZeroPii?: boolean; preserveId?: boolean }
+): T {
+  if (!record || record.participantType === 'guardian') {
+    return record;
+  }
+
+  const studentRegId = String(record.studentRegistrationId || record.id || '').trim();
+  const guardianId = String(
+    record.guardianRegistrationId ||
+      (studentRegId.startsWith('PAR-') ? studentRegId : `PAR-${studentRegId || 'ID'}`)
+  ).trim();
+  const rawToken = String(record.qrToken || '').trim();
+  const guardianToken = String(
+    record.guardianQrToken || (rawToken.startsWith('P-') ? rawToken : `P-${rawToken || 'TOKEN'}`)
+  ).trim();
+  const guardianName = String(record.parentName || '').trim() || 'Parent / Guardian';
+  const guardianPhoto = String(record.parentPhotoUrl || '').trim();
+
+  return {
+    ...record,
+    id: options?.preserveId ? record.id : guardianId,
+    participantType: 'guardian',
+    studentRegistrationId: studentRegId || undefined,
+    guardianRegistrationId: guardianId,
+    guardianQrToken: guardianToken,
+    qrToken: guardianToken,
+    fullName: guardianName,
+    fullNameBn: undefined,
+    photoUrl: guardianPhoto || (options?.preserveZeroPii ? '' : record.photoUrl || ''),
+    photoStoragePath: record.parentPhotoStoragePath || record.photoStoragePath,
+    hasParent: true,
+    parentName: guardianName,
+    parentPhotoUrl: guardianPhoto || record.parentPhotoUrl,
+    mobileNumber: options?.preserveZeroPii ? '' : (record.parentPhone || record.mobileNumber || ''),
+    email: null,
+    address: options?.preserveZeroPii ? '' : (record.address || ''),
+  };
+}
+
+/**
+ * Finds a student or linked guardian record from a collection using token, ID, or parsed QR payload.
+ */
+export function findRegistrationByTokenOrId<
+  T extends { id: string; qrToken?: string; guardianRegistrationId?: string; guardianQrToken?: string }
+>(
   registrations: T[],
   input: string
 ): T | undefined {
@@ -351,10 +400,15 @@ export function findRegistrationByTokenOrId<T extends { id: string; qrToken?: st
   return registrations.find((r: any) => {
     const rId = String(r.id || r.studentId || r.registrationId || '').toUpperCase().trim();
     const rToken = String(r.qrToken || r.qr_token || '').toUpperCase().trim();
+    const gId = String(r.guardianRegistrationId || '').toUpperCase().trim();
+    const gToken = String(r.guardianQrToken || '').toUpperCase().trim();
 
+    // Direct or guardian ID/token match
+    if (parsed.token && gToken && gToken === parsed.token) return true;
+    if (parsed.id && gId && gId === parsed.id.trim()) return true;
     if (parsed.token && rToken && rToken === parsed.token) return true;
     if (parsed.id && rId && rId === parsed.id.trim()) return true;
-    if (parsed.raw && (rId === parsed.raw || rToken === parsed.raw)) return true;
+    if (parsed.raw && (rId === parsed.raw || rToken === parsed.raw || gId === parsed.raw || gToken === parsed.raw)) return true;
     return false;
   });
 }

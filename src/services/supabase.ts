@@ -15,7 +15,7 @@ import {
   validateTransactionIdFormat,
   hasSqlInjectionPattern,
 } from '../utils/security';
-import { parseScannedInput } from '../utils/tokenGenerator';
+import { parseScannedInput, toGuardianPassRecord } from '../utils/tokenGenerator';
 import { GuardianBookingRecord } from '../utils/guardianBookingsView';
 import { broadcastLogout } from './authSync';
 
@@ -1566,13 +1566,34 @@ export const SupabaseService = {
           }
         }
         const localList = Array.from(localMap.values());
+        const upperCleanId = cleanId.toUpperCase();
+        const isExplicitParentLookup =
+          /^PAR-/i.test(upperCleanId) ||
+          /^P-[A-Z0-9]{4,}$/i.test(upperCleanId) ||
+          /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(upperCleanId) ||
+          /^G-\d{4}-[A-Z0-9]+$/i.test(upperCleanId);
+        const strippedCleanId = upperCleanId.replace(/^PAR-/i, '').replace(/^P-/i, '').trim();
+
         const matches = localList.filter((r) => {
-          const matchId = cleanId && (
-            r.id.toLowerCase() === cleanId.toLowerCase() ||
-            (r.qrToken && r.qrToken.toLowerCase() === cleanId.toLowerCase()) ||
-            (r.guardianRegistrationId && r.guardianRegistrationId.toLowerCase() === cleanId.toLowerCase()) ||
-            (r.guardianQrToken && r.guardianQrToken.toLowerCase() === cleanId.toLowerCase())
-          );
+          const matchesDirectGuardian =
+            Boolean(cleanId) &&
+            ((r.guardianRegistrationId && r.guardianRegistrationId.toUpperCase() === strippedCleanId) ||
+              (r.guardianQrToken && r.guardianQrToken.toUpperCase() === strippedCleanId) ||
+              (r.participantType === 'guardian' &&
+                (r.id.toUpperCase() === strippedCleanId || (r.qrToken && r.qrToken.toUpperCase() === strippedCleanId))));
+
+          const matchesStudentOrLinked =
+            Boolean(cleanId) &&
+            (r.id.toUpperCase() === strippedCleanId ||
+              (r.qrToken && r.qrToken.toUpperCase() === strippedCleanId));
+
+          const matchId = isExplicitParentLookup
+            ? Boolean(
+                matchesDirectGuardian ||
+                  (matchesStudentOrLinked && (r.hasParent || r.participantType === 'guardian'))
+              )
+            : Boolean(matchesDirectGuardian || matchesStudentOrLinked);
+
           const matchMob = cleanMobile && (
             (r.mobileNumber && r.mobileNumber.replace(/\D/g, '').endsWith(cleanMobile.replace(/\D/g, '').slice(-10))) ||
             (r.parentPhone && r.parentPhone.replace(/\D/g, '').endsWith(cleanMobile.replace(/\D/g, '').slice(-10)))
@@ -1583,7 +1604,18 @@ export const SupabaseService = {
           return false;
         });
         if (matches.length > 0) {
-          return { type: 'registration', registration: matches[0], registrations: matches };
+          const normalizedMatches = matches.map((r) => {
+            const matchedAsGuardian =
+              r.participantType === 'guardian' ||
+              isExplicitParentLookup ||
+              (Boolean(cleanId) &&
+                ((r.guardianRegistrationId && r.guardianRegistrationId.toUpperCase() === strippedCleanId) ||
+                  (r.guardianQrToken && r.guardianQrToken.toUpperCase() === strippedCleanId)));
+            return matchedAsGuardian && r.participantType !== 'guardian'
+              ? toGuardianPassRecord(r, { preserveId: Boolean(r.isManualRegistration && !r.guardianRegistrationId) })
+              : r;
+          });
+          return { type: 'registration', registration: normalizedMatches[0], registrations: normalizedMatches };
         }
       }
     } catch { }
@@ -1623,19 +1655,66 @@ export const SupabaseService = {
     const parsed = parseScannedInput(clean);
     const safeId = (parsed.id || clean).replace(/[,%()]/g, '').trim();
     const safeToken = (tokenParam?.trim() || parsed.token)?.replace(/[,%()]/g, '').trim();
+    const isGuardianScan = Boolean(
+      parsed.isGuardianPass ||
+        /^PAR-/i.test(clean) ||
+        /^P-/i.test(String(tokenParam || '')) ||
+        /^PLSCF-\d{4}-G[A-Z0-9]+$/i.test(safeId) ||
+        /^G-\d{4}-[A-Z0-9]+$/i.test(safeId)
+    );
 
     // 1. Authoritative lookup via SECURITY DEFINER rpc_verify_student_qr
+    // Preserve raw PAR-/P- prefix when present on guardian scans so guardian-aware RPCs resolve guardian_registrations_2027 directly,
+    // and fall back cleanly to stripped student ID/token if running against an older RPC deployment.
+    const rawIdCandidate = /^PAR-/i.test(clean)
+      ? clean.replace(/[,%()]/g, '').trim()
+      : (isGuardianScan && parsed.id && !/^PLSCF-\d{4}-G/i.test(parsed.id) && !/^G-\d{4}-/i.test(parsed.id) && /PAR-/i.test(clean)
+        ? `PAR-${safeId}`
+        : safeId);
+    const rawTokenCandidate = tokenParam?.trim()
+      ? tokenParam.trim().replace(/[,%()]/g, '')
+      : (isGuardianScan && /(?:\?|&|^)token=P-/i.test(clean) && safeToken && !safeToken.startsWith('P-')
+        ? `P-${safeToken}`
+        : safeToken);
+
     try {
-      const { data, error } = await supabase.rpc('rpc_verify_student_qr', {
-        p_identifier: safeId,
-        p_token: safeToken || null,
+      let rpcCall = await supabase.rpc('rpc_verify_student_qr', {
+        p_identifier: isGuardianScan ? rawIdCandidate : safeId,
+        p_token: (isGuardianScan ? rawTokenCandidate : safeToken) || null,
         p_staff_id: staffId,
       });
+
+      if (
+        isGuardianScan &&
+        !rpcCall.error &&
+        rpcCall.data?.status === 'NOT_FOUND' &&
+        (rawIdCandidate !== safeId || rawTokenCandidate !== safeToken)
+      ) {
+        rpcCall = await supabase.rpc('rpc_verify_student_qr', {
+          p_identifier: safeId,
+          p_token: safeToken || null,
+          p_staff_id: staffId,
+        });
+      }
+
+      const { data, error } = rpcCall;
 
       if (!error && data) {
         const res = data as any;
         if (res.success && res.student) {
           const s = res.student;
+          const isGuardianResult = Boolean(
+            s.isGuardianPass || s.participantType === 'guardian' || res.participantType === 'guardian'
+          );
+          if (isGuardianScan && !isGuardianResult && !s.hasParent) {
+            return {
+              success: false,
+              verified: false,
+              errorType: 'NOT_FOUND',
+              error: `Parent/Guardian pass not registered for student "${s.id}".`,
+            };
+          }
+
           const resolvedPhotoUrl = resolveStudentPhotoUrl(
             s.photoUrl || s.photo_url,
             s.photoStoragePath || s.photo_storage_path
@@ -1685,7 +1764,11 @@ export const SupabaseService = {
             isManualRegistration: Boolean(s.isManualRegistration),
             registrationApprovalStatus: s.registrationApprovalStatus || 'approved',
           };
-          return { success: true, verified: true, student: regRecord };
+          const finalRecord =
+            isGuardianScan && regRecord.participantType !== 'guardian'
+              ? toGuardianPassRecord(regRecord, { preserveZeroPii: true })
+              : regRecord;
+          return { success: true, verified: true, student: finalRecord };
         }
 
         if (res.status === 'GUARDIAN_NOT_REGISTERED') {
@@ -1762,15 +1845,36 @@ export const SupabaseService = {
     // 2. Edge Function Fallback: verify-student-id
     try {
       const { data: edgeData, error: edgeError } = await supabase.functions.invoke('verify-student-id', {
-        body: { id: safeId, token: safeToken, staff_id: staffId },
+        body: {
+          id: isGuardianScan ? rawIdCandidate : safeId,
+          token: isGuardianScan ? rawTokenCandidate : safeToken,
+          is_guardian: isGuardianScan,
+          staff_id: staffId,
+        },
       });
 
       if (!edgeError && edgeData) {
         if (edgeData.success && edgeData.student) {
           const s = edgeData.student;
+          const isEdgeGuardian = Boolean(
+            s.isGuardianPass || s.participantType === 'guardian' || edgeData.participantType === 'guardian'
+          );
+          if (isGuardianScan && !isEdgeGuardian && !s.hasParent && !s.parentName) {
+            return {
+              success: false,
+              verified: false,
+              errorType: 'NOT_FOUND',
+              error: `Parent/Guardian pass not registered for student "${s.id}".`,
+            };
+          }
+
           const resolvedPhotoUrl = resolveStudentPhotoUrl(
             s.photoUrl || s.photo_url,
             s.photoStoragePath || s.photo_storage_path
+          );
+          const resolvedParentPhotoUrl = resolveStudentPhotoUrl(
+            s.parentPhotoUrl || s.parent_photo_url,
+            s.parentPhotoStoragePath || s.parent_photo_storage_path
           );
           const regRecord: RegistrationRecord = {
             id: s.id,
@@ -1783,7 +1887,7 @@ export const SupabaseService = {
             passingYear: s.passingYear || undefined,
             currentClass: s.currentClass || undefined,
             paymentStatus: s.paymentStatus || 'paid',
-            qrToken: s.qrToken,
+            qrToken: s.qrToken || (isEdgeGuardian ? rawTokenCandidate : safeToken) || '',
             year: 2027,
             registeredAt: new Date().toISOString(),
             registrationFee: 0,
@@ -1796,8 +1900,28 @@ export const SupabaseService = {
             email: null,
             address: '',
             tShirtSize: (s.tShirtSize || s.t_shirt_size || 'L') as any,
+            hasParent: Boolean(s.hasParent || isEdgeGuardian),
+            participantType: (s.participantType || edgeData.participantType || (isEdgeGuardian ? 'guardian' : 'student')) as 'student' | 'guardian',
+            studentRegistrationId: s.studentRegistrationId || undefined,
+            guardianRegistrationId: isEdgeGuardian ? s.id : undefined,
+            guardianQrToken: isEdgeGuardian ? (s.qrToken || rawTokenCandidate) : undefined,
+            parentName: s.parentName || (isEdgeGuardian ? s.fullName : undefined),
+            parentRelation: s.parentRelation || s.guardianRelation || undefined,
+            parentPhotoUrl: resolvedParentPhotoUrl || undefined,
           };
-          return { success: true, verified: true, student: regRecord };
+          const finalEdgeRecord =
+            isGuardianScan && regRecord.participantType !== 'guardian'
+              ? toGuardianPassRecord(regRecord, { preserveZeroPii: true })
+              : regRecord;
+          return { success: true, verified: true, student: finalEdgeRecord };
+        }
+        if (edgeData.status === 'GUARDIAN_NOT_REGISTERED') {
+          return {
+            success: false,
+            verified: false,
+            errorType: 'NOT_FOUND',
+            error: edgeData.error || 'Parent/Guardian pass not registered for this student.',
+          };
         }
         if (edgeData.status === 'UNPAID') {
           return {
@@ -1892,7 +2016,19 @@ export const SupabaseService = {
               error: `Cryptographic QR token mismatch for registration "${row.id}".`,
             };
           }
-          return { success: true, verified: true, student: row };
+          if (isGuardianScan && !row.hasParent && row.participantType !== 'guardian') {
+            return {
+              success: false,
+              verified: false,
+              errorType: 'NOT_FOUND',
+              error: `Parent/Guardian pass not registered for student "${row.id}".`,
+            };
+          }
+          const finalStaffRow =
+            isGuardianScan && row.participantType !== 'guardian'
+              ? toGuardianPassRecord(row, { preserveZeroPii: true })
+              : row;
+          return { success: true, verified: true, student: finalStaffRow };
         }
       } catch (err: any) {
         if (isNetworkException(err)) {
