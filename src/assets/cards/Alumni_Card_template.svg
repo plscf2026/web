@@ -206,7 +206,7 @@
     <g fill="#2e0b19" font-family="Arial, 'Kohinoor Bangla', 'Noto Sans Bengali', sans-serif" font-size="28">
       <g>
         <text x="104" y="861">Batch</text>
-        <text x="104" y="905">Passing Year</text>
+        <text x="104" y="905" font-size="21">Last Class Attended</text>
         <text x="104" y="949">Mobile Number</text>
         <text x="104" y="993">Member No.</text>
         <text x="104" y="1037">Alumni ID</text>

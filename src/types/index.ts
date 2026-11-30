@@ -53,6 +53,7 @@ export interface RegistrationRecord {
   guardianQrToken?: string; // Independent 6-char cryptographic guardian token
   participantType?: 'student' | 'guardian'; // Set when record represents a scanned/looked-up guardian
   studentRegistrationId?: string; // Linked student registration ID when participantType === 'guardian'
+  linkedStudentName?: string; // Linked student full name when participantType === 'guardian'
   gatewayCharge?: number;
   notes?: string;
   year?: number;

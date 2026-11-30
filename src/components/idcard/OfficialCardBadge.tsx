@@ -183,26 +183,58 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
     (student.parentPhone && student.parentPhone !== 'N/A' ? student.parentPhone.trim() : '') ||
     rawStudentContact;
 
+  const stripBracketYear = (value?: string | null) =>
+    (value || '').replace(/\s*\((?:19|20)\d{2}\)\s*$/g, '').trim();
+
+  const resolvedLinkedStudentName =
+    student.linkedStudentName?.trim() ||
+    (student.studentName && student.studentName !== student.parentName ? student.studentName.trim() : '') ||
+    '';
+
+  const resolvedAlumniBatch =
+    student.passingYear?.trim() ||
+    (student.batchYear && !student.batchYear.startsWith('Class_') && student.batchYear !== 'REVIEW_REQUIRED'
+      ? student.batchYear.trim()
+      : '');
+
+  const resolvedCurrentClass =
+    student.currentClass?.trim() ||
+    stripBracketYear(student.batchName) ||
+    '';
+
+  const resolvedCurrentAcademicYear =
+    student.academicYear?.trim() ||
+    student.batchName?.match(/\(((?:19|20)\d{2})\)\s*$/)?.[1] ||
+    (student.eventYear ? String(student.eventYear) : '2026');
+
   // Format data payload for SVG generation
   const cardData: OfficialCardData = {
     cardType: resolvedCardType,
     name: isParent
-      ? student.parentName || (isBangla ? 'অভিভাবকের নাম' : 'Parent / Guardian')
+      ? student.parentName || (isBangla ? 'অভিভাবকের নাম' : 'Guardian Name')
       : student.studentName || (isBangla ? 'আপনার নাম' : 'Your Full Name'),
     classOrBatch: isPreviewCard
-      ? (resolvedCardType === 'alumni' ? 'SSC / HSC' : 'Class X')
+      ? isParent
+        ? resolvedLinkedStudentName || (isBangla ? 'শিক্ষার্থীর নাম' : 'Student Name')
+        : resolvedCardType === 'alumni'
+        ? resolvedAlumniBatch || '2018'
+        : resolvedCurrentClass || 'Class X'
       : isParent
-      ? student.batchName || student.batchYear || 'Class'
+      ? resolvedLinkedStudentName || 'Verified Student'
       : resolvedCardType === 'alumni'
-      ? student.batchName || 'General Alumni'
-      : student.batchName || 'Class',
+      ? resolvedAlumniBatch || 'N/A'
+      : resolvedCurrentClass || 'Class',
     yearOrSession: isPreviewCard
-      ? (resolvedCardType === 'alumni' ? 'Passing Year' : '2027')
+      ? isParent
+        ? student.parentRelation?.trim() || (isBangla ? 'অভিভাবক' : 'Guardian')
+        : resolvedCardType === 'alumni'
+        ? student.lastClassAttended?.trim() || 'SSC'
+        : resolvedCurrentAcademicYear || '2026'
       : isParent
-      ? student.eventYear || 2027
+      ? student.parentRelation?.trim() || 'Guardian'
       : resolvedCardType === 'alumni'
-      ? student.batchYear || 'Alumni'
-      : student.eventYear || 2027,
+      ? student.lastClassAttended?.trim() || 'N/A'
+      : resolvedCurrentAcademicYear || '2026',
     mobile: isPreviewCard
       ? '01XXXXXXXXX'
       : isParent

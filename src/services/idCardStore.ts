@@ -14,6 +14,7 @@ import {
 } from '../types/idcard';
 import { RegistrationRecord } from '../types';
 import { AppStore } from './store';
+import { StudentIdService } from './studentIdStore';
 import { safeRandomUUID } from '../utils/security';
 import { supabase, isNetworkException } from './supabase';
 
@@ -386,6 +387,63 @@ export class IdCardStore {
   // Pure on-the-fly dynamic ID card generation.
   // Note: ID cards are NOT saved in the database; only student data is saved.
   // ==========================================================================
+  static resolveStudentCardAcademicFields(reg: RegistrationRecord): {
+    currentClass?: string;
+    academicYear?: string;
+    passingYear?: string;
+    lastClassAttended?: string;
+    linkedStudentName?: string;
+  } {
+    const isFormer = reg.category === 'former';
+    const isGuardianRecord = reg.participantType === 'guardian';
+    const linkedStudentId = isGuardianRecord ? (reg.studentRegistrationId || reg.id) : reg.id;
+
+    let linkedStudentName: string | undefined;
+    if (isGuardianRecord) {
+      linkedStudentName =
+        reg.linkedStudentName?.trim() ||
+        (linkedStudentId
+          ? AppStore.getRegistrations().find((r) => r.id === linkedStudentId)?.fullName?.trim()
+          : undefined) ||
+        (reg.fullName && reg.fullName !== reg.parentName ? reg.fullName.trim() : undefined);
+    } else {
+      linkedStudentName = reg.fullName?.trim() || undefined;
+    }
+
+    if (isFormer) {
+      return {
+        passingYear: reg.passingYear?.trim() || undefined,
+        lastClassAttended: reg.lastClassAttended?.trim() || undefined,
+        linkedStudentName,
+      };
+    }
+
+    // Current student: Class/Section and Academic Year are strictly independent
+    const registryMatch = reg.studentId ? StudentIdService.verifyStudentId(reg.studentId) : null;
+    const registryRecord = registryMatch?.success ? registryMatch.record : undefined;
+
+    const rawClass =
+      reg.currentClass?.trim() ||
+      registryRecord?.className?.trim() ||
+      (reg.batchName ? reg.batchName.replace(/\s*\((?:19|20)\d{2}\)\s*$/g, '').trim() : '');
+    const currentClass = rawClass
+      ? rawClass.replace(/\s*\((?:19|20)\d{2}\)\s*$/g, '').trim()
+      : undefined;
+
+    const batchBracketYear = reg.batchName?.match(/\(((?:19|20)\d{2})\)\s*$/)?.[1];
+    const academicYear =
+      registryRecord?.academicYear?.trim() ||
+      reg.passingYear?.trim() ||
+      batchBracketYear ||
+      (reg.year ? String(reg.year) : '2026');
+
+    return {
+      currentClass,
+      academicYear,
+      linkedStudentName,
+    };
+  }
+
   static getOrBuildCardForRegistration(reg: RegistrationRecord): StudentIdCardRecord {
     let batchYear = '';
     let isFlagged = false;
@@ -436,6 +494,8 @@ export class IdCardStore {
           safeId
         )}&token=${encodeURIComponent(safeToken)}`;
 
+    const academicFields = this.resolveStudentCardAcademicFields(reg);
+
     return {
       id: `IDC-${safeId}`,
       registrationId: linkedStudentId,
@@ -444,6 +504,11 @@ export class IdCardStore {
       studentNameBn: reg.fullNameBn,
       batchYear: batchYear || '2026',
       batchName: defaultBatchName,
+      passingYear: academicFields.passingYear,
+      lastClassAttended: academicFields.lastClassAttended,
+      currentClass: academicFields.currentClass,
+      academicYear: academicFields.academicYear,
+      linkedStudentName: academicFields.linkedStudentName,
       idNumber: linkedStudentId,
       contactNumber: reg.mobileNumber || 'N/A',
       photoUrl: reg.photoUrl,
@@ -524,6 +589,7 @@ export class IdCardStore {
       const safeToken = reg.qrToken || 'TOKEN';
 
       const existing = existingMap.get(reg.id);
+      const academicFields = this.resolveStudentCardAcademicFields(reg);
 
       if (existing) {
         // Update fields while preserving generation status and paths
@@ -536,6 +602,11 @@ export class IdCardStore {
           hasPhoto: Boolean(reg.photoUrl || existing.photoUrl),
           batchYear: batchYear || existing.batchYear || '2026',
           batchName: defaultBatchName || existing.batchName || 'General',
+          passingYear: academicFields.passingYear ?? existing.passingYear,
+          lastClassAttended: academicFields.lastClassAttended ?? existing.lastClassAttended,
+          currentClass: academicFields.currentClass ?? existing.currentClass,
+          academicYear: academicFields.academicYear ?? existing.academicYear,
+          linkedStudentName: academicFields.linkedStudentName ?? existing.linkedStudentName,
           category: reg.category || existing.category,
           hasParent: reg.hasParent ?? existing.hasParent,
           parentName: reg.parentName || existing.parentName,
@@ -567,6 +638,11 @@ export class IdCardStore {
           studentNameBn: reg.fullNameBn,
           batchYear: batchYear || 'REVIEW_REQUIRED',
           batchName: defaultBatchName,
+          passingYear: academicFields.passingYear,
+          lastClassAttended: academicFields.lastClassAttended,
+          currentClass: academicFields.currentClass,
+          academicYear: academicFields.academicYear,
+          linkedStudentName: academicFields.linkedStudentName,
           idNumber: safeId,
           contactNumber: reg.mobileNumber || 'N/A',
           photoUrl: reg.photoUrl,

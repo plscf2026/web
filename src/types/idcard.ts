@@ -51,6 +51,11 @@ export interface StudentIdCardRecord {
   studentNameBn?: string;
   batchYear: string; // e.g. "1998", "2014", or "REVIEW_REQUIRED"
   batchName: string; // e.g. "SSC 1998", "Class 10 Section A"
+  passingYear?: string; // Alumni Graduation / Last Attended Year
+  lastClassAttended?: string; // Alumni Last Class Attended
+  currentClass?: string; // Current Student Class/Section without year
+  academicYear?: string; // Current Student Academic Year
+  linkedStudentName?: string; // Linked Student Name for Guardian ID Card
   idNumber: string; // Registration ID
   contactNumber: string; // Registered mobile
   photoUrl?: string;

@@ -383,6 +383,7 @@ export function fromRegistrationDbRow(row: any): RegistrationRecord {
     guardianQrToken: row.guardian_qr_token || row.guardianQrToken || undefined,
     participantType: (row.participant_type || row.participantType || undefined) as any,
     studentRegistrationId: row.student_registration_id || row.studentRegistrationId || undefined,
+    linkedStudentName: row.linked_student_name || row.linkedStudentName || undefined,
     parentFee: Number(row.parent_fee ?? row.parentFee ?? 0),
     gatewayCharge: Number(row.gateway_charge ?? row.gatewayCharge ?? 0),
     category: (row.category === 'current' ? 'current' : 'former'),

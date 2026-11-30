@@ -492,15 +492,23 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
         ? 'Alumni Full Name'
         : 'Student Full Name'),
     category: category || undefined,
+    passingYear: category === 'former' ? passingYear.trim() || undefined : undefined,
+    lastClassAttended: category === 'former' ? lastClassAttended.trim() || undefined : undefined,
+    currentClass: category === 'current' ? currentClass.trim() || undefined : undefined,
+    academicYear:
+      category === 'current'
+        ? idVerificationResult?.record?.academicYear || passingYear || '2026'
+        : undefined,
     batchName:
       category === 'current'
-        ? currentClass
-          ? `Class ${currentClass}`
-          : 'Class X'
+        ? currentClass || 'Class X'
         : passingYear
-        ? `SSC ${passingYear}`
+        ? passingYear
         : 'Alumni Member',
-    batchYear: category === 'current' ? '2027' : passingYear || '2018',
+    batchYear:
+      category === 'current'
+        ? idVerificationResult?.record?.academicYear || passingYear || '2026'
+        : passingYear || '2018',
     contactNumber: mobileNumber || '01XXXXXXXXX',
     photoUrl: photoUrl || '',
     hasPhoto: Boolean(photoUrl),
@@ -521,20 +529,22 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     updatedAt: new Date().toISOString(),
   };
 
-  // Live Parent Pass Preview Record
+  // Live Parent / Guardian Pass Preview Record
   const previewParentRecord: StudentIdCardRecord = {
     ...previewStudentRecord,
     id: `PREV-PAR-${Date.now()}`,
     idNumber: 'PAR-PLSC-XXXX',
-    studentName: parentName.trim() || (language === 'bn' ? 'অভিভাবকের নাম' : 'Parent / Guardian Name'),
-    parentName: parentName.trim() || (language === 'bn' ? 'অভিভাবকের নাম' : 'Parent / Guardian Name'),
+    studentName: previewStudentRecord.studentName,
+    linkedStudentName: fullName.trim() || previewStudentRecord.studentName,
+    parentName: parentName.trim() || (language === 'bn' ? 'অভিভাবকের নাম' : 'Guardian Name'),
+    parentRelation: parentRelation || 'Guardian',
     photoUrl: parentPhotoUrl || '',
     hasPhoto: Boolean(parentPhotoUrl),
     parentPhotoUrl: parentPhotoUrl || '',
     contactNumber: parentPhone.trim() || mobileNumber || '01XXXXXXXXX',
     parentPhone: parentPhone.trim() || mobileNumber || '01XXXXXXXXX',
-    batchName: currentClass ? `Class ${currentClass}` : 'Class IX',
-    batchYear: '2027',
+    batchName: currentClass ? currentClass : 'Class IX',
+    batchYear: idVerificationResult?.record?.academicYear || passingYear || '2026',
     qrToken: 'P-PREV',
     category: 'current',
   };

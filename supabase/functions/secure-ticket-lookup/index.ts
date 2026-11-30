@@ -198,6 +198,7 @@ serve(async (req) => {
                 id: gMatch.id,
                 participant_type: 'guardian',
                 student_registration_id: gMatch.student_registration_id,
+                linked_student_name: linkedStudent?.full_name || null,
                 full_name: gMatch.guardian_name,
                 photo_url: safeGPhoto,
                 photo_storage_path: gMatch.photo_storage_path || null,
@@ -307,7 +308,7 @@ serve(async (req) => {
     let { data: registration, error } = await supabase
       .from(targetTable)
       .select(
-        'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, passing_year, current_class, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
+        'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
       )
       .eq('id', registrationId)
       .eq('year', year)
@@ -317,7 +318,7 @@ serve(async (req) => {
       const byTokenRes = await supabase
         .from(targetTable)
         .select(
-          'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, passing_year, current_class, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
+          'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
         )
         .eq('qr_token', registrationId.toUpperCase())
         .eq('year', year)
@@ -442,6 +443,7 @@ serve(async (req) => {
           id: guardianDirect.id,
           participant_type: 'guardian',
           student_registration_id: guardianDirect.student_registration_id,
+          linked_student_name: linkedStudent?.full_name || null,
           full_name: guardianDirect.guardian_name,
           photo_url: safeGPhoto,
           photo_storage_path: guardianDirect.photo_storage_path || null,

@@ -222,8 +222,8 @@ export function buildOfficialCardSvg(data: OfficialCardData): string {
     svg = svg.split(`href="#${rid}"`).join(`href="#${namespacedId}"`);
   }
 
-  // 3. Format and scale the attendee / parent name
-  const rawName = data.name.trim() || (cardType === 'parent' ? 'PARENT NAME' : cardType === 'alumni' ? 'ALUMNI NAME' : 'STUDENT NAME');
+  // 3. Format and scale the attendee / guardian name
+  const rawName = data.name.trim() || (cardType === 'parent' ? 'GUARDIAN NAME' : cardType === 'alumni' ? 'ALUMNI NAME' : 'STUDENT NAME');
   const safeName = escapeXml(rawName);
   const nameLen = rawName.length;
   const nameFontSize = nameLen > 28 ? 32 : nameLen > 22 ? 38 : nameLen > 16 ? 44 : 50;
@@ -235,18 +235,22 @@ export function buildOfficialCardSvg(data: OfficialCardData): string {
     }" text-anchor="middle" font-family="Georgia, 'Kohinoor Bangla', 'Noto Serif Bengali', 'Noto Sans Bengali', serif" font-size="${nameFontSize}" font-weight="700">${safeName}</text>`
   );
 
-  // 4. Class / Batch field
-  const safeClass = escapeXml(data.classOrBatch || (cardType === 'parent' ? 'IX' : cardType === 'alumni' ? 'SSC' : 'X'));
+  // 4. Class / Batch / Linked Student Name field
+  const rawClass = (data.classOrBatch ?? '').toString().trim() || (cardType === 'parent' ? 'STUDENT NAME' : cardType === 'alumni' ? '2018' : 'X');
+  const safeClass = escapeXml(rawClass);
+  const classFontSize = rawClass.length > 24 ? 17 : rawClass.length > 18 ? 20 : rawClass.length > 14 ? 23 : 28;
   svg = svg.replace(
     /<text id="student-class"[^>]*>.*?<\/text>/,
-    `<text id="student-class_${uid}" x="345" y="861" font-size="28">${safeClass}</text>`
+    `<text id="student-class_${uid}" x="345" y="861" font-size="${classFontSize}">${safeClass}</text>`
   );
 
-  // 5. Year / Session / Passing Year field
-  const safeYear = escapeXml(data.yearOrSession || (cardType === 'alumni' ? '2018' : '2027'));
+  // 5. Year / Last Class Attended / Relation with Student field
+  const rawYear = (data.yearOrSession ?? '').toString().trim() || (cardType === 'parent' ? 'Guardian' : cardType === 'alumni' ? 'SSC' : '2026');
+  const safeYear = escapeXml(rawYear);
+  const yearFontSize = rawYear.length > 24 ? 17 : rawYear.length > 18 ? 20 : rawYear.length > 14 ? 23 : 28;
   svg = svg.replace(
     /<text id="year"[^>]*>.*?<\/text>/,
-    `<text id="year_${uid}" x="345" y="905" font-size="28">${safeYear}</text>`
+    `<text id="year_${uid}" x="345" y="905" font-size="${yearFontSize}">${safeYear}</text>`
   );
 
   // 6. Mobile Number field
