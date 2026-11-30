@@ -3,7 +3,6 @@ import {
   Calendar,
   MapPin,
   ArrowRight,
-  HeartHandshake,
   CheckCircle2,
   Sparkles,
   Shirt,
@@ -18,7 +17,6 @@ import {
   QrCode,
   FileText,
   Play,
-  PenLine,
   Users,
   GraduationCap,
   User,
@@ -240,115 +238,118 @@ export const HomePage: React.FC<HomePageProps> = ({
   const closedNotice = globalClosedNotice.message;
 
   return (
-    <div className="flex flex-col gap-16 pb-16">
-      {/* HERO SECTION MATCHING MOCKUP */}
+    <div className="flex flex-col gap-12 sm:gap-16 pb-16">
+      {/* EDITORIAL SPLIT HERO SECTION */}
       <section
-        className="relative overflow-hidden min-h-[500px] sm:min-h-[580px] lg:min-h-[660px] flex items-center pt-6 sm:pt-12 pb-20 sm:pb-32 px-4 sm:px-6 lg:px-8"
+        className="relative overflow-hidden bg-gradient-to-br from-[#F2F6FA] via-[#EDF3F9] to-[#E6EFF7] border-b border-slate-200/70 pt-8 sm:pt-12 lg:pt-16 pb-12 sm:pb-16 lg:pb-20 px-4 sm:px-6 lg:px-8"
         style={getHomePageSectionStyle('hero')}
       >
-        {/* Full-bleed Panoramic Campus Hero Background */}
-        <div className="absolute inset-0 z-0">
-          <img
-            src="/assets/homepage/hero_panorama.jpg"
-            alt="Police Lines School and College, Faridpur Campus"
-            className="w-full h-full object-cover object-[70%_center] sm:object-center select-none"
-            fetchPriority="high"
-            decoding="async"
-          />
-        </div>
-
-        {/* Sophisticated Soft Glassmorphism / Frosted Gradient Overlay on Left */}
-        {/* Ensures the text has ultra-sharp contrast while gracefully revealing the Shaheed Minar and campus on the right */}
-        <div className="absolute inset-0 z-1 pointer-events-none bg-gradient-to-r from-white/95 via-white/80 via-45% to-transparent hidden sm:block" />
-        <div className="absolute inset-0 z-1 pointer-events-none bg-white/90 sm:hidden" />
-
         <div className="max-w-7xl mx-auto relative z-10 w-full">
-          <div className="max-w-2xl space-y-3.5 sm:space-y-5 text-left">
-            {/* Stylized Italic Tagline */}
-            <div className="font-serif italic text-xl sm:text-3xl text-[#0284C7] tracking-wide font-medium drop-shadow-xs">
-              {language === 'bn' ? 'একবার পিএলসিয়ান, চিরকাল পিএলসিয়ান...' : 'Once a PLSian, Always a PLSian...'}
-            </div>
-
-            {/* Institution Title */}
-            <h1 className="text-2xl sm:text-4xl md:text-5xl font-black text-[#0F172A] tracking-tight leading-tight drop-shadow-xs">
-              {language === 'bn'
-                ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর'
-                : 'Police Lines School and College, Faridpur'}
-            </h1>
-
-            {/* Deep Navy Pill Badge: Grand Reunion 2027 */}
-            <div>
-              <div className="inline-flex items-center gap-2 px-4 sm:px-6 py-2 sm:py-2.5 rounded-full bg-[#0F172A] text-white shadow-xl hover:shadow-2xl transition-shadow">
-                <span className="text-lg sm:text-2xl md:text-3xl font-black tracking-wide">
-                  {language === 'bn' ? 'গ্র্যান্ড রিইউনিয়ন' : 'Grand Reunion'}{' '}
-                  <span className="text-[#38BDF8]">2027</span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            {/* Left Column: Editorial Typography & CTAs */}
+            <div className="lg:col-span-5 space-y-5 sm:space-y-6 text-left">
+              {/* Eyebrow with Gold Accent Rule */}
+              <div className="flex items-center gap-3.5">
+                <span className="text-[11px] sm:text-xs font-bold tracking-[0.2em] uppercase text-[#0D2545]">
+                  {language === 'bn' ? '৬৫ বছর • ১৯৬২–২০২৭' : '65 YEARS • 1962–2027'}
                 </span>
+                <span className="h-[1.5px] w-12 sm:w-16 bg-[#A6824B] rounded-full shrink-0" />
               </div>
-            </div>
 
-            {/* Subtitle / Invitation */}
-            <p className="italic text-slate-700 text-sm sm:text-base font-normal leading-relaxed max-w-xl">
-              {language === 'bn'
-                ? 'আসুন আমরা সবাই মিলে শৈশবের স্মৃতি রোমন্থন করি, আমাদের বন্ধনকে উদযাপন করি এবং নতুন সম্পর্কের মেলবন্ধন গড়ি!'
-                : "Let's come together to relive our memories, celebrate our bond and build new connections!"}
-            </p>
-
-            {/* Date & Venue Pills */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center gap-2 sm:gap-3 pt-1 text-xs sm:text-sm font-semibold text-[#0F172A]">
-              <div className="flex items-center gap-2 bg-[#E2EEF8]/90 backdrop-blur-md px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full border border-[#0284C7]/20 shadow-xs">
-                <Calendar className="w-4 h-4 text-[#0284C7] shrink-0" />
-                <span>
-                  <strong className="text-[#0284C7] font-bold">{language === 'bn' ? 'তারিখ:' : 'Date:'}</strong>{' '}
-                  {language === 'bn' ? '২৮ - ২৯ জানুয়ারি, ২০২৭' : 'January 28 - 29, 2027'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 bg-[#E2EEF8]/90 backdrop-blur-md px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full border border-[#0284C7]/20 shadow-xs">
-                <MapPin className="w-4 h-4 text-[#0284C7] shrink-0" />
-                <span>
-                  <strong className="text-[#0284C7] font-bold">{language === 'bn' ? 'স্থান:' : 'Venue:'}</strong>{' '}
-                  {language === 'bn' ? 'স্কুল ক্যাম্পাস, বড় মাঠ, ফরিদপুর' : 'School Campus, Large Field, Faridpur'}
-                </span>
-              </div>
-            </div>
-
-            {/* Registration Closed Banner if applicable */}
-            {isGovernanceReady && !isGlobalRegistrationOpen(feeSettings) && (
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm shadow-xs">
-                <div className="flex items-center gap-2 font-bold mb-1 text-amber-800">
-                  <AlertTriangle className="w-4 h-4" />
-                  <span>{globalClosedNotice.title}</span>
-                </div>
-                <p>{closedNotice}</p>
-              </div>
-            )}
-
-            {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 pt-2">
-              {isGovernanceReady && isGlobalRegistrationOpen(feeSettings) && (
-                <button
-                  onClick={() => onNavigate('register')}
-                  className="px-6 sm:px-7 py-3.5 rounded-full bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-black text-sm sm:text-base shadow-lg shadow-sky-600/30 hover:shadow-xl transition-all transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer flex items-center justify-center gap-2 group"
-                >
-                  <PenLine className="w-4 h-4 text-white" />
-                  <span>{language === 'bn' ? 'নিবন্ধন করুন' : 'Register Now'}</span>
-                  <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                </button>
-              )}
-
-              {isGovernanceReady && (
-                <button
-                  onClick={() => onNavigate('donate')}
-                  className="px-6 py-3.5 rounded-full bg-[#E2EEF8] hover:bg-white text-[#0F172A] border border-[#0284C7]/30 font-bold text-sm sm:text-base shadow-xs hover:shadow-md transition-all hover:-translate-y-0.5 cursor-pointer flex items-center justify-center gap-2"
-                >
-                  <HeartHandshake className="w-4 h-4 text-[#0284C7]" />
-                  <span>{language === 'bn' ? 'অনুদান / সহায়তা' : 'Contribute / Donate'}</span>
-                  {!isDonationOpen(feeSettings) && (
-                    <span className="ml-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black uppercase">
-                      {language === 'bn' ? 'বন্ধ' : 'Closed'}
-                    </span>
+              {/* Display Serif Headline */}
+              <div className="space-y-2 sm:space-y-3">
+                <h1 className="font-serif text-4xl sm:text-5xl lg:text-[3.75rem] font-bold text-[#0D2545] tracking-tight leading-[1.04]">
+                  {language === 'bn' ? (
+                    <>
+                      গ্র্যান্ড রিইউনিয়ন
+                      <span className="block mt-1">২০২৭</span>
+                    </>
+                  ) : (
+                    <>
+                      Grand Reunion
+                      <span className="block mt-0.5">2027</span>
+                    </>
                   )}
-                </button>
+                </h1>
+                <p className="text-base sm:text-xl text-[#1E3A5F] font-medium tracking-tight">
+                  {language === 'bn'
+                    ? 'একবার পিএলসিয়ান, চিরকাল পিএলসিয়ান।'
+                    : 'Once a PLSian, always a PLSian.'}
+                </p>
+              </div>
+
+              {/* Subtle Divider & Event Metadata */}
+              <div className="border-t border-slate-300/80 pt-4 sm:pt-5 space-y-2.5 text-sm sm:text-base font-medium text-[#1E3A5F]">
+                <div className="flex items-center gap-3">
+                  <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-[#0D2545]/75 shrink-0" />
+                  <span>
+                    {language === 'bn' ? '২৮–২৯ জানুয়ারি, ২০২৭' : 'January 28–29, 2027'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <MapPin className="w-4 h-4 sm:w-5 sm:h-5 text-[#0D2545]/75 shrink-0" />
+                  <span>
+                    {language === 'bn'
+                      ? 'স্কুল ক্যাম্পাস, বড় মাঠ, ফরিদপুর'
+                      : 'School Campus, Large Field, Faridpur'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Registration Closed Banner if applicable */}
+              {isGovernanceReady && !isGlobalRegistrationOpen(feeSettings) && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm shadow-2xs">
+                  <div className="flex items-center gap-2 font-bold mb-1 text-amber-800">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{globalClosedNotice.title}</span>
+                  </div>
+                  <p>{closedNotice}</p>
+                </div>
               )}
+
+              {/* Action Buttons */}
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-1">
+                {isGovernanceReady && isGlobalRegistrationOpen(feeSettings) && (
+                  <button
+                    onClick={() => onNavigate('register')}
+                    className="min-h-[48px] px-7 py-3.5 rounded-xl bg-[#0D2545] hover:bg-[#163661] text-white font-bold text-sm sm:text-base shadow-md hover:shadow-lg transition-all active:scale-[0.99] cursor-pointer flex items-center justify-center gap-2.5 group"
+                  >
+                    <span>{language === 'bn' ? 'নিবন্ধন করুন' : 'Register Now'}</span>
+                    <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                  </button>
+                )}
+
+                {isGovernanceReady && (
+                  <button
+                    onClick={() => onNavigate('donate')}
+                    className="min-h-[48px] px-7 py-3.5 rounded-xl bg-white/70 hover:bg-white text-[#0D2545] border-[1.5px] border-[#0D2545]/75 font-bold text-sm sm:text-base shadow-2xs hover:shadow-sm transition-all active:scale-[0.99] cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <span>{language === 'bn' ? 'অনুদান দিন' : 'Donate'}</span>
+                    {!isDonationOpen(feeSettings) && (
+                      <span className="ml-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-black uppercase">
+                        {language === 'bn' ? 'বন্ধ' : 'Closed'}
+                      </span>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Right Column: Framed Golden-Hour Campus Photograph */}
+            <div className="lg:col-span-7">
+              <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden shadow-[0_20px_50px_-12px_rgba(13,37,69,0.22)] border border-white/80 aspect-[16/10] bg-slate-200">
+                <img
+                  src="/assets/homepage/campus_golden_hour.jpg"
+                  alt={
+                    language === 'bn'
+                      ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর ক্যাম্পাস'
+                      : 'Police Lines School and College, Faridpur Campus'
+                  }
+                  className="w-full h-full object-cover select-none"
+                  fetchPriority="high"
+                  decoding="async"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -466,9 +467,9 @@ export const HomePage: React.FC<HomePageProps> = ({
         };
 
         return (
-          <div className="-mt-12 sm:-mt-16 relative z-25 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+          <div className="-mt-4 sm:-mt-8 relative z-25 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
             <div
-              className={`bg-white/95 backdrop-blur-xl rounded-3xl shadow-[0_12px_40px_-10px_rgba(2,132,199,0.14)] border border-[#E2EEF8] px-4 py-4 sm:px-6 sm:py-5 grid grid-cols-2 md:grid-cols-3 ${lgGridColsClass[visibleCards.length] || 'lg:grid-cols-6'} gap-2.5 sm:gap-3 lg:divide-x divide-[#E2EEF8] text-center`}
+              className={`bg-white/95 backdrop-blur-xl rounded-2xl sm:rounded-3xl shadow-[0_12px_40px_-10px_rgba(13,37,69,0.12)] border border-slate-200/80 px-4 py-4 sm:px-6 sm:py-5 grid grid-cols-2 md:grid-cols-3 ${lgGridColsClass[visibleCards.length] || 'lg:grid-cols-6'} gap-2.5 sm:gap-3 lg:divide-x divide-slate-200/80 text-center`}
             >
               {visibleCards.map((card) => (
                 <div
