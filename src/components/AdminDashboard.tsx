@@ -120,6 +120,7 @@ import {
   SupabaseLimitsSnapshot,
 } from '../services/supabaseLimitsService';
 import { StudentIdService } from '../services/studentIdStore';
+import { PayStationService } from '../services/paystation';
 import { EventStore } from '../services/eventStore';
 import { IdCardStore } from '../services/idCardStore';
 import { FinancialService } from '../services/financialService';
@@ -825,8 +826,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   }, []);
 
+  // Automatically reconcile any paid PayStation orders whose client redirect was interrupted
+  useEffect(() => {
+    if (!adminSession || isLoadingSession) return;
+    let active = true;
+    PayStationService.reconcileStalePendingOrders()
+      .then((res) => {
+        if (active && res.promoted > 0) {
+          fetchSupabaseRegistrationsForYear(selectedYear, true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [adminSession?.id, isLoadingSession]);
+
   // Explicit refresh from Supabase cloud database (e.g. when user clicks Refresh button)
   const refreshAll = async () => {
+    await PayStationService.reconcileStalePendingOrders().catch(() => ({ checked: 0, promoted: 0 }));
     await Promise.allSettled([
       fetchSupabaseRegistrationsForYear(selectedYear, true),
       EventStore.syncDistributionsWithSupabase(),

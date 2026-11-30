@@ -1304,11 +1304,24 @@ export class PayStationService {
 
   /**
    * Stale Pending Order Reconciliation Worker
-   * P0-3: rpc_reconcile_pending_orders & rpc_promote_pending_order_to_registration
-   * are restricted to service_role only. Client/anon callers must not invoke them.
+   * Invokes the `verify-payment` Edge Function (`reconcile-pending-orders`) so
+   * server-side `service_role` verifies any pending orders against PayStation
+   * and promotes paid transactions whose client redirect was interrupted.
    */
   static async reconcileStalePendingOrders(): Promise<{ checked: number; promoted: number }> {
-    console.warn('[PayStation] reconcileStalePendingOrders is restricted to server-side service_role workers post-P0-3.');
-    return { checked: 0, promoted: 0 };
+    try {
+      const { data, error } = await supabase.functions.invoke('verify-payment', {
+        body: { action: 'reconcile-pending-orders' },
+      });
+      if (error || !data?.success) {
+        return { checked: 0, promoted: 0 };
+      }
+      return {
+        checked: Number(data.checked || 0),
+        promoted: Number(data.promoted || 0),
+      };
+    } catch {
+      return { checked: 0, promoted: 0 };
+    }
   }
 }

@@ -562,6 +562,144 @@ serve(async (req) => {
     }
 
     // ────────────────────────────────────────────────────────────────────────
+    // 4b. ACTION: reconcile-pending-orders — Server-side recovery for paid
+    // orders whose client redirect was interrupted (e.g. user closed bKash tab)
+    // ────────────────────────────────────────────────────────────────────────
+    if (action === 'reconcile-pending-orders') {
+      if (!ALLOW_PAYMENT_FINALIZATION) {
+        return jsonResponse({
+          success: false,
+          error: 'PAYMENT_FINALIZATION_DISABLED',
+          message: 'Live payment finalization is currently disabled.',
+        }, 403, corsHeaders);
+      }
+
+      const supabaseUrl        = Deno.env.get('SUPABASE_URL');
+      const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      if (!supabaseUrl || !supabaseServiceKey) {
+        return jsonResponse({ success: false, error: 'DB_CONFIG_MISSING' }, 503, corsHeaders);
+      }
+
+      const sbAdmin = createClient(supabaseUrl, supabaseServiceKey);
+      const authHeader = req.headers.get('authorization') || '';
+      const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+      if (!bearerToken) {
+        return jsonResponse({ success: false, error: 'UNAUTHORIZED' }, 401, corsHeaders);
+      }
+
+      // Allow service_role key directly or an authenticated admin user
+      if (bearerToken !== supabaseServiceKey) {
+        const { data: userData, error: userErr } = await sbAdmin.auth.getUser(bearerToken);
+        if (userErr || !userData?.user) {
+          return jsonResponse({ success: false, error: 'UNAUTHORIZED' }, 401, corsHeaders);
+        }
+        const { data: adminRow } = await sbAdmin
+          .from('admin_users')
+          .select('role, is_active')
+          .eq('auth_user_id', userData.user.id)
+          .maybeSingle();
+        if (!adminRow || adminRow.is_active === false) {
+          return jsonResponse({ success: false, error: 'FORBIDDEN' }, 403, corsHeaders);
+        }
+      }
+
+      const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+      const { data: pendingRows, error: fetchErr } = await sbAdmin
+        .from('pending_orders')
+        .select('invoice_number, amount, currency, order_type, gateway_environment, fees')
+        .eq('status', 'pending')
+        .is('promoted_registration_id', null)
+        .gte('created_at', cutoffIso)
+        .order('created_at', { ascending: false })
+        .limit(30);
+
+      if (fetchErr) {
+        return jsonResponse({ success: false, error: fetchErr.message }, 500, corsHeaders);
+      }
+
+      let checked = 0;
+      let promoted = 0;
+      const results: Array<{ invoice_number: string; status: string; registration_id?: string }> = [];
+
+      for (const row of (pendingRows || [])) {
+        if (isCrossEnvironmentOrder(row.gateway_environment, PAYSTATION_ENV)) continue;
+        checked++;
+
+        try {
+          const formBody = new URLSearchParams();
+          formBody.append('invoice_number', String(row.invoice_number));
+          const statusRes = await fetch(`${PAYSTATION_BASE_URL}/transaction-status`, {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'merchantId': PAYSTATION_MERCHANT_ID! },
+            body: formBody,
+          });
+          const statusJson = await statusRes.json().catch(() => null);
+          const rawSt = String(statusJson?.data?.trx_status || '').toLowerCase().trim();
+          const trxId = String(statusJson?.data?.trx_id || '').trim();
+
+          if (!['success', 'successful'].includes(rawSt) || !trxId) {
+            continue;
+          }
+
+          const gwCheck = await verifyGatewayTransactionStatus(
+            trxId,
+            String(row.invoice_number),
+            row
+          );
+          if (!gwCheck.ok) continue;
+
+          const verifiedMethod = normalizeGatewayMethodForPersistence(gwCheck.method || 'paystation');
+          if (row.order_type === 'donation') {
+            const donAmt = resolveAuthoritativeDonationPrincipal({
+              gatewayAmount: gwCheck.amount!,
+              orderFees: row.fees,
+            });
+            const { data: donRes } = await sbAdmin.rpc('rpc_verify_donation', {
+              p_trx_id: gwCheck.trxId!,
+              p_method: verifiedMethod,
+              p_amount: donAmt,
+              p_donor_name: null,
+              p_donor_phone: null,
+              p_invoice_number: String(row.invoice_number),
+            });
+            if (donRes?.success !== false) {
+              promoted++;
+              results.push({ invoice_number: row.invoice_number, status: 'PROMOTED_DONATION' });
+            }
+          } else {
+            const sig = await generateHmacSha256Signature(
+              String(row.invoice_number),
+              gwCheck.trxId!,
+              gwCheck.amount!,
+              PAYMENT_SIGNING_SECRET!
+            );
+            const { data: rpcRes } = await sbAdmin.rpc('rpc_verify_payment', {
+              p_reg_id: String(row.invoice_number),
+              p_trx_id: gwCheck.trxId!,
+              p_method: verifiedMethod,
+              p_amount: gwCheck.amount!,
+              p_signature: sig,
+              p_verified_by: 'PAYSTATION_RECONCILER',
+              p_pending_data: { gatewayInvoiceNumber: String(row.invoice_number).trim() },
+            });
+            if (rpcRes && rpcRes.success !== false) {
+              promoted++;
+              results.push({
+                invoice_number: row.invoice_number,
+                status: 'PROMOTED',
+                registration_id: rpcRes.registration_id,
+              });
+            }
+          }
+        } catch (err) {
+          console.warn(`[reconcile-pending-orders] Error checking ${row.invoice_number}:`, err);
+        }
+      }
+
+      return jsonResponse({ success: true, checked, promoted, results }, 200, corsHeaders);
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
     // 5. ACTION: verify-payment (Client return redirect verification)
     // ────────────────────────────────────────────────────────────────────────
     const { registration_id, invoice_number, trx_id, payment_method } = body;
