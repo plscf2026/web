@@ -75,13 +75,41 @@ describe('Edge Function verify-payment IPN & reconciliation security', () => {
     assert.match(ipnSection, /ENVIRONMENT_MISMATCH/);
   });
 
-  it('gates reconcile-pending-orders behind ALLOW_PAYMENT_FINALIZATION and admin/service_role auth', () => {
+  it('gates reconcile-pending-orders behind ALLOW_PAYMENT_FINALIZATION and admin/service_role/cron auth with rate-limit pacing', () => {
     const recStart = edgeSrc.indexOf("if (action === 'reconcile-pending-orders')");
     assert.ok(recStart > 0, 'reconcile-pending-orders handler must exist');
-    const recSection = edgeSrc.slice(recStart, recStart + 2500);
+    const recSection = edgeSrc.slice(recStart, recStart + 4500);
     assert.match(recSection, /ALLOW_PAYMENT_FINALIZATION/);
+    assert.match(recSection, /RECONCILE_CRON_SECRET/);
+    assert.match(recSection, /x-reconcile-secret/);
     assert.match(recSection, /UNAUTHORIZED/);
     assert.match(recSection, /FORBIDDEN/);
+    assert.match(recSection, /\.limit\(15\)/);
+    assert.match(recSection, /minAgeIso/);
+    assert.doesNotMatch(recSection, /rpc_verify_donation/);
+  });
+});
+
+describe('SQL Migration 20270502000000_schedule_payment_reconciliation_cron', () => {
+  const cronPath = path.join(
+    ROOT,
+    'supabase/migrations/20270502000000_schedule_payment_reconciliation_cron.sql'
+  );
+  const cronSql = fs.readFileSync(cronPath, 'utf8');
+
+  it('schedules 2-minute reconciliation using Vault secrets and service_role-only grants', () => {
+    assert.match(cronSql, /'reconcile-pending-paystation-orders'/);
+    assert.match(cronSql, /'\*\/2 \* \* \* \*'/);
+    assert.match(cronSql, /vault\.decrypted_secrets/);
+    assert.match(
+      cronSql,
+      /REVOKE EXECUTE ON FUNCTION public\.rpc_trigger_payment_reconciliation\(\) FROM anon, authenticated, PUBLIC;/
+    );
+    assert.match(
+      cronSql,
+      /GRANT EXECUTE ON FUNCTION public\.rpc_trigger_payment_reconciliation\(\) TO service_role;/
+    );
+    assert.doesNotMatch(cronSql, /eyJ[A-Za-z0-9_-]{20,}/);
   });
 });
 

@@ -563,7 +563,7 @@ serve(async (req) => {
 
     // ────────────────────────────────────────────────────────────────────────
     // 4b. ACTION: reconcile-pending-orders — Server-side recovery for paid
-    // orders whose client redirect was interrupted (e.g. user closed bKash tab)
+    // orders whose client redirect & IPN were interrupted (runs via pg_cron / admin)
     // ────────────────────────────────────────────────────────────────────────
     if (action === 'reconcile-pending-orders') {
       if (!ALLOW_PAYMENT_FINALIZATION) {
@@ -583,35 +583,44 @@ serve(async (req) => {
       const sbAdmin = createClient(supabaseUrl, supabaseServiceKey);
       const authHeader = req.headers.get('authorization') || '';
       const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-      if (!bearerToken) {
-        return jsonResponse({ success: false, error: 'UNAUTHORIZED' }, 401, corsHeaders);
-      }
+      const cronSecret = Deno.env.get('RECONCILE_CRON_SECRET');
+      const providedCronSecret = (req.headers.get('x-reconcile-secret') || '').trim();
+      const isCronAuthorized = Boolean(cronSecret && providedCronSecret && providedCronSecret === cronSecret);
 
-      // Allow service_role key directly or an authenticated admin user
-      if (bearerToken !== supabaseServiceKey) {
-        const { data: userData, error: userErr } = await sbAdmin.auth.getUser(bearerToken);
-        if (userErr || !userData?.user) {
+      if (!isCronAuthorized) {
+        if (!bearerToken) {
           return jsonResponse({ success: false, error: 'UNAUTHORIZED' }, 401, corsHeaders);
         }
-        const { data: adminRow } = await sbAdmin
-          .from('admin_users')
-          .select('role, is_active')
-          .eq('auth_user_id', userData.user.id)
-          .maybeSingle();
-        if (!adminRow || adminRow.is_active === false) {
-          return jsonResponse({ success: false, error: 'FORBIDDEN' }, 403, corsHeaders);
+
+        // Allow service_role key directly or an authenticated admin user
+        if (bearerToken !== supabaseServiceKey) {
+          const { data: userData, error: userErr } = await sbAdmin.auth.getUser(bearerToken);
+          if (userErr || !userData?.user) {
+            return jsonResponse({ success: false, error: 'UNAUTHORIZED' }, 401, corsHeaders);
+          }
+          const { data: adminRow } = await sbAdmin
+            .from('admin_users')
+            .select('role, is_active')
+            .eq('auth_user_id', userData.user.id)
+            .maybeSingle();
+          if (!adminRow || adminRow.is_active === false) {
+            return jsonResponse({ success: false, error: 'FORBIDDEN' }, 403, corsHeaders);
+          }
         }
       }
 
       const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+      // Skip orders created < 45s ago to avoid racing active checkouts in progress
+      const minAgeIso = new Date(Date.now() - 45 * 1000).toISOString();
       const { data: pendingRows, error: fetchErr } = await sbAdmin
         .from('pending_orders')
         .select('invoice_number, amount, currency, order_type, gateway_environment, fees')
         .eq('status', 'pending')
         .is('promoted_registration_id', null)
         .gte('created_at', cutoffIso)
+        .lte('created_at', minAgeIso)
         .order('created_at', { ascending: false })
-        .limit(30);
+        .limit(15);
 
       if (fetchErr) {
         return jsonResponse({ success: false, error: fetchErr.message }, 500, corsHeaders);
@@ -623,6 +632,10 @@ serve(async (req) => {
 
       for (const row of (pendingRows || [])) {
         if (isCrossEnvironmentOrder(row.gateway_environment, PAYSTATION_ENV)) continue;
+        if (checked > 0) {
+          // Pace gateway status checks (150ms) to respect PayStation rate limits
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
         checked++;
 
         try {
@@ -649,47 +662,30 @@ serve(async (req) => {
           if (!gwCheck.ok) continue;
 
           const verifiedMethod = normalizeGatewayMethodForPersistence(gwCheck.method || 'paystation');
-          if (row.order_type === 'donation') {
-            const donAmt = resolveAuthoritativeDonationPrincipal({
-              gatewayAmount: gwCheck.amount!,
-              orderFees: row.fees,
+          const sig = await generateHmacSha256Signature(
+            String(row.invoice_number),
+            gwCheck.trxId!,
+            gwCheck.amount!,
+            PAYMENT_SIGNING_SECRET!
+          );
+          // rpc_verify_payment -> rpc_promote_pending_order_to_registration handles
+          // both 'registration' and 'donation' order types atomically & idempotently.
+          const { data: rpcRes } = await sbAdmin.rpc('rpc_verify_payment', {
+            p_reg_id: String(row.invoice_number),
+            p_trx_id: gwCheck.trxId!,
+            p_method: verifiedMethod,
+            p_amount: gwCheck.amount!,
+            p_signature: sig,
+            p_verified_by: 'PAYSTATION_RECONCILER',
+            p_pending_data: { gatewayInvoiceNumber: String(row.invoice_number).trim() },
+          });
+          if (rpcRes && rpcRes.success !== false) {
+            promoted++;
+            results.push({
+              invoice_number: row.invoice_number,
+              status: row.order_type === 'donation' ? 'PROMOTED_DONATION' : 'PROMOTED',
+              registration_id: rpcRes.registration_id || rpcRes.donation_id,
             });
-            const { data: donRes } = await sbAdmin.rpc('rpc_verify_donation', {
-              p_trx_id: gwCheck.trxId!,
-              p_method: verifiedMethod,
-              p_amount: donAmt,
-              p_donor_name: null,
-              p_donor_phone: null,
-              p_invoice_number: String(row.invoice_number),
-            });
-            if (donRes?.success !== false) {
-              promoted++;
-              results.push({ invoice_number: row.invoice_number, status: 'PROMOTED_DONATION' });
-            }
-          } else {
-            const sig = await generateHmacSha256Signature(
-              String(row.invoice_number),
-              gwCheck.trxId!,
-              gwCheck.amount!,
-              PAYMENT_SIGNING_SECRET!
-            );
-            const { data: rpcRes } = await sbAdmin.rpc('rpc_verify_payment', {
-              p_reg_id: String(row.invoice_number),
-              p_trx_id: gwCheck.trxId!,
-              p_method: verifiedMethod,
-              p_amount: gwCheck.amount!,
-              p_signature: sig,
-              p_verified_by: 'PAYSTATION_RECONCILER',
-              p_pending_data: { gatewayInvoiceNumber: String(row.invoice_number).trim() },
-            });
-            if (rpcRes && rpcRes.success !== false) {
-              promoted++;
-              results.push({
-                invoice_number: row.invoice_number,
-                status: 'PROMOTED',
-                registration_id: rpcRes.registration_id,
-              });
-            }
           }
         } catch (err) {
           console.warn(`[reconcile-pending-orders] Error checking ${row.invoice_number}:`, err);
