@@ -14,6 +14,7 @@ export interface GuardianBookingRecord {
   guardian_relation?: string | null;
   guardian_age?: string | null;
   photo_url?: string | null;
+  photo_storage_path?: string | null;
   qr_token?: string | null;
   registration_fee?: number | string | null;
   guardian_fee?: number | string | null;
@@ -60,18 +61,47 @@ export function resolveGuardianRelation(guardian: GuardianBookingRecord): string
   return rel || gRel || 'Guardian';
 }
 
+const SUPABASE_PUBLIC_STORAGE_URL = 'https://hnthoszbkhvygoowtvau.supabase.co/storage/v1/object/public/student-photos';
+
 /**
  * Resolve the guardian's photo URL, preferring `guardian.photo_url` and falling
  * back to the linked student's `parentPhotoUrl` when present.
+ * Supports public Supabase storage paths, full HTTPS URLs, and base64 data URIs.
  */
 export function resolveGuardianPhotoUrl(
   guardian: GuardianBookingRecord,
   student?: Pick<RegistrationRecord, 'parentPhotoUrl'> | null
 ): string {
+  const gStorage = typeof guardian?.photo_storage_path === 'string' ? guardian.photo_storage_path.trim().replace(/^\/+/, '') : '';
   const gUrl = typeof guardian?.photo_url === 'string' ? guardian.photo_url.trim() : '';
-  if (gUrl && !gUrl.includes('via.placeholder.com')) return gUrl;
+
+  if (gUrl && (gUrl.startsWith('http://') || gUrl.startsWith('https://') || gUrl.startsWith('data:image/'))) {
+    if (!gUrl.includes('via.placeholder.com')) return gUrl;
+  }
+  if (gStorage) {
+    return `${SUPABASE_PUBLIC_STORAGE_URL}/${gStorage}`;
+  }
+  if (gUrl && !gUrl.includes('via.placeholder.com')) {
+    const clean = gUrl.replace(/^\/+/, '');
+    return `${SUPABASE_PUBLIC_STORAGE_URL}/${clean}`;
+  }
+
   const fallbackUrl = typeof student?.parentPhotoUrl === 'string' ? student.parentPhotoUrl.trim() : '';
-  if (fallbackUrl && !fallbackUrl.includes('via.placeholder.com')) return fallbackUrl;
+  const fallbackStorage = typeof (student as any)?.parentPhotoStoragePath === 'string'
+    ? (student as any).parentPhotoStoragePath.trim().replace(/^\/+/, '')
+    : '';
+
+  if (fallbackUrl && (fallbackUrl.startsWith('http://') || fallbackUrl.startsWith('https://') || fallbackUrl.startsWith('data:image/'))) {
+    if (!fallbackUrl.includes('via.placeholder.com')) return fallbackUrl;
+  }
+  if (fallbackStorage) {
+    return `${SUPABASE_PUBLIC_STORAGE_URL}/${fallbackStorage}`;
+  }
+  if (fallbackUrl && !fallbackUrl.includes('via.placeholder.com')) {
+    const clean = fallbackUrl.replace(/^\/+/, '');
+    return `${SUPABASE_PUBLIC_STORAGE_URL}/${clean}`;
+  }
+
   return '';
 }
 

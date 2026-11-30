@@ -179,6 +179,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [searchMobile, setSearchMobile] = useState('');
   const [searchAttempted, setSearchAttempted] = useState(false);
   const [foundRegistration, setFoundRegistration] = useState<RegistrationRecord | null>(null);
+  const [foundRegistrations, setFoundRegistrations] = useState<RegistrationRecord[]>([]);
   const [foundDonation, setFoundDonation] = useState<DonationRecord | null>(null);
   const [selectedCardDonation, setSelectedCardDonation] = useState<DonationRecord | null>(null);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
@@ -188,6 +189,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     e.preventDefault();
     setSearchAttempted(true);
     setFoundRegistration(null);
+    setFoundRegistrations([]);
     setFoundDonation(null);
     setStatusLookupError('');
 
@@ -208,8 +210,14 @@ export const HomePage: React.FC<HomePageProps> = ({
       );
       if (result.type === 'donation' && result.donation) {
         setFoundDonation(result.donation);
+      } else if (result.registrations && result.registrations.length > 0) {
+        setFoundRegistrations(result.registrations);
+        if (result.registrations.length === 1) {
+          setFoundRegistration(result.registrations[0]);
+        }
       } else if (result.registration) {
         setFoundRegistration(result.registration);
+        setFoundRegistrations([result.registration]);
       } else if (result.donation) {
         setFoundDonation(result.donation);
       } else {
@@ -1006,8 +1014,113 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             )}
 
-            {/* RESULT CARD IF FOUND (STUDENT REGISTRATION) */}
-            {!isCheckingStatus && searchAttempted && foundRegistration && (
+            {/* MULTI-STUDENT / MULTI-ATTENDEE RESULT CARDS */}
+            {!isCheckingStatus && searchAttempted && foundRegistrations.length > 1 && (
+              <div className="space-y-4 animate-fade-in">
+                <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <Users className="w-5 h-5 text-sky-600 shrink-0" />
+                    <div>
+                      <h4 className="font-bold text-xs sm:text-sm text-sky-950">
+                        {language === 'bn'
+                          ? `একাধিক নিবন্ধন পাওয়া গেছে (${foundRegistrations.length} জন)`
+                          : `Multiple Registrations Found (${foundRegistrations.length})`}
+                      </h4>
+                      <p className="text-[11px] sm:text-xs text-sky-700">
+                        {language === 'bn'
+                          ? 'এই মোবাইল নম্বরে নিবন্ধিত সকল শিক্ষার্থী ও অভিভাবক নিচে দেওয়া হলো। টিকিট দেখতে বা প্রিন্ট করতে নির্বাচন করুন:'
+                          : 'All students and parents registered with this mobile number are listed below. Click to view or print ticket:'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="font-bold font-mono text-xs bg-white px-2.5 py-1 rounded-full border border-sky-300 text-sky-800 shrink-0">
+                    {foundRegistrations.length}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3">
+                  {foundRegistrations.map((record) => (
+                    <div
+                      key={record.id}
+                      className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#E2EEF8]/70 to-white border-2 border-[#0284C7] shadow-sm hover:shadow-md transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+                        {record.photoUrl ? (
+                          <img
+                            src={record.photoUrl}
+                            alt={record.fullName}
+                            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border-2 border-white shadow-sm shrink-0"
+                          />
+                        ) : (
+                          <div
+                            aria-label={record.fullName}
+                            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl border-2 border-white shadow-sm bg-[#0284C7]/15 text-[#0284C7] font-black text-lg sm:text-xl flex items-center justify-center uppercase shrink-0"
+                          >
+                            {(record.fullName || 'S').trim().charAt(0)}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-[#0284C7] text-white">
+                              {record.id}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase text-[#0284C7] bg-[#E2EEF8] px-2 py-0.5 rounded-full border border-[#0284C7]/30">
+                              {record.participantType === 'guardian'
+                                ? (language === 'bn' ? 'অভিভাবক পাস' : 'Parent Pass')
+                                : `${record.category} Student`}
+                            </span>
+                          </div>
+
+                          <h4 className="font-extrabold text-[#0F172A] text-sm sm:text-base mt-1 truncate">
+                            {record.fullName} {record.fullNameBn ? `(${record.fullNameBn})` : ''}
+                          </h4>
+
+                          <div className="text-[11px] sm:text-xs text-slate-600 mt-0.5 flex flex-wrap gap-2">
+                            <span>
+                              {record.participantType === 'guardian'
+                                ? (record.parentRelation || 'Guardian')
+                                : (record.batchName || (record.passingYear ? `SSC ${record.passingYear}` : 'Student'))}
+                            </span>
+                            {record.tShirtSize && (
+                              <>
+                                <span>•</span>
+                                <span>{t.statusTShirtLabel} <strong className="text-[#0F172A]">{record.tShirtSize}</strong></span>
+                              </>
+                            )}
+                            <span>•</span>
+                            <span>
+                              {t.statusPaymentStatusLabel}{' '}
+                              <strong className="text-[#0284C7] uppercase">
+                                {record.paymentStatus} (৳{record.totalPaid})
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="w-full sm:w-auto pt-1 sm:pt-0 shrink-0">
+                        <button
+                          onClick={() => {
+                            if (onSelectTicket) {
+                              onSelectTicket(record);
+                            } else {
+                              onNavigate('find-ticket');
+                            }
+                          }}
+                          className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold text-xs sm:text-sm shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+                        >
+                          <QrCode className="w-4 h-4" />
+                          <span>{t.btnOpenTicketDirect}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* RESULT CARD IF FOUND (SINGLE STUDENT REGISTRATION) */}
+            {!isCheckingStatus && searchAttempted && foundRegistrations.length <= 1 && foundRegistration && (
               <div className="p-5 rounded-2xl bg-gradient-to-br from-[#E2EEF8]/70 to-white border-2 border-[#0284C7] shadow-md animate-fade-in">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-4">
@@ -1030,6 +1143,11 @@ export const HomePage: React.FC<HomePageProps> = ({
                         <span className="px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase bg-[#0284C7] text-white">
                           {foundRegistration.id}
                         </span>
+                        <span className="text-[10px] font-bold uppercase text-[#0284C7] bg-[#E2EEF8] px-2.5 py-0.5 rounded-full border border-[#0284C7]/30">
+                          {foundRegistration.participantType === 'guardian'
+                            ? (language === 'bn' ? 'অভিভাবক পাস' : 'Parent Pass')
+                            : `${foundRegistration.category} Student`}
+                        </span>
                         <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
                           <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
                           {t.statusFoundTitle}
@@ -1041,7 +1159,11 @@ export const HomePage: React.FC<HomePageProps> = ({
                       </h4>
 
                       <div className="text-xs text-slate-600 mt-1 flex flex-wrap gap-2">
-                        <span>{foundRegistration.batchName}</span>
+                        <span>
+                          {foundRegistration.participantType === 'guardian'
+                            ? (foundRegistration.parentRelation || 'Guardian')
+                            : foundRegistration.batchName}
+                        </span>
                         <span>•</span>
                         <span>{t.statusTShirtLabel} <strong className="text-[#0F172A]">{foundRegistration.tShirtSize}</strong></span>
                         <span>•</span>

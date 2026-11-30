@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, AlertCircle, ArrowRight, Award, CheckCircle2 } from 'lucide-react';
+import { Search, AlertCircle, ArrowRight, Award, CheckCircle2, Users } from 'lucide-react';
 import { RegistrationRecord, DonationRecord, Language } from '../types';
 import { translations } from '../i18n/translations';
 import { SupabaseService, isDevTestBypassAllowed } from '../services/supabase';
@@ -26,6 +26,7 @@ export const TicketLookupModal: React.FC<TicketLookupModalProps> = ({
   const [searchError, setSearchError] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [matchedRecord, setMatchedRecord] = useState<RegistrationRecord | null>(null);
+  const [matchedRecords, setMatchedRecords] = useState<RegistrationRecord[]>([]);
   const [matchedDonation, setMatchedDonation] = useState<DonationRecord | null>(null);
   const [showThankYouModal, setShowThankYouModal] = useState(false);
 
@@ -33,6 +34,7 @@ export const TicketLookupModal: React.FC<TicketLookupModalProps> = ({
     e.preventDefault();
     setSearchError('');
     setMatchedRecord(null);
+    setMatchedRecords([]);
     setMatchedDonation(null);
 
     if (!registrationId.trim() && !mobileNumber.trim()) {
@@ -52,8 +54,14 @@ export const TicketLookupModal: React.FC<TicketLookupModalProps> = ({
       );
       if (result.type === 'donation' && result.donation) {
         setMatchedDonation(result.donation);
+      } else if (result.registrations && result.registrations.length > 0) {
+        setMatchedRecords(result.registrations);
+        if (result.registrations.length === 1) {
+          setMatchedRecord(result.registrations[0]);
+        }
       } else if (result.registration) {
         setMatchedRecord(result.registration);
+        setMatchedRecords([result.registration]);
       } else if (result.donation) {
         setMatchedDonation(result.donation);
       } else {
@@ -173,8 +181,92 @@ export const TicketLookupModal: React.FC<TicketLookupModalProps> = ({
           </button>
         </form>
 
-        {/* Found Student Result Card */}
-        {matchedRecord && (
+        {/* Multi-Attendee Result List (When multiple students or parents share mobile) */}
+        {matchedRecords.length > 1 && (
+          <div className="space-y-4 animate-in fade-in">
+            <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Users className="w-5 h-5 text-sky-600 shrink-0" />
+                <div>
+                  <h3 className="font-extrabold text-sm text-sky-950">
+                    {isBangla
+                      ? `একাধিক নিবন্ধন পাওয়া গেছে (${matchedRecords.length} জন)`
+                      : `Multiple Registrations Found (${matchedRecords.length})`}
+                  </h3>
+                  <p className="text-xs text-sky-700">
+                    {isBangla
+                      ? 'এই মোবাইল নম্বরে নিবন্ধিত সকল শিক্ষার্থী ও অভিভাবক নিচে দেওয়া হলো। টিকিট দেখতে বা প্রিন্ট করতে যেকোনো একটি নির্বাচন করুন:'
+                      : 'All attendees registered under this mobile number are listed below. Click to view or print ticket:'}
+                  </p>
+                </div>
+              </div>
+              <span className="font-bold font-mono text-xs bg-white px-2.5 py-1 rounded-full border border-sky-300 text-sky-800 shrink-0">
+                {matchedRecords.length}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {matchedRecords.map((record) => (
+                <div
+                  key={record.id}
+                  className="p-5 rounded-2xl bg-[#E2EEF8]/40 border-2 border-[#0284C7] shadow-sm hover:shadow-md transition-all space-y-4"
+                >
+                  <div className="flex items-center gap-4">
+                    {record.photoUrl ? (
+                      <img
+                        src={record.photoUrl}
+                        alt={record.fullName}
+                        className="w-16 h-16 rounded-xl object-cover border-2 border-[#0284C7] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-xl bg-[#E2EEF8] text-[#0284C7] border-2 border-[#0284C7] flex items-center justify-center font-black text-xl shrink-0">
+                        {(record.fullName || 'S').charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[10px] font-bold uppercase text-[#0284C7] bg-[#E2EEF8] px-2.5 py-0.5 rounded-full border border-[#0284C7]/30">
+                          {record.participantType === 'guardian'
+                            ? (isBangla ? 'অভিভাবক পাস' : 'Parent Pass')
+                            : `${record.category} Student`}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-slate-700">
+                          {record.id}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold text-slate-900 mt-1 truncate">
+                        {record.fullName} {record.fullNameBn ? `(${record.fullNameBn})` : ''}
+                      </h3>
+                      <span className="text-xs text-slate-600 block">
+                        {record.participantType === 'guardian'
+                          ? (record.parentRelation || 'Guardian')
+                          : (record.batchName || (record.passingYear ? `SSC ${record.passingYear}` : 'Student'))}
+                        {record.tShirtSize ? ` • T-Shirt: ${record.tShirtSize}` : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#E2EEF8] flex justify-between items-center text-xs">
+                    <span className="text-[#0F172A] font-semibold">
+                      Status: {record.paymentStatus.toUpperCase()} (৳{record.totalPaid})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectRegistration(record)}
+                      className="px-4 py-2 bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold rounded-full shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span>{isBangla ? 'টিকিট দেখুন ও প্রিন্ট' : 'View & Print Ticket'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Found Single Student Result Card */}
+        {matchedRecords.length <= 1 && matchedRecord && (
           <div className="p-5 rounded-2xl bg-[#E2EEF8]/40 border-2 border-[#0284C7] shadow-md space-y-4 animate-in fade-in">
             <div className="flex items-center gap-4">
               {matchedRecord.photoUrl ? (
@@ -190,13 +282,15 @@ export const TicketLookupModal: React.FC<TicketLookupModalProps> = ({
               )}
               <div>
                 <span className="text-[10px] font-bold uppercase text-[#0284C7] bg-[#E2EEF8] px-2.5 py-0.5 rounded-full border border-[#0284C7]/30">
-                  {matchedRecord.category} Student
+                  {matchedRecord.participantType === 'guardian'
+                    ? (isBangla ? 'অভিভাবক পাস' : 'Parent Pass')
+                    : `${matchedRecord.category} Student`}
                 </span>
                 <h3 className="text-base font-bold text-slate-900 mt-1">
                   {matchedRecord.fullName}
                 </h3>
                 <span className="font-mono text-xs text-slate-600 block">
-                  {matchedRecord.id} • {matchedRecord.batchName}
+                  {matchedRecord.id} • {matchedRecord.participantType === 'guardian' ? (matchedRecord.parentRelation || 'Guardian') : matchedRecord.batchName}
                 </span>
               </div>
             </div>
@@ -210,7 +304,7 @@ export const TicketLookupModal: React.FC<TicketLookupModalProps> = ({
                 onClick={() => onSelectRegistration(matchedRecord)}
                 className="px-4 py-2 bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold rounded-full shadow-xs transition-colors cursor-pointer"
               >
-                View & Print Ticket
+                {isBangla ? 'টিকিট দেখুন ও প্রিন্ট' : 'View & Print Ticket'}
               </button>
             </div>
           </div>

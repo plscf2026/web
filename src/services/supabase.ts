@@ -959,7 +959,7 @@ export const SupabaseService = {
         const { data, error } = await supabase
           .from('guardian_registrations_2027')
           .select(
-            'id, registration_id, student_registration_id, event_id, year, guardian_name, guardian_name_bn, mobile_number, guardian_phone, relation, guardian_relation, guardian_age, photo_url, qr_token, registration_fee, guardian_fee, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, gateway_invoice_number, is_checked_in, gate_status, registered_at'
+            'id, registration_id, student_registration_id, event_id, year, guardian_name, guardian_name_bn, mobile_number, guardian_phone, relation, guardian_relation, guardian_age, photo_url, photo_storage_path, qr_token, registration_fee, guardian_fee, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, gateway_invoice_number, is_checked_in, gate_status, registered_at'
           )
           .eq('year', year)
           .order('registered_at', { ascending: false });
@@ -1423,7 +1423,13 @@ export const SupabaseService = {
     registrationId?: string,
     mobileNumber?: string,
     year: number = 2027
-  ): Promise<{ registration?: RegistrationRecord; donation?: DonationRecord; type?: 'registration' | 'donation'; error?: string }> {
+  ): Promise<{
+    registration?: RegistrationRecord;
+    registrations?: RegistrationRecord[];
+    donation?: DonationRecord;
+    type?: 'registration' | 'donation';
+    error?: string;
+  }> {
     const cleanId = (registrationId || '').trim();
     const cleanMobile = (mobileNumber || '').trim();
 
@@ -1459,7 +1465,8 @@ export const SupabaseService = {
             return { type: 'donation', donation: fromDonationDbRow(data.donation) };
           }
           if (data.ticket) {
-            return { type: 'registration', registration: fromRegistrationDbRow(data.ticket) };
+            const mapped = fromRegistrationDbRow(data.ticket);
+            return { type: 'registration', registration: mapped, registrations: [mapped] };
           }
         }
         // Fail closed cleanly if rate limited (HTTP 429) without bypassing to un-rate-limited RPC
@@ -1483,42 +1490,54 @@ export const SupabaseService = {
         if (data.type === 'donation' && data.donation) {
           return { type: 'donation', donation: fromDonationDbRow(data.donation) };
         }
-        if (data.student || data.ticket || (data.type === 'guardian' && data.guardian)) {
-          const sourceRow = data.student || data.ticket || {
-            ...data.guardian,
-            full_name: data.guardian.guardian_name || data.guardian.full_name,
-            participant_type: 'guardian',
-            has_parent: true,
-            parent_name: data.guardian.guardian_name,
-            parent_relation: data.guardian.guardian_relation,
-            parent_photo_url: data.guardian.photo_url,
-            parent_photo_storage_path: data.guardian.photo_storage_path,
-            guardian_registration_id: data.guardian.id,
-            guardian_qr_token: data.guardian.qr_token,
+        if (data.student || data.ticket || (data.type === 'guardian' && data.guardian) || (Array.isArray(data.tickets) && data.tickets.length > 0)) {
+          const rawTickets: any[] = Array.isArray(data.tickets) && data.tickets.length > 0
+            ? data.tickets
+            : [data.student || data.ticket || data.guardian];
+
+          const mappedRegistrations: RegistrationRecord[] = rawTickets.map((row) => {
+            const sourceRow = row.id ? row : {
+              ...row,
+              full_name: row.guardian_name || row.full_name,
+              participant_type: 'guardian',
+              has_parent: true,
+              parent_name: row.guardian_name,
+              parent_relation: row.guardian_relation,
+              parent_photo_url: row.photo_url,
+              parent_photo_storage_path: row.photo_storage_path,
+              guardian_registration_id: row.id,
+              guardian_qr_token: row.qr_token,
+            };
+            const reg = fromRegistrationDbRow(sourceRow);
+            if (row.participant_type === 'guardian' || (!row.category && row.guardian_name)) {
+              reg.participantType = 'guardian';
+            }
+            if (data.guardian && reg.id === (data.ticket?.id || data.student?.id)) {
+              reg.hasParent = true;
+              reg.guardianRegistrationId = data.guardian.id || reg.guardianRegistrationId;
+              reg.guardianQrToken = data.guardian.qr_token || reg.guardianQrToken;
+              reg.parentName = data.guardian.guardian_name || reg.parentName;
+              reg.parentRelation = data.guardian.guardian_relation || reg.parentRelation;
+              reg.parentPhone = data.guardian.guardian_phone || data.guardian.mobile_number || reg.parentPhone;
+              const resolvedGuardPhoto = resolveStudentPhotoUrl(
+                data.guardian.photo_url,
+                data.guardian.photo_storage_path
+              );
+              if (resolvedGuardPhoto) {
+                reg.parentPhotoUrl = resolvedGuardPhoto;
+              }
+              if (data.guardian.photo_storage_path) {
+                reg.parentPhotoStoragePath = data.guardian.photo_storage_path;
+              }
+            }
+            return reg;
+          });
+
+          return {
+            type: 'registration',
+            registration: mappedRegistrations[0],
+            registrations: mappedRegistrations,
           };
-          const reg = fromRegistrationDbRow(sourceRow);
-          if (data.guardian) {
-            reg.hasParent = true;
-            reg.guardianRegistrationId = data.guardian.id || reg.guardianRegistrationId;
-            reg.guardianQrToken = data.guardian.qr_token || reg.guardianQrToken;
-            reg.parentName = data.guardian.guardian_name || reg.parentName;
-            reg.parentRelation = data.guardian.guardian_relation || reg.parentRelation;
-            reg.parentPhone = data.guardian.guardian_phone || data.guardian.mobile_number || reg.parentPhone;
-            const resolvedGuardPhoto = resolveStudentPhotoUrl(
-              data.guardian.photo_url,
-              data.guardian.photo_storage_path
-            );
-            if (resolvedGuardPhoto) {
-              reg.parentPhotoUrl = resolvedGuardPhoto;
-            }
-            if (data.guardian.photo_storage_path) {
-              reg.parentPhotoStoragePath = data.guardian.photo_storage_path;
-            }
-          }
-          if (data.type === 'guardian') {
-            reg.participantType = 'guardian';
-          }
-          return { type: 'registration', registration: reg };
         }
       }
     } catch (rpcErr) {
@@ -1536,19 +1555,22 @@ export const SupabaseService = {
       const rawRegs = typeof localStorage !== 'undefined' ? localStorage.getItem('plscf_reunion_registrations_v2') : null;
       if (rawRegs) {
         const localList: RegistrationRecord[] = JSON.parse(rawRegs);
-        const match = localList.find((r) => {
+        const matches = localList.filter((r) => {
           const matchId = cleanId && (
             r.id.toLowerCase() === cleanId.toLowerCase() ||
             (r.qrToken && r.qrToken.toLowerCase() === cleanId.toLowerCase())
           );
-          const matchMob = cleanMobile && r.mobileNumber?.includes(cleanMobile);
+          const matchMob = cleanMobile && (
+            (r.mobileNumber && r.mobileNumber.replace(/\D/g, '').endsWith(cleanMobile.replace(/\D/g, '').slice(-10))) ||
+            (r.parentPhone && r.parentPhone.replace(/\D/g, '').endsWith(cleanMobile.replace(/\D/g, '').slice(-10)))
+          );
           if (cleanId && cleanMobile) return matchId && matchMob;
           if (cleanId) return matchId;
           if (cleanMobile) return matchMob;
           return false;
         });
-        if (match) {
-          return { type: 'registration', registration: match };
+        if (matches.length > 0) {
+          return { type: 'registration', registration: matches[0], registrations: matches };
         }
       }
     } catch { }
