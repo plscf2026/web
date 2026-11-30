@@ -241,3 +241,4 @@ GRANT EXECUTE ON FUNCTION public.rpc_handle_paystation_ipn(TEXT, TEXT, NUMERIC, 
   TO service_role;
 
 COMMIT;
+
