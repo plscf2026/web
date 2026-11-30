@@ -707,14 +707,8 @@ export class StudentIdService {
       };
     }
 
-    // 1. Check local cache first
-    const list = this.getAllStudentIds();
-    const localMatch = list.find((r) => r.studentId.trim().toUpperCase() === cleanId);
-    if (localMatch) {
-      return verifyStudentIdAgainstRecords(cleanId, list);
-    }
-
-    // 2. Scoped Supabase SECURITY DEFINER RPC (zero PII: never queries raw current_student_ids table as anon)
+    // 1. Authoritative Supabase SECURITY DEFINER RPC check first so stale local seed IDs never shadow cloud state
+    let hadRpcError = false;
     try {
       const { data, error } = await supabase.rpc('rpc_verify_student_id', {
         p_student_id: cleanId,
@@ -759,17 +753,28 @@ export class StudentIdService {
             },
           };
         }
-      } else if (error) {
         return {
           success: false,
           status: 'NOT_FOUND',
-          isNetworkError: true,
-          messageEn: 'Unable to reach verification server. Please check your connection and try again.',
-          messageBn: 'যাচাইকরণ সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+          messageEn: 'Student ID Not Found. Please check your ID or contact the Help Desk.',
+          messageBn: 'স্টুডেন্ট আইডি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে আপনার আইডি যাচাই করুন অথবা হেল্পডেস্কে যোগাযোগ করুন।',
         };
+      } else if (error) {
+        hadRpcError = true;
       }
     } catch (e) {
+      hadRpcError = true;
       console.warn('[StudentIdService] rpc_verify_student_id notice:', e);
+    }
+
+    // 2. Fallback to local cache ONLY when cloud verification RPC is unreachable / offline
+    if (hadRpcError) {
+      const list = this.getAllStudentIds();
+      const localMatch = list.find((r) => r.studentId.trim().toUpperCase() === cleanId);
+      if (localMatch) {
+        return verifyStudentIdAgainstRecords(cleanId, list);
+      }
+
       return {
         success: false,
         status: 'NOT_FOUND',

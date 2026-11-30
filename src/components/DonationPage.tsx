@@ -86,6 +86,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
   const [pendingPayment, setPendingPayment] = useState<{
     invoiceNumber: string;
     amount: number;
+    netAmount?: number;
     paymentUrl?: string;
     donorName?: string;
     mobileNumber?: string;
@@ -178,13 +179,45 @@ export const DonationPage: React.FC<DonationPageProps> = ({
     };
   }, []);
 
-  // 3. Auto-handle return from PayStation gateway callback
+  // 3. Auto-handle return from PayStation gateway callback (supports both same-browser and cross-browser returns)
   useEffect(() => {
+    const resolvePrincipalNetAmount = (pendingObj: any, fallbackGross: number): number => {
+      const explicitNet = Number(pendingObj?.netDonationAmount ?? pendingObj?.netAmount);
+      if (Number.isFinite(explicitNet) && explicitNet > 0) return explicitNet;
+      if (Number.isFinite(fallbackGross) && fallbackGross > 0) {
+        return Math.round((fallbackGross / 1.02) * 100) / 100;
+      }
+      return 0;
+    };
+
     const handleReturnCallback = async () => {
       if (typeof window === 'undefined') return;
       const params = new URLSearchParams(window.location.search);
       const invoice = params.get('invoice') || params.get('invoice_number') || sessionStorage.getItem('plscf_returned_donation_invoice');
-      const isReturn = params.get('payment_return') === '1' || Boolean(invoice);
+      const returnedTrxId = (
+        params.get('trx_id') ||
+        params.get('trxId') ||
+        sessionStorage.getItem('plscf_returned_donation_trx_id') ||
+        ''
+      ).trim();
+      const returnedStatus = (
+        params.get('status') ||
+        params.get('trx_status') ||
+        sessionStorage.getItem('plscf_returned_donation_status') ||
+        ''
+      ).toLowerCase();
+      const returnedError = (
+        params.get('message') ||
+        params.get('error') ||
+        params.get('reason') ||
+        sessionStorage.getItem('plscf_returned_donation_error') ||
+        ''
+      ).trim();
+
+      const isReturn =
+        params.get('payment_return') === '1' ||
+        Boolean(invoice) ||
+        Boolean(sessionStorage.getItem('plscf_returned_donation_status'));
 
       const pendingRaw = sessionStorage.getItem('plscf_pending_donation') || localStorage.getItem('plscf_pending_donation');
       const pendingSession = PayStationService.getPendingSession();
@@ -193,48 +226,111 @@ export const DonationPage: React.FC<DonationPageProps> = ({
         : (pendingSession && pendingSession.type === 'donation' && pendingSession.donationData
           ? pendingSession.donationData
           : null);
-      if (!isReturn || !pending) return;
+      if (!isReturn) return;
 
+      const activeInvoice = invoice || pending?.invoiceNumber || '';
       try {
-        const activeInvoice = invoice || pending.invoiceNumber;
-        if (!activeInvoice) return;
-
-        setIsProcessing(true);
-        // Clean URL to prevent re-verification loop
-        const cleanUrl = window.location.pathname;
-        window.history.replaceState({}, '', cleanUrl);
+        // Clean URL & transient return hints to prevent re-verification loops on refresh
+        if (window.location.search) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
         sessionStorage.removeItem('plscf_returned_donation_invoice');
+        sessionStorage.removeItem('plscf_returned_donation_trx_id');
+        sessionStorage.removeItem('plscf_returned_donation_status');
+        sessionStorage.removeItem('plscf_returned_donation_error');
 
-        const verifyRes = await PayStationService.verifyReturnedPayment(activeInvoice, pending.amount);
-        if (verifyRes.verified && verifyRes.result) {
-          const donation = await PayStationService.completeDonationAfterPayment(
-            {
-              donorName: pending.donorName,
-              mobileNumber: pending.mobileNumber,
-              email: pending.email,
-              amount: pending.amount,
-              purpose: pending.purpose,
-            },
-            verifyRes.result
+        if (returnedStatus.includes('fail') || returnedStatus.includes('cancel')) {
+          setErrorMessage(
+            returnedError
+              ? (isBangla
+                  ? `PayStation গেটওয়েতে অনুদান সম্পন্ন হয়নি (${returnedError})। অনুগ্রহ করে আবার চেষ্টা করুন।`
+                  : `Donation was not completed on PayStation (${returnedError}). Please try again.`)
+              : (isBangla
+                  ? 'PayStation গেটওয়েতে অনুদান সম্পন্ন হয়নি বা বাতিল হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+                  : 'Donation payment was cancelled or failed on PayStation. Please try again.')
           );
-          setCompletedDonation(donation);
+          return;
+        }
+
+        if (!activeInvoice) return;
+        setIsProcessing(true);
+
+        if (pending) {
+          const verifyRes = await PayStationService.verifyReturnedPayment(activeInvoice, pending.amount);
+          if (verifyRes.verified && verifyRes.result) {
+            const principalNet = resolvePrincipalNetAmount(pending, verifyRes.result.amount || pending.amount);
+            const donation = await PayStationService.completeDonationAfterPayment(
+              {
+                donorName: pending.donorName,
+                mobileNumber: pending.mobileNumber,
+                email: pending.email,
+                amount: principalNet,
+                purpose: pending.purpose,
+              },
+              verifyRes.result
+            );
+            setCompletedDonation(donation);
+            setCommunityState((prev) => ({
+              donationsList: AppStore.getDonations(),
+              authoritativeTotalRaised:
+                typeof prev.authoritativeTotalRaised === 'number'
+                  ? prev.authoritativeTotalRaised + (Number(donation.amount) || principalNet)
+                  : prev.authoritativeTotalRaised,
+              authoritativeDonorCount:
+                typeof prev.authoritativeDonorCount === 'number'
+                  ? prev.authoritativeDonorCount + 1
+                  : prev.authoritativeDonorCount,
+            }));
+            sessionStorage.removeItem('plscf_pending_donation');
+            localStorage.removeItem('plscf_pending_donation');
+            PayStationService.clearPendingSession();
+            setPendingPayment(null);
+          } else {
+            setErrorMessage(verifyRes.error || (isBangla ? 'পেমেন্ট এখনও সম্পন্ন হয়নি।' : 'Payment verification could not be completed.'));
+          }
+          return;
+        }
+
+        // Cross-browser / in-app browser return without local pendingSession
+        const rec = await PayStationService.recoverOrderByInvoice(activeInvoice, returnedTrxId);
+        if (rec.recovered) {
+          const lookupKey = rec.donationId || rec.registrationId || activeInvoice;
+          const donLookup = await SupabaseService.lookupDonation(lookupKey, '');
+          const year = AppStore.getActiveEventYear() || 2027;
+          const recoveredPrincipal = rec.amount ? Math.round((rec.amount / 1.02) * 100) / 100 : 0;
+          const resolvedDonation: DonationRecord = donLookup.donation || {
+            id: rec.donationId || rec.registrationId || `DON-${year}-${activeInvoice.slice(-4)}`,
+            token: rec.qrToken,
+            qrToken: rec.qrToken,
+            donorName: isBangla ? 'সম্মানিত পৃষ্ঠপোষক' : 'Honored Patron',
+            mobileNumber: '',
+            email: '',
+            amount: recoveredPrincipal,
+            purpose: defaultCauseTitle,
+            paymentMethod: rec.method || 'paystation',
+            gatewayInvoiceNumber: activeInvoice,
+            gatewayProvider: 'PAYSTATION',
+            transactionId: rec.transactionId || returnedTrxId || '',
+            date: new Date().toISOString().split('T')[0],
+            paymentStatus: 'paid',
+            year,
+          };
+          AppStore.addDonation(resolvedDonation, year, { skipCloudSync: true });
+          setCompletedDonation(resolvedDonation);
           setCommunityState((prev) => ({
             donationsList: AppStore.getDonations(),
             authoritativeTotalRaised:
               typeof prev.authoritativeTotalRaised === 'number'
-                ? prev.authoritativeTotalRaised + (Number(donation.amount) || pending.amount)
+                ? prev.authoritativeTotalRaised + (Number(resolvedDonation.amount) || 0)
                 : prev.authoritativeTotalRaised,
             authoritativeDonorCount:
               typeof prev.authoritativeDonorCount === 'number'
                 ? prev.authoritativeDonorCount + 1
                 : prev.authoritativeDonorCount,
           }));
-          sessionStorage.removeItem('plscf_pending_donation');
-          localStorage.removeItem('plscf_pending_donation');
-          PayStationService.clearPendingSession();
           setPendingPayment(null);
         } else {
-          setErrorMessage(verifyRes.error || (isBangla ? 'পেমেন্ট এখনও সম্পন্ন হয়নি।' : 'Payment verification could not be completed.'));
+          setErrorMessage(rec.error || (isBangla ? 'পেমেন্ট এখনও সম্পন্ন হয়নি।' : 'Payment verification could not be completed.'));
         }
       } catch (err) {
         console.warn('Error handling donation return callback:', err);
@@ -263,9 +359,11 @@ export const DonationPage: React.FC<DonationPageProps> = ({
         );
         if (verifyRes.verified && verifyRes.result) {
           clearInterval(interval);
-          const pendingRaw = sessionStorage.getItem('plscf_pending_donation');
+          const pendingRaw = sessionStorage.getItem('plscf_pending_donation') || localStorage.getItem('plscf_pending_donation');
           const pending = pendingRaw ? JSON.parse(pendingRaw) : null;
-          const principalAmt = pending?.amount || pendingPayment.amount;
+          const principalAmt =
+            Number(pending?.netDonationAmount ?? pending?.netAmount ?? pendingPayment.netAmount) ||
+            Math.round(((verifyRes.result.amount || pendingPayment.amount) / 1.02) * 100) / 100;
           const donation = await PayStationService.completeDonationAfterPayment(
             {
               donorName: pending?.donorName || pendingPayment.donorName || 'Honored Patron',
@@ -331,9 +429,11 @@ export const DonationPage: React.FC<DonationPageProps> = ({
         pendingPayment.amount
       );
       if (verifyRes.verified && verifyRes.result) {
-        const pendingRaw = sessionStorage.getItem('plscf_pending_donation');
+        const pendingRaw = sessionStorage.getItem('plscf_pending_donation') || localStorage.getItem('plscf_pending_donation');
         const pending = pendingRaw ? JSON.parse(pendingRaw) : null;
-        const principalAmt = pending?.amount || pendingPayment.amount;
+        const principalAmt =
+          Number(pending?.netDonationAmount ?? pending?.netAmount ?? pendingPayment.netAmount) ||
+          Math.round(((verifyRes.result.amount || pendingPayment.amount) / 1.02) * 100) / 100;
         const donation = await PayStationService.completeDonationAfterPayment(
           {
             donorName: pending?.donorName || pendingPayment.donorName || donorName || 'Honored Patron',
@@ -517,6 +617,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
       setPendingPayment({
         invoiceNumber,
         amount: donationTotalPayable,
+        netAmount: effectiveAmount,
         paymentUrl: checkoutUrl,
         donorName: finalDonorName,
         mobileNumber: normalizedMobile,

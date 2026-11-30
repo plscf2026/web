@@ -231,13 +231,23 @@ serve(async (req) => {
       );
     }
 
-    // Fallback: Direct Guardian lookup by Guardian ID + Guardian Mobile
-    const { data: guardianDirect } = await supabase
+    // Fallback: Direct Guardian lookup by Guardian ID or Guardian QR Token + Guardian Mobile
+    let { data: guardianDirect } = await supabase
       .from('guardian_registrations_2027')
       .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
       .eq('id', registrationId)
       .eq('year', year)
       .maybeSingle();
+
+    if (!guardianDirect) {
+      const byGuardianTokenRes = await supabase
+        .from('guardian_registrations_2027')
+        .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
+        .eq('qr_token', registrationId.toUpperCase())
+        .eq('year', year)
+        .maybeSingle();
+      guardianDirect = byGuardianTokenRes.data;
+    }
 
     if (
       !guardianDirect ||

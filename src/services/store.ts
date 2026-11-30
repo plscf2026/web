@@ -494,7 +494,11 @@ export class AppStore {
     setStored(STORAGE_KEY_REGISTRATIONS, cleanItems);
   }
 
-  static addRegistration(record: RegistrationRecord, year: number = 2026): void {
+  static addRegistration(
+    record: RegistrationRecord,
+    year: number = 2026,
+    options?: { skipCloudSync?: boolean }
+  ): void {
     const list = this.getRegistrations();
     const existingIndex = list.findIndex(
       (r) => r.id === record.id || (record.gatewayInvoiceNumber && r.gatewayInvoiceNumber === record.gatewayInvoiceNumber)
@@ -507,6 +511,10 @@ export class AppStore {
       updated = [record, ...list];
     }
     this.saveRegistrations(updated);
+
+    if (options?.skipCloudSync) {
+      return;
+    }
 
     // Asynchronously sync with Supabase backend tables (e.g. registrations_2027)
     SupabaseService.saveRegistration(record, year).then((res) => {
@@ -995,9 +1003,30 @@ export class AppStore {
     return getStored<DonationRecord[]>(STORAGE_KEY_DONATIONS, INITIAL_DONATIONS);
   }
 
-  static addDonation(donation: DonationRecord, year: number = 2026): void {
+  static addDonation(
+    donation: DonationRecord,
+    year: number = 2026,
+    options?: { skipCloudSync?: boolean }
+  ): void {
     const list = this.getDonations();
-    this.saveDonations([donation, ...list]);
+    const existingIndex = list.findIndex(
+      (d) =>
+        d.id === donation.id ||
+        (donation.gatewayInvoiceNumber && d.gatewayInvoiceNumber === donation.gatewayInvoiceNumber) ||
+        (donation.transactionId && d.transactionId === donation.transactionId)
+    );
+    let updated: DonationRecord[];
+    if (existingIndex >= 0) {
+      updated = [...list];
+      updated[existingIndex] = { ...updated[existingIndex], ...donation };
+    } else {
+      updated = [donation, ...list];
+    }
+    this.saveDonations(updated);
+
+    if (options?.skipCloudSync) {
+      return;
+    }
 
     // Asynchronously sync with Supabase backend tables (e.g. donations_2026)
     SupabaseService.saveDonation(donation, year).then((res) => {

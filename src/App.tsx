@@ -313,9 +313,23 @@ export default function App() {
             setPaymentModalError('');
           }
           setIsPaymentModalOpen(true);
-        } else if (payType === 'donation' || (pendingSession && pendingSession.type === 'donation')) {
+        } else if (
+          payType === 'donation' ||
+          (pendingSession && pendingSession.type === 'donation') ||
+          (!pendingSession && invoiceFromUrl && invoiceFromUrl.toUpperCase().startsWith('INV-DON-'))
+        ) {
           if (invoiceFromUrl) {
             sessionStorage.setItem('plscf_returned_donation_invoice', invoiceFromUrl);
+          }
+          if (trxIdFromUrl) {
+            sessionStorage.setItem('plscf_returned_donation_trx_id', trxIdFromUrl);
+          }
+          if (statusParam) {
+            sessionStorage.setItem('plscf_returned_donation_status', statusParam);
+          }
+          const rawReason = (params.get('message') || params.get('error') || params.get('reason') || '').trim();
+          if (rawReason) {
+            sessionStorage.setItem('plscf_returned_donation_error', rawReason);
           }
           handleNavigate('donate', true);
         } else if (invoiceFromUrl) {
@@ -325,14 +339,30 @@ export default function App() {
           if (!statusParam.includes('fail') && !statusParam.includes('cancel')) {
             PayStationService.recoverOrderByInvoice(invoiceFromUrl, trxIdFromUrl)
               .then(async (rec) => {
-                if (rec.recovered && rec.orderType !== 'donation') {
-                  const lookupKey = rec.registrationId || rec.qrToken || '';
-                  if (lookupKey) {
-                    const ticket = await AppStore.findRegistrationAsync(lookupKey);
-                    if (ticket) {
-                      setActiveTicket(ticket);
-                      handleNavigate('ticket', true, { id: ticket.id });
+                if (!rec.recovered) return;
+                if (rec.orderType === 'donation') {
+                  sessionStorage.setItem('plscf_returned_donation_invoice', invoiceFromUrl);
+                  if (trxIdFromUrl || rec.transactionId) {
+                    sessionStorage.setItem('plscf_returned_donation_trx_id', rec.transactionId || trxIdFromUrl);
+                  }
+                  handleNavigate('donate', true);
+                  return;
+                }
+                const lookupKey = rec.registrationId || rec.qrToken || '';
+                if (lookupKey) {
+                  // Prefer rpc_lookup_ticket first so the recovered official ID card retains mobileNumber without N/A
+                  const ticketRes = await SupabaseService.lookupVerifiedTicket(lookupKey, '').catch(() => null);
+                  const recoveredReg =
+                    ticketRes?.registrations?.[0] ||
+                    ticketRes?.registration ||
+                    (await AppStore.findRegistrationAsync(lookupKey));
+                  if (recoveredReg) {
+                    const current = AppStore.getRegistrations();
+                    if (!current.some((r) => r.id === recoveredReg.id)) {
+                      AppStore.saveRegistrations([recoveredReg, ...current]);
                     }
+                    setActiveTicket(recoveredReg);
+                    handleNavigate('ticket', true, { id: recoveredReg.id });
                   }
                 }
               })

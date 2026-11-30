@@ -62,6 +62,7 @@ export const TicketView: React.FC<TicketViewProps> = ({
   };
 
   const isPaid = registration.paymentStatus === 'paid';
+  const isGuardianPass = registration.participantType === 'guardian';
   const isManual = Boolean(registration.isManualRegistration);
   const approvalStatus = registration.registrationApprovalStatus || (isManual ? 'pending' : 'approved');
   const isPendingApproval = approvalStatus === 'pending';
@@ -184,47 +185,49 @@ export const TicketView: React.FC<TicketViewProps> = ({
       {/* Official Student ID Card Section */}
       {isPaid ? (
         <>
-          <div className="no-print mb-8 bg-gradient-to-br from-slate-900 via-sky-950 to-slate-900 rounded-3xl p-4 sm:p-6 text-white shadow-xl border border-sky-800/40">
-            <div className="flex flex-col lg:flex-row items-center justify-between gap-6">
-              <div className="text-center lg:text-left space-y-2 max-w-md">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 text-sky-300 text-xs font-bold border border-sky-400/30">
-                  <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
-                  <span>
+          {!isGuardianPass && (
+            <div className="no-print mb-8 bg-gradient-to-br from-slate-900 via-sky-950 to-slate-900 rounded-3xl p-4 sm:p-6 text-white shadow-xl border border-sky-800/40">
+              <div className="flex flex-col lg:flex-row items-center justify-between gap-6">
+                <div className="text-center lg:text-left space-y-2 max-w-md">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 text-sky-300 text-xs font-bold border border-sky-400/30">
+                    <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
+                    <span>
+                      {registration.category === 'former'
+                        ? language === 'bn'
+                          ? 'অফিসিয়াল অ্যালুমনাই মেম্বার আইডি কার্ড'
+                          : 'Official Alumni Member ID Card'
+                        : language === 'bn'
+                        ? 'অফিসিয়াল স্টুডেন্ট আইডি কার্ড'
+                        : 'Official Student ID Card'}
+                    </span>
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
                     {registration.category === 'former'
                       ? language === 'bn'
-                        ? 'অফিসিয়াল অ্যালুমনাই মেম্বার আইডি কার্ড'
-                        : 'Official Alumni Member ID Card'
+                        ? 'অ্যালুমনাই কার্ড প্রিন্ট বা ডাউনলোড করুন'
+                        : 'Print or Download Your Alumni ID Card'
                       : language === 'bn'
-                      ? 'অফিসিয়াল স্টুডেন্ট আইডি কার্ড'
-                      : 'Official Student ID Card'}
-                  </span>
-                </span>
-                <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-                  {registration.category === 'former'
-                    ? language === 'bn'
-                      ? 'অ্যালুমনাই কার্ড প্রিন্ট বা ডাউনলোড করুন'
-                      : 'Print or Download Your Alumni ID Card'
-                    : language === 'bn'
-                    ? 'আইডি কার্ড প্রিন্ট বা ডাউনলোড করুন'
-                    : 'Print or Download Your Student ID Card'}
-                </h2>
-                <p className="text-xs text-sky-200/80 leading-relaxed">
-                  {language === 'bn'
-                    ? 'ইভেন্টে প্রবেশের জন্য অফিসিয়াল আইডি কার্ডের ছবি সরাসরি প্রিন্ট করুন অথবা উচ্চমানের PDF ও Photo ডাউনলোড করুন।'
-                    : 'Print your official ID card photo directly, or download print-ready PDF and photo image for your mobile gallery.'}
-                </p>
-              </div>
-              <div className="w-full max-w-[300px] sm:max-w-[320px] shrink-0 mx-auto lg:mx-0">
-                <StudentIdCardBadge
-                  student={IdCardStore.getOrBuildCardForRegistration(registration)}
-                  language={language}
-                />
+                      ? 'আইডি কার্ড প্রিন্ট বা ডাউনলোড করুন'
+                      : 'Print or Download Your Student ID Card'}
+                  </h2>
+                  <p className="text-xs text-sky-200/80 leading-relaxed">
+                    {language === 'bn'
+                      ? 'ইভেন্টে প্রবেশের জন্য অফিসিয়াল আইডি কার্ডের ছবি সরাসরি প্রিন্ট করুন অথবা উচ্চমানের PDF ও Photo ডাউনলোড করুন।'
+                      : 'Print your official ID card photo directly, or download print-ready PDF and photo image for your mobile gallery.'}
+                  </p>
+                </div>
+                <div className="w-full max-w-[300px] sm:max-w-[320px] shrink-0 mx-auto lg:mx-0">
+                  <StudentIdCardBadge
+                    student={IdCardStore.getOrBuildCardForRegistration(registration)}
+                    language={language}
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Parent / Guardian Entry Pass Card Section (If registered with parent) */}
-          {registration.hasParent && (
+          {/* Parent / Guardian Entry Pass Card Section (If registered with parent or opened directly as a Guardian Pass) */}
+          {(registration.hasParent || isGuardianPass) && (
             <div className="no-print mb-8 bg-gradient-to-br from-[#24040F] via-[#450A1A] to-[#24040F] rounded-3xl p-4 sm:p-6 text-white shadow-xl border border-amber-500/40">
               <div className="flex flex-col lg:flex-row items-center justify-between gap-6">
                 <div className="text-center lg:text-left space-y-2 max-w-md">
@@ -241,9 +244,9 @@ export const TicketView: React.FC<TicketViewProps> = ({
                       : 'Use this dedicated pass for ONE accompanying parent/guardian. Print or download the pass below.'}
                   </p>
                   <div className="pt-2 text-xs text-amber-300/90 font-mono space-y-1">
-                    <div>অভিভাবক / Parent: <span className="font-bold text-white">{registration.parentName || 'N/A'}</span></div>
+                    <div>অভিভাবক / Parent: <span className="font-bold text-white">{registration.parentName || registration.fullName || 'N/A'}</span></div>
                     <div>সম্পর্ক / Relation: <span className="font-bold text-white">{registration.parentRelation || 'Guardian'}</span></div>
-                    <div>মোবাইল / Phone: <span className="font-bold text-white">{registration.parentPhone || 'N/A'}</span></div>
+                    <div>মোবাইল / Phone: <span className="font-bold text-white">{registration.parentPhone || registration.mobileNumber || 'Verified Pass'}</span></div>
                   </div>
                 </div>
                 <div className="w-full max-w-[300px] sm:max-w-[320px] shrink-0 mx-auto lg:mx-0">
@@ -384,7 +387,11 @@ export const TicketView: React.FC<TicketViewProps> = ({
                 </div>
               )}
               <span className="absolute -bottom-2 -right-2 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-slate-900 text-amber-400 border border-slate-700 shadow-sm">
-                {registration.category === 'former'
+                {isGuardianPass
+                  ? language === 'bn'
+                    ? 'অভিভাবক'
+                    : 'GUARDIAN'
+                  : registration.category === 'former'
                   ? language === 'bn'
                     ? 'প্রাক্তন'
                     : 'ALUMNI'

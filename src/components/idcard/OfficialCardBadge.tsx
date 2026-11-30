@@ -177,6 +177,12 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
     student.qrToken === 'XXXXXX' ||
     student.qrToken === 'PREV27';
 
+  const rawStudentContact =
+    student.contactNumber && student.contactNumber !== 'N/A' ? student.contactNumber.trim() : '';
+  const rawParentContact =
+    (student.parentPhone && student.parentPhone !== 'N/A' ? student.parentPhone.trim() : '') ||
+    rawStudentContact;
+
   // Format data payload for SVG generation
   const cardData: OfficialCardData = {
     cardType: resolvedCardType,
@@ -200,8 +206,8 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
     mobile: isPreviewCard
       ? '01XXXXXXXXX'
       : isParent
-      ? student.parentPhone || student.contactNumber || 'N/A'
-      : student.contactNumber || 'N/A',
+      ? rawParentContact || 'Verified Pass'
+      : rawStudentContact || 'Verified Pass',
     token: isPreviewCard
       ? 'XXXXXX'
       : isParent

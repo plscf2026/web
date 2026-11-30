@@ -1550,15 +1550,28 @@ export const SupabaseService = {
       return { type: 'donation', donation: donFallback.donation };
     }
 
-    // 4. Fallback: Local storage lookup (works offline or when network is down)
+    // 4. Fallback: Local storage lookup (supports both AppStore v1 key and legacy v2 test/cache key)
     try {
-      const rawRegs = typeof localStorage !== 'undefined' ? localStorage.getItem('plscf_reunion_registrations_v2') : null;
-      if (rawRegs) {
-        const localList: RegistrationRecord[] = JSON.parse(rawRegs);
+      if (typeof localStorage !== 'undefined') {
+        const localMap = new Map<string, RegistrationRecord>();
+        for (const storageKey of ['plscf_reunion_registrations_v1', 'plscf_reunion_registrations_v2']) {
+          const rawRegs = localStorage.getItem(storageKey);
+          if (!rawRegs) continue;
+          const parsedList: RegistrationRecord[] = JSON.parse(rawRegs);
+          if (!Array.isArray(parsedList)) continue;
+          for (const item of parsedList) {
+            if (item?.id && !localMap.has(item.id)) {
+              localMap.set(item.id, item);
+            }
+          }
+        }
+        const localList = Array.from(localMap.values());
         const matches = localList.filter((r) => {
           const matchId = cleanId && (
             r.id.toLowerCase() === cleanId.toLowerCase() ||
-            (r.qrToken && r.qrToken.toLowerCase() === cleanId.toLowerCase())
+            (r.qrToken && r.qrToken.toLowerCase() === cleanId.toLowerCase()) ||
+            (r.guardianRegistrationId && r.guardianRegistrationId.toLowerCase() === cleanId.toLowerCase()) ||
+            (r.guardianQrToken && r.guardianQrToken.toLowerCase() === cleanId.toLowerCase())
           );
           const matchMob = cleanMobile && (
             (r.mobileNumber && r.mobileNumber.replace(/\D/g, '').endsWith(cleanMobile.replace(/\D/g, '').slice(-10))) ||

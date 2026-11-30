@@ -74,7 +74,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [pollCount, setPollCount] = useState(0);
 
   // Uniform 2% gateway charge added on top of every payment subtotal
-  const configuredParentFee = AppStore.getFeeSettings().parentFee ?? 500;
+  const configuredParentFee = AppStore.getFeeSettings().parentFee ?? 1500;
   const parentFee = registrationData?.hasParent ? (registrationData.parentFee ?? configuredParentFee) : 0;
   const subtotal = registrationFee + parentFee + donationAmount;
   const gatewayCharge = calculateGatewayCharge(subtotal);

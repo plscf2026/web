@@ -174,6 +174,14 @@ export function validateRegistrationData(data: RegistrationFormData): Validation
     };
   }
 
+  // Address validation (must match server registrationPayload.ts requirement: >= 2 chars)
+  if (!data.address || data.address.trim().length < 2) {
+    errors.address = {
+      en: 'Address is required (minimum 2 characters)',
+      bn: 'পূর্ণ ঠিকানা আবশ্যক (কমপক্ষে ২ অক্ষর)',
+    };
+  }
+
   // Accompanying Parent validation (if enabled)
   if (data.hasParent) {
     if (!isGuardianEligible(data.category, data.gender, data.currentClass)) {

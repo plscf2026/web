@@ -1040,6 +1040,7 @@ export class PayStationService {
 
     // Authoritative payment verification on Supabase server via SECURITY DEFINER rpc_verify_payment.
     // Skip redundant verification RPC if verifyWithSupabaseEdge already verified and persisted atomically.
+    let verifiedOnServer = Boolean(edgeVerify.success);
     if (!edgeVerify.success) {
       try {
         const verifyRes = await SupabaseService.verifyPayment(
@@ -1084,6 +1085,7 @@ export class PayStationService {
             );
           }
         } else {
+          verifiedOnServer = true;
           console.log(`[PayStation] Authoritatively verified payment for ${record.id} in Supabase`);
         }
       } catch (err: any) {
@@ -1094,7 +1096,7 @@ export class PayStationService {
       }
     }
 
-    AppStore.addRegistration(record, year);
+    AppStore.addRegistration(record, year, { skipCloudSync: verifiedOnServer });
 
     try {
       EventStore.addLedgerEntry({
@@ -1162,7 +1164,7 @@ export class PayStationService {
       donorName: sanitizeInput(data.donorName),
       mobileNumber: sanitizeInput(data.mobileNumber),
       email: data.email ? sanitizeInput(data.email) : '',
-      amount: payment.amount,
+      amount: Number(data.amount) > 0 ? Number(data.amount) : payment.amount,
       purpose: sanitizeInput(data.purpose),
       paymentMethod: payment.method,
       gatewayInvoiceNumber: payment.invoiceNumber,
@@ -1175,11 +1177,13 @@ export class PayStationService {
     };
 
     let finalDonation: DonationRecord = donation;
+    let savedOnServer = false;
     const isTestEnv = typeof window === 'undefined' || Boolean((globalThis as any).__PLSCF_TEST__);
     try {
       const saveRes = await SupabaseService.saveDonation(donation, year);
       if (saveRes.success && saveRes.donation) {
         finalDonation = saveRes.donation;
+        savedOnServer = true;
       } else if (!saveRes.success) {
         const isFetchFail =
           String(saveRes.error || '').includes('Failed to send') ||
@@ -1198,7 +1202,7 @@ export class PayStationService {
       console.warn('[PayStation] Background Supabase donation sync notice:', err);
     }
 
-    AppStore.addDonation(finalDonation, year);
+    AppStore.addDonation(finalDonation, year, { skipCloudSync: savedOnServer });
 
     try {
       EventStore.addLedgerEntry({
@@ -1228,8 +1232,12 @@ export class PayStationService {
   ): Promise<{
     recovered: boolean;
     registrationId?: string;
+    donationId?: string;
     orderType?: string;
     qrToken?: string;
+    transactionId?: string;
+    amount?: number;
+    method?: PaymentMethod;
     error?: string;
   }> {
     const cleanInvoice = String(invoiceNumber || '').trim();
@@ -1240,7 +1248,7 @@ export class PayStationService {
     try {
       let trxId = String(urlTrxId || '').trim();
       let amount = 0;
-      let method = 'paystation';
+      let method: PaymentMethod = 'paystation';
 
       const v1 = await this.getTransactionStatusV1(cleanInvoice);
       if (v1.success && v1.data) {
@@ -1249,6 +1257,18 @@ export class PayStationService {
           trxId = String(v1.data.trx_id || trxId || '').trim();
           amount = Number(v1.data.payment_amount || 0);
           method = normalizePaymentMethod(v1.data.payment_method);
+        }
+      }
+
+      if ((!trxId || amount <= 0) && trxId) {
+        const v2 = await this.getTransactionStatusV2(trxId);
+        if (v2.success && v2.data) {
+          const rawSt2 = String(v2.data.trx_status || '').toLowerCase().trim();
+          if (['success', 'successful', 'completed', 'captured', 'paid'].includes(rawSt2)) {
+            trxId = String(v2.data.trx_id || trxId || '').trim();
+            if (amount <= 0) amount = Number(v2.data.payment_amount || 0);
+            method = normalizePaymentMethod(v2.data.payment_method || method);
+          }
         }
       }
 
@@ -1268,8 +1288,12 @@ export class PayStationService {
         return {
           recovered: true,
           registrationId: rpcRes.registration_id || undefined,
-          orderType: rpcRes.order_type || 'registration',
+          donationId: rpcRes.donation_id || undefined,
+          orderType: rpcRes.order_type || (cleanInvoice.toUpperCase().startsWith('INV-DON-') ? 'donation' : 'registration'),
           qrToken: rpcRes.qr_token || undefined,
+          transactionId: edgeRes.result.trx_id || trxId,
+          amount: Number(edgeRes.result.amount || amount) || undefined,
+          method: edgeRes.result.method || method,
         };
       }
       return { recovered: false, error: edgeRes.error || 'Could not recover order.' };

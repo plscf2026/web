@@ -419,20 +419,32 @@ export class IdCardStore {
 
     const safeId = reg.id || 'IDC-CARD';
     const safeToken = reg.qrToken || 'TOKEN';
+    const isGuardianRecord = reg.participantType === 'guardian';
+    const linkedStudentId = isGuardianRecord ? (reg.studentRegistrationId || safeId) : safeId;
+    const effectiveGuardianId = reg.guardianRegistrationId || (isGuardianRecord ? safeId : undefined);
+    const effectiveGuardianToken = reg.guardianQrToken || (isGuardianRecord ? safeToken : undefined);
+    const effectiveParentName = reg.parentName || (isGuardianRecord ? reg.fullName : undefined);
+    const effectiveParentPhoto = reg.parentPhotoUrl || (isGuardianRecord ? reg.photoUrl : undefined);
 
-    const verificationUrl = `${getBaseVerificationUrl()}/verify-student-id?id=${encodeURIComponent(
-      safeId
-    )}&token=${encodeURIComponent(safeToken)}`;
+    const verificationUrl = isGuardianRecord
+      ? `${getBaseVerificationUrl()}/verify-parent-pass?id=${encodeURIComponent(
+          effectiveGuardianId || safeId
+        )}&studentId=${encodeURIComponent(linkedStudentId)}&token=${encodeURIComponent(
+          effectiveGuardianToken || safeToken
+        )}`
+      : `${getBaseVerificationUrl()}/verify-student-id?id=${encodeURIComponent(
+          safeId
+        )}&token=${encodeURIComponent(safeToken)}`;
 
     return {
       id: `IDC-${safeId}`,
-      registrationId: safeId,
+      registrationId: linkedStudentId,
       eventYear: reg.year || 2026,
       studentName: reg.fullName || 'Student',
       studentNameBn: reg.fullNameBn,
       batchYear: batchYear || '2026',
       batchName: defaultBatchName,
-      idNumber: safeId,
+      idNumber: linkedStudentId,
       contactNumber: reg.mobileNumber || 'N/A',
       photoUrl: reg.photoUrl,
       hasPhoto: Boolean(reg.photoUrl),
@@ -443,15 +455,15 @@ export class IdCardStore {
       reviewReason: isFlagged ? reviewReason : undefined,
       gender: reg.gender,
       bloodGroup: reg.bloodGroup,
-      hasParent: reg.hasParent,
-      parentName: reg.parentName,
+      hasParent: Boolean(reg.hasParent || isGuardianRecord),
+      parentName: effectiveParentName,
       parentAge: reg.parentAge,
-      parentPhone: reg.parentPhone,
+      parentPhone: reg.parentPhone || (isGuardianRecord ? reg.mobileNumber : undefined),
       parentRelation: reg.parentRelation,
-      parentPhotoUrl: reg.parentPhotoUrl,
-      guardianRegistrationId: reg.guardianRegistrationId,
-      guardianQrToken: reg.guardianQrToken,
-      pdfStoragePath: `STUDENT_ID_CARDS/Batch_${batchYear || 'REVIEW'}/Individual_Cards/Student_${safeId.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+      parentPhotoUrl: effectiveParentPhoto,
+      guardianRegistrationId: effectiveGuardianId,
+      guardianQrToken: effectiveGuardianToken,
+      pdfStoragePath: `STUDENT_ID_CARDS/Batch_${batchYear || 'REVIEW'}/Individual_Cards/${isGuardianRecord ? 'Guardian' : 'Student'}_${safeId.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
       cardDimensions: '54x86mm',
       version: 1,
       createdAt: new Date().toISOString(),
