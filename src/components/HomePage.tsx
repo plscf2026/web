@@ -294,8 +294,8 @@ export const HomePage: React.FC<HomePageProps> = ({
               </h1>
               <p className="text-[15px] sm:text-xl lg:text-lg xl:text-xl text-[#1E3A5F] font-medium tracking-tight">
                 {language === 'bn'
-                  ? 'একবার পিএলসিয়ান, চিরকাল পিএলসিয়ান।'
-                  : 'Once a PLSian, always a PLSian.'}
+                  ? 'আসুন আমরা সবাই মিলে শৈশবের স্মৃতি রোমন্থন করি, আমাদের বন্ধনকে উদযাপন করি এবং নতুন সম্পর্কের মেলবন্ধন গড়ি!'
+                  : "Let's come together to relive our memories, celebrate our bond and build new connections!"}
               </p>
             </div>
 
