@@ -131,7 +131,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-1 xl:gap-2">
+          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1.5 shrink-0">
             {navItems.map((item) => {
               const isActive = activeView === item.id;
 
@@ -139,11 +139,11 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   key={item.id}
                   onClick={() => handleNav(item.id)}
-                  className={`relative flex items-center gap-1.5 px-3 py-2 text-[13px] font-semibold transition-all cursor-pointer ${
+                  className={`relative flex items-center gap-1.5 px-2.5 xl:px-3 py-2 text-[12.5px] xl:text-[13px] font-semibold whitespace-nowrap transition-all cursor-pointer ${
                     isActive
                       ? 'text-[#9E7B43] font-bold'
                       : item.highlight
-                      ? 'bg-[#0D2545] text-white hover:bg-[#163661] rounded-lg px-4 shadow-2xs'
+                      ? 'bg-[#0D2545] text-white hover:bg-[#163661] rounded-lg px-3.5 xl:px-4 shadow-2xs'
                       : 'text-[#0D2545] hover:text-[#9E7B43] rounded-lg hover:bg-slate-50'
                   }`}
                 >
