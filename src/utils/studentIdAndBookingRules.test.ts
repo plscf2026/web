@@ -314,7 +314,12 @@ test('Supabase-Only Student ID Management: CRUD, Bulk Ops, CSV Import, Storage C
 
     return {
       select: (_cols?: string) => ({
-        order: async () => ({ data: [...dbRows], error: null }),
+        order: (_col?: string, _opts?: any) => ({
+          range: (from: number, to: number) => {
+            const sliced = dbRows.slice(from, to + 1);
+            return Promise.resolve({ data: [...sliced], error: null });
+          },
+        }),
         or: (expr: string) => ({
           single: async () => {
             const match = applyOr(dbRows, expr)[0];
@@ -484,7 +489,9 @@ test('Supabase-Only Student ID Management: CRUD, Bulk Ops, CSV Import, Storage C
     // 8. Database Connection Failure Handling (must report failure, never fake success)
     (supabase as any).from = () => ({
       select: () => ({
-        order: async () => ({ data: null, error: { message: 'Connection refused' } }),
+        order: (_col?: string, _opts?: any) => ({
+          range: async () => ({ data: null, error: { message: 'Connection refused' } }),
+        }),
         then: (resolve: any) => resolve({ data: null, error: { message: 'Connection refused' } }),
       }),
       insert: () => ({

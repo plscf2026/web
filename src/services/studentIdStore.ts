@@ -53,7 +53,19 @@ export interface CsvParseResult {
 
 export class StudentIdService {
   /**
-   * Fetch all Student ID records directly from Supabase PostgreSQL `current_student_ids`.
+   * Batch size for paginated fetches.
+   * Supabase PostgREST enforces a max-rows ceiling (default 1 000) per request.
+   * We fetch in pages of 1 000 and concatenate until the server returns fewer rows
+   * than requested, which signals the end of the dataset.
+   */
+  private static readonly FETCH_PAGE_SIZE = 1000;
+
+  /**
+   * Fetch ALL Student ID records from Supabase using range-based pagination.
+   *
+   * PostgREST silently truncates results at 1 000 rows when `.range()` is not
+   * used.  This method loops in pages of 1 000 until every row is retrieved,
+   * guaranteeing the dashboard displays the true database count (e.g. 4 227).
    */
   static async fetchAllStudentIds(): Promise<{
     success: boolean;
@@ -61,17 +73,32 @@ export class StudentIdService {
     error?: string;
   }> {
     try {
-      const { data, error } = await supabase
-        .from('current_student_ids')
-        .select('*')
-        .order('student_id', { ascending: true });
+      const allRows: any[] = [];
+      let offset = 0;
 
-      if (error) {
-        console.warn('[StudentIdService] Supabase fetch error:', error.message);
-        return { success: false, data: [], error: error.message };
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const { data, error } = await supabase
+          .from('current_student_ids')
+          .select('*')
+          .order('student_id', { ascending: true })
+          .range(offset, offset + this.FETCH_PAGE_SIZE - 1);
+
+        if (error) {
+          console.warn('[StudentIdService] Supabase fetch error:', error.message);
+          return { success: false, data: [], error: error.message };
+        }
+
+        const page = Array.isArray(data) ? data : [];
+        allRows.push(...page);
+
+        // Fewer rows than the page size means we've reached the last page.
+        if (page.length < this.FETCH_PAGE_SIZE) break;
+
+        offset += this.FETCH_PAGE_SIZE;
       }
 
-      const records = Array.isArray(data) ? data.map(fromStudentIdDbRow) : [];
+      const records = allRows.map(fromStudentIdDbRow);
       return { success: true, data: records };
     } catch (err: any) {
       const msg = err?.message || 'Unable to connect to Supabase database.';
