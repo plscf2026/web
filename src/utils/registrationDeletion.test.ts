@@ -102,21 +102,42 @@ test('3. ID Card Cleanup: IdCardStore removes deleted student ID card', () => {
   assert.equal(IdCardStore.getIdCards().some((c) => c.registrationId === regId), false);
 });
 
-test('4. Student ID Release: Used Student ID returns to AVAILABLE upon deletion', () => {
+import { supabase } from '../services/supabase';
+
+test('4. Student ID Release: Used Student ID returns to AVAILABLE via Supabase RPC upon deletion', async () => {
   const sId = 'TEST-SID-999';
-  StudentIdService.addStudentId({
-    studentId: sId,
-    studentName: 'Current Student Test',
-    className: 'Class 10',
-    academicYear: '2027',
-  });
+  const origRpc = supabase.rpc.bind(supabase);
+  let releaseCalledWith: any = null;
 
-  // Mark as USED
-  StudentIdService.markStudentIdUsed(sId, 'PLSCF-2027-F9999');
-  assert.equal(StudentIdService.verifyStudentId(sId).status, 'ALREADY_USED');
+  try {
+    (supabase as any).rpc = async (fnName: string, params: any) => {
+      if (fnName === 'rpc_release_student_id_reservation') {
+        releaseCalledWith = params;
+        return { data: { success: true, status: 'AVAILABLE' }, error: null };
+      }
+      if (fnName === 'rpc_verify_student_id') {
+        return {
+          data: {
+            success: true,
+            status: 'AVAILABLE',
+            student_id: sId,
+            student_name: 'Current Student Test',
+            class_name: 'Class 10',
+            academic_year: '2027',
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    };
 
-  // Release on deletion
-  const released = StudentIdService.releaseReservation(sId);
-  assert.equal(released, true);
-  assert.equal(StudentIdService.verifyStudentId(sId).status, 'AVAILABLE');
+    const released = StudentIdService.releaseReservation(sId);
+    assert.equal(released, true);
+    assert.equal(releaseCalledWith?.p_student_id, sId);
+
+    const verified = await StudentIdService.verifyStudentIdAsync(sId);
+    assert.equal(verified.status, 'AVAILABLE');
+  } finally {
+    (supabase as any).rpc = origRpc;
+  }
 });

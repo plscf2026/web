@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildOfficialCardSvg, resolveCardType } from './officialCardTemplates';
 import { IdCardStore } from '../services/idCardStore';
-import { StudentIdService } from '../services/studentIdStore';
 import { fromRegistrationDbRow } from '../services/supabase';
 import { RegistrationRecord } from '../types';
 
@@ -66,13 +65,6 @@ test('2. Alumni ID Card mapping uses passingYear for Batch (not old batchName) a
 });
 
 test('3. Current Student ID Card separates Class and Year without brackets or duplication', () => {
-  StudentIdService.addStudentId({
-    studentId: 'PLSC-2026-001',
-    studentName: 'Nusrat Jahan',
-    className: '10',
-    academicYear: '2026',
-  });
-
   const studentReg: RegistrationRecord = {
     id: 'PLSCF-2027-C3001',
     fullName: 'Nusrat Jahan',
@@ -82,6 +74,7 @@ test('3. Current Student ID Card separates Class and Year without brackets or du
     category: 'current',
     studentId: 'PLSC-2026-001',
     currentClass: '10',
+    passingYear: '2026',
     batchName: '10 (2027)', // Legacy/combined batchName that previously leaked "(2027)"
     tShirtSize: 'M',
     registrationFee: 1000,

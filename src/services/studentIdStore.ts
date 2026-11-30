@@ -1,130 +1,15 @@
 /**
  * Police Lines School & College, Faridpur - Grand Reunion 2026
  * Current Student ID Management & Secure Verification Engine
+ *
+ * Single Source of Truth: Supabase `current_student_ids` table & SECURITY DEFINER RPCs.
+ * Zero LocalStorage persistence, zero hardcoded seed fallback.
  */
 
-import { CurrentStudentIdRecord, StudentIdVerificationResult } from '../types';
+import { CurrentStudentIdRecord, StudentIdStatus, StudentIdVerificationResult } from '../types';
 import { verifyStudentIdAgainstRecords } from '../utils/rules';
 import { EventStore } from './eventStore';
 import { supabase } from './supabase';
-
-const STORAGE_KEY_STUDENT_IDS = 'plscf_current_student_ids_v2';
-export const STORAGE_KEY_DELETED_STUDENT_IDS = 'plscf_deleted_student_ids_v2';
-
-let studentMemoryStore: CurrentStudentIdRecord[] | null = null;
-let deletedMemoryStore: Set<string> | null = null;
-
-export function getDeletedStudentIds(): Set<string> {
-  if (typeof window === 'undefined') {
-    if (!deletedMemoryStore) {
-      deletedMemoryStore = new Set<string>();
-    }
-    return deletedMemoryStore;
-  }
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_DELETED_STUDENT_IDS);
-    if (!raw) return new Set<string>();
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return new Set<string>(parsed.map((id: string) => String(id).trim().toUpperCase()));
-    }
-  } catch (_) { }
-  return new Set<string>();
-}
-
-export function addDeletedStudentId(studentId: string): void {
-  const cleanId = (studentId || '').trim().toUpperCase();
-  if (!cleanId) return;
-  const set = getDeletedStudentIds();
-  set.add(cleanId);
-  if (typeof window === 'undefined') {
-    deletedMemoryStore = set;
-    return;
-  }
-  try {
-    window.localStorage.setItem(STORAGE_KEY_DELETED_STUDENT_IDS, JSON.stringify(Array.from(set)));
-  } catch (err) {
-    console.warn('LocalStorage error saving deleted student ID:', err);
-  }
-}
-
-export function clearDeletedStudentIds(): void {
-  if (typeof window === 'undefined') {
-    deletedMemoryStore = new Set<string>();
-    return;
-  }
-  try {
-    window.localStorage.removeItem(STORAGE_KEY_DELETED_STUDENT_IDS);
-  } catch (_) { }
-}
-
-export const INITIAL_STUDENT_IDS: CurrentStudentIdRecord[] = [
-  {
-    "id": "STU-REC-101",
-    "studentId": "PLSC-2026-101",
-    "studentName": "Samiul Islam",
-    "className": "Class 10",
-    "academicYear": "2026",
-    "status": "ACTIVE",
-    "verificationStatus": "AVAILABLE",
-    "createdAt": "2026-01-01T00:00:00Z",
-    "updatedAt": "2026-01-25T10:00:00Z"
-  }
-];
-
-function loadStoredList(): CurrentStudentIdRecord[] {
-  const deletedSet = getDeletedStudentIds();
-  if (typeof window === 'undefined') {
-    if (!studentMemoryStore) {
-      studentMemoryStore = INITIAL_STUDENT_IDS.filter(
-        (item) => !deletedSet.has(item.studentId.trim().toUpperCase())
-      );
-    }
-    return studentMemoryStore.filter(
-      (item) => !deletedSet.has(item.studentId.trim().toUpperCase())
-    );
-  }
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_STUDENT_IDS);
-    if (!raw) {
-      const initial = INITIAL_STUDENT_IDS.filter(
-        (item) => !deletedSet.has(item.studentId.trim().toUpperCase())
-      );
-      window.localStorage.setItem(STORAGE_KEY_STUDENT_IDS, JSON.stringify(initial));
-      return initial;
-    }
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      // Return saved records, strictly ensuring deleted IDs are excluded
-      return parsed.filter(
-        (item) => item && item.studentId && !deletedSet.has(item.studentId.trim().toUpperCase())
-      );
-    }
-    return INITIAL_STUDENT_IDS.filter(
-      (item) => !deletedSet.has(item.studentId.trim().toUpperCase())
-    );
-  } catch {
-    return INITIAL_STUDENT_IDS.filter(
-      (item) => !deletedSet.has(item.studentId.trim().toUpperCase())
-    );
-  }
-}
-
-function persistList(list: CurrentStudentIdRecord[]) {
-  const deletedSet = getDeletedStudentIds();
-  const cleanList = list.filter(
-    (item) => item && item.studentId && !deletedSet.has(item.studentId.trim().toUpperCase())
-  );
-  if (typeof window === 'undefined') {
-    studentMemoryStore = cleanList;
-    return;
-  }
-  try {
-    window.localStorage.setItem(STORAGE_KEY_STUDENT_IDS, JSON.stringify(cleanList));
-  } catch (err) {
-    console.warn('LocalStorage error persisting student IDs:', err);
-  }
-}
 
 function toStudentIdDbRow(r: CurrentStudentIdRecord) {
   return {
@@ -158,68 +43,55 @@ function fromStudentIdDbRow(row: any): CurrentStudentIdRecord {
   };
 }
 
+export interface CsvParseResult {
+  totalRows: number;
+  validRecords: CurrentStudentIdRecord[];
+  duplicateCount: number;
+  invalidCount: number;
+  errorRows: string[];
+}
+
 export class StudentIdService {
   /**
-   * Retrieve all uploaded Student ID records
+   * Fetch all Student ID records directly from Supabase PostgreSQL `current_student_ids`.
    */
-  static getAllStudentIds(): CurrentStudentIdRecord[] {
-    return loadStoredList();
-  }
-
-  /**
-   * Fetch and synchronize all Student ID records from Supabase PostgreSQL
-   */
-  static async syncWithSupabase(): Promise<CurrentStudentIdRecord[]> {
+  static async fetchAllStudentIds(): Promise<{
+    success: boolean;
+    data: CurrentStudentIdRecord[];
+    error?: string;
+  }> {
     try {
-      const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      if (!sessionData?.session?.user) {
-        // Post-P0-3: anon cannot read current_student_ids table directly; use rpc_verify_student_id for individual checks.
-        return loadStoredList();
-      }
       const { data, error } = await supabase
         .from('current_student_ids')
         .select('*')
         .order('student_id', { ascending: true });
 
-      if (!error && Array.isArray(data)) {
-        const deletedSet = getDeletedStudentIds();
-        if (data.length > 0) {
-          const map = new Map<string, CurrentStudentIdRecord>();
-
-          // 1. Authoritative cloud data
-          for (const row of data) {
-            const rec = fromStudentIdDbRow(row);
-            const cleanId = rec.studentId.trim().toUpperCase();
-            if (!deletedSet.has(cleanId)) {
-              map.set(cleanId, rec);
-            }
-          }
-
-          // 2. Merge local additions/updates that haven't been deleted or synced yet
-          const localList = loadStoredList();
-          for (const item of localList) {
-            const cleanId = item.studentId.trim().toUpperCase();
-            if (!deletedSet.has(cleanId) && !map.has(cleanId)) {
-              map.set(cleanId, item);
-            }
-          }
-
-          const merged = Array.from(map.values()).sort((a, b) => a.studentId.localeCompare(b.studentId));
-          persistList(merged);
-          return merged;
-        }
+      if (error) {
+        console.warn('[StudentIdService] Supabase fetch error:', error.message);
+        return { success: false, data: [], error: error.message };
       }
-    } catch (err) {
-      console.warn('[StudentIdService] Supabase sync notice:', err);
+
+      const records = Array.isArray(data) ? data.map(fromStudentIdDbRow) : [];
+      return { success: true, data: records };
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to connect to Supabase database.';
+      console.warn('[StudentIdService] Supabase fetch exception:', msg);
+      return { success: false, data: [], error: msg };
     }
-    return loadStoredList();
   }
 
   /**
-   * Get KPI Metrics for Admin Dashboard
+   * Fetch all Student ID records from Supabase (convenience wrapper).
    */
-  static getMetrics() {
-    const list = this.getAllStudentIds();
+  static async syncWithSupabase(): Promise<CurrentStudentIdRecord[]> {
+    const res = await this.fetchAllStudentIds();
+    return res.data;
+  }
+
+  /**
+   * Compute KPI Metrics from a list of Student ID records fetched from Supabase.
+   */
+  static computeMetrics(list: CurrentStudentIdRecord[]) {
     const now = Date.now();
 
     let available = 0;
@@ -253,16 +125,22 @@ export class StudentIdService {
   }
 
   /**
-   * Verify Student ID (Server-side abstraction returning minimal non-PII response)
+   * Backward-compatible metrics helper.
    */
-  static verifyStudentId(studentId: string): StudentIdVerificationResult {
-    const list = this.getAllStudentIds();
-    return verifyStudentIdAgainstRecords(studentId, list);
+  static getMetrics(list: CurrentStudentIdRecord[] = []) {
+    return this.computeMetrics(list);
   }
 
   /**
-   * Verify Student ID asynchronously with instant fallback to Supabase cloud database
-   * (Ensures records uploaded by Super Admin from any device are instantly verified)
+   * Synchronous verification stub (no localStorage/seed fallback).
+   * Registration & verification flows must use `verifyStudentIdAsync`.
+   */
+  static verifyStudentId(studentId: string): StudentIdVerificationResult {
+    return verifyStudentIdAgainstRecords(studentId, []);
+  }
+
+  /**
+   * Verify Student ID asynchronously against Supabase SECURITY DEFINER RPC `rpc_verify_student_id`.
    */
   static async verifyStudentIdAsync(studentId: string): Promise<StudentIdVerificationResult> {
     const cleanId = (studentId || '').trim().toUpperCase();
@@ -275,14 +153,23 @@ export class StudentIdService {
       };
     }
 
-    // 1. Authoritative Supabase SECURITY DEFINER RPC check first so stale local seed IDs never shadow cloud state
-    let hadRpcError = false;
     try {
       const { data, error } = await supabase.rpc('rpc_verify_student_id', {
         p_student_id: cleanId,
       });
 
-      if (!error && data) {
+      if (error) {
+        console.warn('[StudentIdService] rpc_verify_student_id error:', error.message);
+        return {
+          success: false,
+          status: 'NOT_FOUND',
+          isNetworkError: true,
+          messageEn: 'Unable to reach verification server. Please check your connection and try again.',
+          messageBn: 'যাচাইকরণ সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
+        };
+      }
+
+      if (data) {
         if (data.status === 'INACTIVE') {
           return {
             success: false,
@@ -321,28 +208,16 @@ export class StudentIdService {
             },
           };
         }
-        return {
-          success: false,
-          status: 'NOT_FOUND',
-          messageEn: 'Student ID Not Found. Please check your ID or contact the Help Desk.',
-          messageBn: 'স্টুডেন্ট আইডি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে আপনার আইডি যাচাই করুন অথবা হেল্পডেস্কে যোগাযোগ করুন।',
-        };
-      } else if (error) {
-        hadRpcError = true;
       }
+
+      return {
+        success: false,
+        status: 'NOT_FOUND',
+        messageEn: 'Student ID Not Found. Please check your ID or contact the Help Desk.',
+        messageBn: 'স্টুডেন্ট আইডি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে আপনার আইডি যাচাই করুন অথবা হেল্পডেস্কে যোগাযোগ করুন।',
+      };
     } catch (e) {
-      hadRpcError = true;
-      console.warn('[StudentIdService] rpc_verify_student_id notice:', e);
-    }
-
-    // 2. Fallback to local cache ONLY when cloud verification RPC is unreachable / offline
-    if (hadRpcError) {
-      const list = this.getAllStudentIds();
-      const localMatch = list.find((r) => r.studentId.trim().toUpperCase() === cleanId);
-      if (localMatch) {
-        return verifyStudentIdAgainstRecords(cleanId, list);
-      }
-
+      console.warn('[StudentIdService] rpc_verify_student_id exception:', e);
       return {
         success: false,
         status: 'NOT_FOUND',
@@ -351,112 +226,47 @@ export class StudentIdService {
         messageBn: 'যাচাইকরণ সার্ভারের সাথে সংযোগ করা যাচ্ছে না। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
       };
     }
-
-    return {
-      success: false,
-      status: 'NOT_FOUND',
-      messageEn: 'Student ID Not Found. Please check your ID or contact the Help Desk.',
-      messageBn: 'স্টুডেন্ট আইডি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে আপনার আইডি যাচাই করুন অথবা হেল্পডেস্কে যোগাযোগ করুন।',
-    };
   }
 
   /**
-   * Atomically reserve Student ID when student proceeds to payment
+   * Atomically reserve Student ID in Supabase when student proceeds to payment.
    */
   static reserveStudentId(studentId: string, durationMinutes = 15): boolean {
     const cleanId = (studentId || '').trim().toUpperCase();
     if (!cleanId) return false;
-    const list = this.getAllStudentIds();
-    const index = list.findIndex((r) => r.studentId.trim().toUpperCase() === cleanId);
 
-    if (index !== -1) {
-      const item = list[index];
-
-      if (item.status !== 'ACTIVE' || item.verificationStatus === 'USED') return false;
-
-      // Set reservation expiry
-      const reservedUntil = new Date(Date.now() + durationMinutes * 60 * 1000).toISOString();
-      list[index] = {
-        ...item,
-        verificationStatus: 'RESERVED',
-        reservedUntil,
-        updatedAt: new Date().toISOString(),
-      };
-
-      persistList(list);
-    }
-
-    // P0-3: Use atomic SECURITY DEFINER RPC instead of direct anon UPDATE.
-    // Applies cleanly to both locally cached IDs and cloud-verified current student IDs.
-    supabase.rpc('rpc_reserve_student_id', {
-      p_student_id: cleanId,
-      p_reservation_minutes: durationMinutes,
-    }).then(undefined, (e) => console.warn('[StudentIdStore] rpc_reserve_student_id error:', e));
+    supabase
+      .rpc('rpc_reserve_student_id', {
+        p_student_id: cleanId,
+        p_reservation_minutes: durationMinutes,
+      })
+      .then(undefined, (e) => console.warn('[StudentIdStore] rpc_reserve_student_id error:', e));
 
     return true;
   }
 
   /**
-   * Release reservation back to AVAILABLE if checkout session is cancelled
+   * Release reservation back to AVAILABLE in Supabase if checkout session is cancelled.
    */
   static releaseReservation(studentId: string): boolean {
     const cleanId = (studentId || '').trim().toUpperCase();
     if (!cleanId) return false;
-    const list = this.getAllStudentIds();
-    const index = list.findIndex((r) => r.studentId.trim().toUpperCase() === cleanId);
 
-    if (index !== -1) {
-      const item = list[index];
-
-      if (
-        item.verificationStatus === 'RESERVED' ||
-        item.verificationStatus === 'USED' ||
-        (item.verificationStatus as any) === 'ALREADY_USED'
-      ) {
-        list[index] = {
-          ...item,
-          verificationStatus: 'AVAILABLE',
-          reservedUntil: null,
-          usedRegistrationId: undefined,
-          updatedAt: new Date().toISOString(),
-        };
-        persistList(list);
-      } else {
-        return false;
-      }
-    }
-
-    // P0-3: Use atomic SECURITY DEFINER RPC instead of direct anon UPDATE.
-    supabase.rpc('rpc_release_student_id_reservation', {
-      p_student_id: cleanId,
-    }).then(undefined, (e) => console.warn('[StudentIdStore] rpc_release_student_id_reservation error:', e));
+    supabase
+      .rpc('rpc_release_student_id_reservation', {
+        p_student_id: cleanId,
+      })
+      .then(undefined, (e) => console.warn('[StudentIdStore] rpc_release_student_id_reservation error:', e));
 
     return true;
   }
 
   /**
-   * Mark Student ID as permanently USED upon server-verified payment success
+   * Record audit log when Student ID is marked USED by server-verified payment RPCs.
    */
   static markStudentIdUsed(studentId: string, registrationId: string): boolean {
     const cleanId = (studentId || '').trim().toUpperCase();
-    const list = this.getAllStudentIds();
-    const index = list.findIndex((r) => r.studentId.trim().toUpperCase() === cleanId);
-
-    if (index === -1) return false;
-    const item = list[index];
-
-    list[index] = {
-      ...item,
-      verificationStatus: 'USED',
-      usedRegistrationId: registrationId,
-      reservedUntil: null,
-      updatedAt: new Date().toISOString(),
-    };
-
-    persistList(list);
-    // P0-3: Authoritative server-side marking as USED happens exclusively inside
-    // service_role payment RPCs (rpc_verify_payment / rpc_promote_pending_order_to_registration)
-    // and rpc_approve_manual_registration. Anon clients cannot directly mark student IDs as USED.
+    if (!cleanId) return false;
 
     EventStore.recordAuditHistory({
       adminId: 'SYSTEM_PAYMENT',
@@ -464,7 +274,7 @@ export class StudentIdService {
       entityType: 'STUDENT_ID',
       entityId: cleanId,
       action: 'MARK_STUDENT_ID_USED',
-      previousValue: item.verificationStatus,
+      previousValue: 'RESERVED',
       newValue: `USED (${registrationId})`,
       reason: `Current student registration verified & paid: ${registrationId}`,
     });
@@ -473,67 +283,7 @@ export class StudentIdService {
   }
 
   /**
-   * Add a single Student ID manually (Super Admin only)
-   */
-  static addStudentId(
-    input: {
-      studentId: string;
-      studentName?: string;
-      className: string;
-      academicYear?: string;
-    },
-    adminEmail = 'superadmin'
-  ): { success: boolean; error?: string; record?: CurrentStudentIdRecord } {
-    const cleanId = input.studentId.trim().toUpperCase();
-    if (!cleanId) return { success: false, error: 'Student ID cannot be empty.' };
-
-    const list = this.getAllStudentIds();
-    if (list.some((r) => r.studentId.trim().toUpperCase() === cleanId)) {
-      return { success: false, error: `Student ID "${cleanId}" already exists in database.` };
-    }
-
-    const newRecord: CurrentStudentIdRecord = {
-      id: `SID-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      studentId: cleanId,
-      studentName: input.studentName?.trim() || undefined,
-      className: input.className.trim(),
-      academicYear: input.academicYear?.trim() || '2026',
-      status: 'ACTIVE',
-      verificationStatus: 'AVAILABLE',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    const updated = [newRecord, ...list];
-    persistList(updated);
-    supabase
-      .from('current_student_ids')
-      .upsert(toStudentIdDbRow(newRecord), { onConflict: 'student_id' })
-      .then((res) => {
-        if (res.error) {
-          console.warn('[StudentIdService] Supabase addStudentId notice:', res.error.message);
-        } else {
-          console.log('[StudentIdService] Successfully saved student ID to Supabase:', newRecord.studentId);
-        }
-      }, (err) => {
-        console.warn('[StudentIdService] Supabase addStudentId error:', err);
-      });
-
-    EventStore.recordAuditHistory({
-      adminId: adminEmail,
-      adminName: 'Super Administrator',
-      entityType: 'STUDENT_ID',
-      entityId: cleanId,
-      action: 'ADD_STUDENT_ID',
-      newValue: `${cleanId} (${newRecord.className})`,
-      reason: 'Manual student ID provisioned by Super Admin',
-    });
-
-    return { success: true, record: newRecord };
-  }
-
-  /**
-   * Authoritative async addition: waits for Supabase PostgreSQL current_student_ids insertion
+   * Add a single Student ID directly to Supabase `current_student_ids`.
    */
   static async addStudentIdAsync(
     input: {
@@ -544,54 +294,80 @@ export class StudentIdService {
     },
     adminEmail = 'superadmin'
   ): Promise<{ success: boolean; error?: string; record?: CurrentStudentIdRecord }> {
-    const res = this.addStudentId(input, adminEmail);
-    if (!res.success || !res.record) return res;
+    const cleanId = (input.studentId || '').trim().toUpperCase();
+    if (!cleanId) return { success: false, error: 'Student ID cannot be empty.' };
+    if (!input.className?.trim()) return { success: false, error: 'Class name is required.' };
+
+    const now = new Date().toISOString();
+    const newRecord: CurrentStudentIdRecord = {
+      id: `SID-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      studentId: cleanId,
+      studentName: input.studentName?.trim() || undefined,
+      className: input.className.trim(),
+      academicYear: input.academicYear?.trim() || '2026',
+      status: 'ACTIVE',
+      verificationStatus: 'AVAILABLE',
+      createdAt: now,
+      updatedAt: now,
+    };
 
     try {
-      const dbRow = toStudentIdDbRow(res.record);
-      const { error } = await supabase
+      const dbRow = toStudentIdDbRow(newRecord);
+      const { data, error } = await supabase
         .from('current_student_ids')
-        .upsert(dbRow, { onConflict: 'student_id' });
+        .insert(dbRow)
+        .select()
+        .single();
 
       if (error) {
-        console.warn('[StudentIdService] Supabase addStudentIdAsync notice:', error.message);
-        return { success: true, record: res.record, error: `Saved locally. Database notice: ${error.message}` };
+        if (error.code === '23505' || error.message?.toLowerCase().includes('duplicate')) {
+          return {
+            success: false,
+            error: `Student ID "${cleanId}" already exists in database.`,
+          };
+        }
+        return {
+          success: false,
+          error: error.message || 'Failed to save Student ID to Supabase.',
+        };
       }
-      return { success: true, record: res.record };
+
+      const savedRecord = data ? fromStudentIdDbRow(data) : newRecord;
+
+      EventStore.recordAuditHistory({
+        adminId: adminEmail,
+        adminName: 'Super Administrator',
+        entityType: 'STUDENT_ID',
+        entityId: cleanId,
+        action: 'ADD_STUDENT_ID',
+        newValue: `${cleanId} (${savedRecord.className})`,
+        reason: 'Manual student ID provisioned by Super Admin',
+      });
+
+      return { success: true, record: savedRecord };
     } catch (err: any) {
-      console.warn('[StudentIdService] Supabase addStudentIdAsync error:', err);
-      return { success: true, record: res.record, error: err?.message };
+      return {
+        success: false,
+        error: err?.message || 'Network error while saving Student ID to Supabase.',
+      };
     }
   }
 
   /**
-   * Import batch student IDs from CSV/text file with row validation & duplicate detection
+   * Parse CSV/text content into validated Student ID records (pure parsing, no storage).
    */
-  static importFromCSV(
-    csvContent: string,
-    adminEmail = 'superadmin'
-  ): {
-    totalRows: number;
-    addedCount: number;
-    duplicateCount: number;
-    invalidCount: number;
-    errorRows: string[];
-  } {
+  static parseCSV(csvContent: string): CsvParseResult {
     const lines = csvContent
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l.length > 0);
 
-    const existingList = this.getAllStudentIds();
-    const existingIds = new Set(existingList.map((r) => r.studentId.trim().toUpperCase()));
-
-    let addedCount = 0;
     let duplicateCount = 0;
     let invalidCount = 0;
     const errorRows: string[] = [];
-    const newRecords: CurrentStudentIdRecord[] = [];
+    const validRecords: CurrentStudentIdRecord[] = [];
+    const seenIds = new Set<string>();
 
-    // Flexible header detection
     let colId = 0;
     let colName = 1;
     let colClass = 2;
@@ -599,8 +375,17 @@ export class StudentIdService {
     let isHeader = false;
 
     if (lines.length > 0) {
-      const headerParts = lines[0].split(/[,;\t]/).map((p) => p.trim().toLowerCase().replace(/^["']|["']$/g, ''));
-      isHeader = headerParts.some((p) => p.includes('student') || p.includes('id') || p.includes('name') || p.includes('class') || p.includes('year'));
+      const headerParts = lines[0]
+        .split(/[,;\t]/)
+        .map((p) => p.trim().toLowerCase().replace(/^["']|["']$/g, ''));
+      isHeader = headerParts.some(
+        (p) =>
+          p.includes('student') ||
+          p.includes('id') ||
+          p.includes('name') ||
+          p.includes('class') ||
+          p.includes('year')
+      );
       if (isHeader) {
         headerParts.forEach((h, idx) => {
           if (h.includes('student_id') || h.includes('studentid') || (h.includes('id') && !h.includes('name'))) {
@@ -617,10 +402,10 @@ export class StudentIdService {
     }
 
     const startIndex = isHeader ? 1 : 0;
+    const now = new Date().toISOString();
 
     for (let i = startIndex; i < lines.length; i++) {
       const line = lines[i];
-      // Split by comma or tab or semicolon
       const parts = line.split(/[,;\t]/).map((p) => p.trim().replace(/^["']|["']$/g, ''));
       const studentId = parts[colId]?.toUpperCase();
       const studentName = colName >= 0 && parts[colName] ? parts[colName] : undefined;
@@ -633,14 +418,14 @@ export class StudentIdService {
         continue;
       }
 
-      if (existingIds.has(studentId)) {
+      if (seenIds.has(studentId)) {
         duplicateCount++;
-        errorRows.push(`Row ${i + 1}: Duplicate Student ID "${studentId}"`);
+        errorRows.push(`Row ${i + 1}: Duplicate Student ID "${studentId}" in CSV`);
         continue;
       }
 
-      existingIds.add(studentId);
-      const record: CurrentStudentIdRecord = {
+      seenIds.add(studentId);
+      validRecords.push({
         id: `SID-${studentId.replace(/[^A-Z0-9]/gi, '_')}`,
         studentId,
         studentName,
@@ -648,45 +433,14 @@ export class StudentIdService {
         academicYear,
         status: 'ACTIVE',
         verificationStatus: 'AVAILABLE',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      newRecords.push(record);
-      addedCount++;
-    }
-
-    if (newRecords.length > 0) {
-      const updated = [...newRecords, ...existingList];
-      persistList(updated);
-
-      // Asynchronously sync batch to Supabase current_student_ids
-      supabase
-        .from('current_student_ids')
-        .upsert(newRecords.map(toStudentIdDbRow), { onConflict: 'student_id' })
-        .then((res) => {
-          if (res.error) {
-            console.warn('[StudentIdService] Supabase batch import notice:', res.error.message);
-          } else {
-            console.log(`[StudentIdService] Successfully synced ${newRecords.length} student IDs to Supabase.`);
-          }
-        }, (err) => {
-          console.warn('[StudentIdService] Supabase batch import error:', err);
-        });
-
-      EventStore.recordAuditHistory({
-        adminId: adminEmail,
-        adminName: 'Super Administrator',
-        entityType: 'STUDENT_ID',
-        entityId: `BATCH-IMPORT-${Date.now()}`,
-        action: 'BATCH_IMPORT_STUDENT_IDS',
-        newValue: `${addedCount} IDs added (${duplicateCount} duplicates skipped, ${invalidCount} invalid)`,
-        reason: 'Bulk student ID database upload',
+        createdAt: now,
+        updatedAt: now,
       });
     }
 
     return {
-      totalRows: lines.length - startIndex,
-      addedCount,
+      totalRows: Math.max(0, lines.length - startIndex),
+      validRecords,
       duplicateCount,
       invalidCount,
       errorRows,
@@ -694,7 +448,7 @@ export class StudentIdService {
   }
 
   /**
-   * Authoritative async CSV/Excel import: awaits Supabase PostgreSQL batch upsert
+   * Import batch student IDs from CSV/text directly into Supabase `current_student_ids`.
    */
   static async importFromCSVAsync(
     csvContent: string,
@@ -705,316 +459,441 @@ export class StudentIdService {
     duplicateCount: number;
     invalidCount: number;
     errorRows: string[];
-    cloudSyncSuccess?: boolean;
+    cloudSyncSuccess: boolean;
     cloudError?: string;
   }> {
-    const report = this.importFromCSV(csvContent, adminEmail);
-    if (report.addedCount === 0) return report;
+    const parsed = this.parseCSV(csvContent);
+    if (parsed.validRecords.length === 0) {
+      return {
+        totalRows: parsed.totalRows,
+        addedCount: 0,
+        duplicateCount: parsed.duplicateCount,
+        invalidCount: parsed.invalidCount,
+        errorRows: parsed.errorRows,
+        cloudSyncSuccess: true,
+      };
+    }
 
     try {
-      const all = this.getAllStudentIds();
-      const rowsToUpsert = all.slice(0, report.addedCount).map(toStudentIdDbRow);
-
-      const { error } = await supabase
+      // Check existing IDs in Supabase to accurately detect duplicates
+      const { data: existingRows, error: fetchError } = await supabase
         .from('current_student_ids')
-        .upsert(rowsToUpsert, { onConflict: 'student_id' });
+        .select('student_id');
 
-      if (error) {
-        console.warn('[StudentIdService] Cloud batch import notice:', error.message);
-        return { ...report, cloudSyncSuccess: false, cloudError: error.message };
+      if (fetchError) {
+        return {
+          totalRows: parsed.totalRows,
+          addedCount: 0,
+          duplicateCount: parsed.duplicateCount,
+          invalidCount: parsed.invalidCount,
+          errorRows: parsed.errorRows,
+          cloudSyncSuccess: false,
+          cloudError: fetchError.message || 'Failed to verify existing IDs in Supabase.',
+        };
       }
-      return { ...report, cloudSyncSuccess: true };
+
+      const existingIds = new Set(
+        (existingRows || []).map((r: any) => String(r.student_id || '').trim().toUpperCase())
+      );
+
+      let duplicateCount = parsed.duplicateCount;
+      const errorRows = [...parsed.errorRows];
+      const recordsToInsert: CurrentStudentIdRecord[] = [];
+
+      for (const rec of parsed.validRecords) {
+        if (existingIds.has(rec.studentId)) {
+          duplicateCount++;
+          errorRows.push(`Duplicate Student ID "${rec.studentId}" already exists in database`);
+        } else {
+          recordsToInsert.push(rec);
+        }
+      }
+
+      if (recordsToInsert.length === 0) {
+        return {
+          totalRows: parsed.totalRows,
+          addedCount: 0,
+          duplicateCount,
+          invalidCount: parsed.invalidCount,
+          errorRows,
+          cloudSyncSuccess: true,
+        };
+      }
+
+      // Insert in batches of 500
+      const BATCH_SIZE = 500;
+      let addedCount = 0;
+
+      for (let i = 0; i < recordsToInsert.length; i += BATCH_SIZE) {
+        const chunk = recordsToInsert.slice(i, i + BATCH_SIZE);
+        const { data: inserted, error: insertError } = await supabase
+          .from('current_student_ids')
+          .insert(chunk.map(toStudentIdDbRow))
+          .select();
+
+        if (insertError) {
+          return {
+            totalRows: parsed.totalRows,
+            addedCount,
+            duplicateCount,
+            invalidCount: parsed.invalidCount,
+            errorRows,
+            cloudSyncSuccess: false,
+            cloudError: insertError.message || 'Failed to insert CSV batch into Supabase.',
+          };
+        }
+
+        addedCount += Array.isArray(inserted) ? inserted.length : chunk.length;
+      }
+
+      EventStore.recordAuditHistory({
+        adminId: adminEmail,
+        adminName: 'Super Administrator',
+        entityType: 'STUDENT_ID',
+        entityId: `BATCH-IMPORT-${Date.now()}`,
+        action: 'BATCH_IMPORT_STUDENT_IDS',
+        newValue: `${addedCount} IDs added (${duplicateCount} duplicates skipped, ${parsed.invalidCount} invalid)`,
+        reason: 'Bulk student ID database upload',
+      });
+
+      return {
+        totalRows: parsed.totalRows,
+        addedCount,
+        duplicateCount,
+        invalidCount: parsed.invalidCount,
+        errorRows,
+        cloudSyncSuccess: true,
+      };
     } catch (err: any) {
-      console.warn('[StudentIdService] Cloud batch import error:', err);
-      return { ...report, cloudSyncSuccess: false, cloudError: err?.message };
+      return {
+        totalRows: parsed.totalRows,
+        addedCount: 0,
+        duplicateCount: parsed.duplicateCount,
+        invalidCount: parsed.invalidCount,
+        errorRows: parsed.errorRows,
+        cloudSyncSuccess: false,
+        cloudError: err?.message || 'Network error during CSV import to Supabase.',
+      };
     }
   }
 
   /**
-   * Toggle Active / Inactive status of a Student ID (Super Admin only with audit reason)
+   * Toggle Active / Inactive status of a Student ID directly in Supabase.
    */
-  static toggleStatus(id: string, reason: string, adminEmail = 'superadmin'): boolean {
-    const list = this.getAllStudentIds();
-    const match = list.find((r) => r.id === id || r.studentId === id);
-    if (!match) return false;
-
-    const nextStatus = match.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-    const index = list.findIndex((r) => r.id === match.id);
-
-    list[index] = {
-      ...match,
-      status: nextStatus,
-      updatedAt: new Date().toISOString(),
-    };
-
-    persistList(list);
-    supabase.from('current_student_ids').update({
-      status: nextStatus,
-      updated_at: new Date().toISOString(),
-    }).or(`student_id.eq.${match.studentId},id.eq.${match.id}`).then((res) => {
-      if (res.error) console.warn('[StudentIdService] toggleStatus error:', res.error.message);
-    }, (err) => {
-      console.warn('[StudentIdService] toggleStatus network error:', err);
-    });
-
-    EventStore.recordAuditHistory({
-      adminId: adminEmail,
-      adminName: 'Super Administrator',
-      entityType: 'STUDENT_ID',
-      entityId: match.studentId,
-      action: 'TOGGLE_STATUS',
-      previousValue: match.status,
-      newValue: nextStatus,
-      reason: reason.trim(),
-    });
-
-    return true;
-  }
-
-  /**
-   * Authoritative async status toggle with database confirmation
-   */
-  static async toggleStatusAsync(id: string, reason: string, adminEmail = 'superadmin'): Promise<boolean> {
-    const list = this.getAllStudentIds();
-    const match = list.find((r) => r.id === id || r.studentId === id);
-    if (!match) return false;
-
-    const nextStatus = match.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-    const index = list.findIndex((r) => r.id === match.id);
-
-    list[index] = {
-      ...match,
-      status: nextStatus,
-      updatedAt: new Date().toISOString(),
-    };
-
-    persistList(list);
-
-    try {
-      const { error } = await supabase.from('current_student_ids').update({
-        status: nextStatus,
-        updated_at: new Date().toISOString(),
-      }).or(`student_id.eq.${match.studentId},id.eq.${match.id}`);
-
-      if (error) console.warn('[StudentIdService] toggleStatusAsync notice:', error.message);
-    } catch (err) {
-      console.warn('[StudentIdService] toggleStatusAsync network error:', err);
-    }
-
-    EventStore.recordAuditHistory({
-      adminId: adminEmail,
-      adminName: 'Super Administrator',
-      entityType: 'STUDENT_ID',
-      entityId: match.studentId,
-      action: 'TOGGLE_STATUS',
-      previousValue: match.status,
-      newValue: nextStatus,
-      reason: reason.trim(),
-    });
-
-    return true;
-  }
-
-  /**
-   * Update Student ID record details (Super Admin only with audit reason)
-   */
-  static updateRecord(
-    id: string,
-    updates: { studentName?: string; className?: string; academicYear?: string },
+  static async toggleStatusAsync(
+    idOrStudentId: string,
     reason: string,
     adminEmail = 'superadmin'
-  ): boolean {
-    const list = this.getAllStudentIds();
-    const match = list.find((r) => r.id === id || r.studentId === id);
-    if (!match) return false;
+  ): Promise<{ success: boolean; record?: CurrentStudentIdRecord; error?: string }> {
+    const cleanId = (idOrStudentId || '').trim().toUpperCase();
+    if (!cleanId) return { success: false, error: 'Invalid Student ID.' };
 
-    const index = list.findIndex((r) => r.id === match.id);
-    const prev = { ...list[index] };
-    list[index] = {
-      ...list[index],
-      ...updates,
-      updatedAt: new Date().toISOString(),
-    };
+    try {
+      const { data: existing, error: fetchErr } = await supabase
+        .from('current_student_ids')
+        .select('*')
+        .or(`student_id.eq.${cleanId},id.eq.${idOrStudentId}`)
+        .single();
 
-    persistList(list);
+      if (fetchErr || !existing) {
+        return {
+          success: false,
+          error: fetchErr?.message || 'Student ID record not found in Supabase.',
+        };
+      }
 
-    const dbUpdates: any = {
-      updated_at: new Date().toISOString(),
-    };
-    if (updates.studentName !== undefined) dbUpdates.student_name = updates.studentName || null;
-    if (updates.className !== undefined) dbUpdates.class_name = updates.className;
-    if (updates.academicYear !== undefined) dbUpdates.academic_year = updates.academicYear;
+      const nextStatus: StudentIdStatus = existing.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+      const { data: updated, error: updateErr } = await supabase
+        .from('current_student_ids')
+        .update({
+          status: nextStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existing.id)
+        .select()
+        .single();
 
-    supabase.from('current_student_ids').update(dbUpdates).or(`student_id.eq.${match.studentId},id.eq.${match.id}`).then((res) => {
-      if (res.error) console.warn('[StudentIdService] updateRecord error:', res.error.message);
-    }, (err) => {
-      console.warn('[StudentIdService] updateRecord network error:', err);
-    });
+      if (updateErr || !updated) {
+        return {
+          success: false,
+          error: updateErr?.message || 'Failed to update status in Supabase.',
+        };
+      }
 
-    EventStore.recordAuditHistory({
-      adminId: adminEmail,
-      adminName: 'Super Administrator',
-      entityType: 'STUDENT_ID',
-      entityId: match.studentId,
-      action: 'UPDATE_STUDENT_ID',
-      previousValue: JSON.stringify(prev),
-      newValue: JSON.stringify(list[index]),
-      reason: reason.trim(),
-    });
+      const updatedRecord = fromStudentIdDbRow(updated);
 
-    return true;
+      EventStore.recordAuditHistory({
+        adminId: adminEmail,
+        adminName: 'Super Administrator',
+        entityType: 'STUDENT_ID',
+        entityId: updatedRecord.studentId,
+        action: 'TOGGLE_STATUS',
+        previousValue: existing.status,
+        newValue: nextStatus,
+        reason: reason.trim(),
+      });
+
+      return { success: true, record: updatedRecord };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Network error while updating status in Supabase.',
+      };
+    }
   }
 
   /**
-   * Authoritative async update with database confirmation
+   * Update Student ID record details directly in Supabase.
    */
   static async updateRecordAsync(
-    id: string,
+    idOrStudentId: string,
     updates: { studentName?: string; className?: string; academicYear?: string },
     reason: string,
     adminEmail = 'superadmin'
-  ): Promise<boolean> {
-    const list = this.getAllStudentIds();
-    const match = list.find((r) => r.id === id || r.studentId === id);
-    if (!match) return false;
+  ): Promise<{ success: boolean; record?: CurrentStudentIdRecord; error?: string }> {
+    const cleanId = (idOrStudentId || '').trim().toUpperCase();
+    if (!cleanId) return { success: false, error: 'Invalid Student ID.' };
 
-    const index = list.findIndex((r) => r.id === match.id);
-    const prev = { ...list[index] };
-    list[index] = {
-      ...list[index],
-      ...updates,
-      updatedAt: new Date().toISOString(),
-    };
-
-    persistList(list);
-
-    const dbUpdates: any = {
+    const dbUpdates: Record<string, any> = {
       updated_at: new Date().toISOString(),
     };
-    if (updates.studentName !== undefined) dbUpdates.student_name = updates.studentName || null;
-    if (updates.className !== undefined) dbUpdates.class_name = updates.className;
-    if (updates.academicYear !== undefined) dbUpdates.academic_year = updates.academicYear;
+    if (updates.studentName !== undefined) dbUpdates.student_name = updates.studentName.trim() || null;
+    if (updates.className !== undefined) dbUpdates.class_name = updates.className.trim();
+    if (updates.academicYear !== undefined) dbUpdates.academic_year = updates.academicYear.trim();
 
     try {
-      const { error } = await supabase
+      const { data: updated, error } = await supabase
         .from('current_student_ids')
         .update(dbUpdates)
-        .or(`student_id.eq.${match.studentId},id.eq.${match.id}`);
+        .or(`student_id.eq.${cleanId},id.eq.${idOrStudentId}`)
+        .select()
+        .single();
 
-      if (error) console.warn('[StudentIdService] updateRecordAsync notice:', error.message);
-    } catch (err) {
-      console.warn('[StudentIdService] updateRecordAsync network error:', err);
+      if (error || !updated) {
+        return {
+          success: false,
+          error: error?.message || 'Student ID record not found or could not be updated.',
+        };
+      }
+
+      const updatedRecord = fromStudentIdDbRow(updated);
+
+      EventStore.recordAuditHistory({
+        adminId: adminEmail,
+        adminName: 'Super Administrator',
+        entityType: 'STUDENT_ID',
+        entityId: updatedRecord.studentId,
+        action: 'UPDATE_STUDENT_ID',
+        newValue: JSON.stringify(updatedRecord),
+        reason: reason.trim(),
+      });
+
+      return { success: true, record: updatedRecord };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Network error while updating Student ID in Supabase.',
+      };
     }
-
-    EventStore.recordAuditHistory({
-      adminId: adminEmail,
-      adminName: 'Super Administrator',
-      entityType: 'STUDENT_ID',
-      entityId: match.studentId,
-      action: 'UPDATE_STUDENT_ID',
-      previousValue: JSON.stringify(prev),
-      newValue: JSON.stringify(list[index]),
-      reason: reason.trim(),
-    });
-
-    return true;
   }
 
   /**
-   * Delete an un-used Student ID (Super Admin only with audit reason) - Async with database confirmation
+   * Delete an un-used Student ID directly from Supabase.
    */
   static async deleteRecordAsync(
-    id: string,
+    idOrStudentId: string,
     reason: string,
     adminEmail = 'superadmin'
   ): Promise<{ success: boolean; error?: string }> {
-    const list = this.getAllStudentIds();
-    const match = list.find((r) => r.id === id || r.studentId === id);
-    if (!match) return { success: false, error: 'Student ID record not found.' };
-
-    if (match.verificationStatus === 'USED') {
-      return {
-        success: false,
-        error: 'Cannot delete: This Student ID has already been successfully linked to an active registration.',
-      };
-    }
-
-    const cleanId = match.studentId.trim().toUpperCase();
-    addDeletedStudentId(cleanId);
-
-    const filtered = list.filter((r) => r.id !== match.id && r.studentId.trim().toUpperCase() !== cleanId);
-    persistList(filtered);
+    const cleanId = (idOrStudentId || '').trim().toUpperCase();
+    if (!cleanId) return { success: false, error: 'Invalid Student ID.' };
 
     try {
-      const { error } = await supabase
+      const { data: existing, error: fetchErr } = await supabase
+        .from('current_student_ids')
+        .select('*')
+        .or(`student_id.eq.${cleanId},id.eq.${idOrStudentId}`)
+        .single();
+
+      if (fetchErr || !existing) {
+        return {
+          success: false,
+          error: fetchErr?.message || 'Student ID record not found in Supabase.',
+        };
+      }
+
+      if (existing.verification_status === 'USED') {
+        return {
+          success: false,
+          error: 'Cannot delete: This Student ID has already been successfully linked to an active registration.',
+        };
+      }
+
+      const { error: deleteErr } = await supabase
         .from('current_student_ids')
         .delete()
-        .or(`student_id.eq.${cleanId},id.eq.${match.id}`);
+        .eq('id', existing.id);
 
-      if (error) {
-        console.warn('[StudentIdService] Cloud delete notice:', error.message);
+      if (deleteErr) {
+        return {
+          success: false,
+          error: deleteErr.message || 'Failed to delete Student ID from Supabase.',
+        };
       }
+
+      EventStore.recordAuditHistory({
+        adminId: adminEmail,
+        adminName: 'Super Administrator',
+        entityType: 'STUDENT_ID',
+        entityId: existing.student_id,
+        action: 'DELETE_STUDENT_ID',
+        previousValue: `${existing.student_id} (${existing.class_name})`,
+        reason: reason.trim(),
+      });
+
+      return { success: true };
     } catch (err: any) {
-      console.warn('[StudentIdService] Cloud delete error:', err);
+      return {
+        success: false,
+        error: err?.message || 'Network error while deleting Student ID from Supabase.',
+      };
     }
-
-    EventStore.recordAuditHistory({
-      adminId: adminEmail,
-      adminName: 'Super Administrator',
-      entityType: 'STUDENT_ID',
-      entityId: match.studentId,
-      action: 'DELETE_STUDENT_ID',
-      previousValue: `${match.studentId} (${match.className})`,
-      reason: reason.trim(),
-    });
-
-    return { success: true };
   }
 
   /**
-   * Delete an un-used Student ID (Synchronous wrapper for backward compatibility)
+   * Bulk toggle status (ACTIVE / INACTIVE) for multiple Student IDs directly in Supabase.
    */
-  static deleteRecord(id: string, reason: string, adminEmail = 'superadmin'): { success: boolean; error?: string } {
-    const list = this.getAllStudentIds();
-    const match = list.find((r) => r.id === id || r.studentId === id);
-    if (!match) return { success: false, error: 'Student ID record not found.' };
+  static async bulkToggleStatusAsync(
+    ids: string[],
+    targetStatus: StudentIdStatus,
+    reason: string,
+    adminEmail = 'superadmin'
+  ): Promise<{ success: boolean; updatedCount: number; error?: string }> {
+    if (!ids.length) return { success: false, updatedCount: 0, error: 'No records selected.' };
 
-    if (match.verificationStatus === 'USED') {
+    try {
+      const { data, error } = await supabase
+        .from('current_student_ids')
+        .update({
+          status: targetStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', ids)
+        .select();
+
+      if (error) {
+        return {
+          success: false,
+          updatedCount: 0,
+          error: error.message || 'Failed to update selected Student IDs in Supabase.',
+        };
+      }
+
+      const updatedCount = Array.isArray(data) ? data.length : 0;
+
+      EventStore.recordAuditHistory({
+        adminId: adminEmail,
+        adminName: 'Super Administrator',
+        entityType: 'STUDENT_ID',
+        entityId: `BULK-STATUS-${Date.now()}`,
+        action: 'BULK_TOGGLE_STATUS',
+        newValue: `${updatedCount} IDs set to ${targetStatus}`,
+        reason: reason.trim(),
+      });
+
+      return { success: true, updatedCount };
+    } catch (err: any) {
       return {
         success: false,
-        error: 'Cannot delete: This Student ID has already been successfully linked to an active registration.',
+        updatedCount: 0,
+        error: err?.message || 'Network error during bulk status update.',
       };
     }
+  }
 
-    const cleanId = match.studentId.trim().toUpperCase();
-    addDeletedStudentId(cleanId);
+  /**
+   * Bulk delete un-used Student IDs directly from Supabase (USED records are protected & skipped).
+   */
+  static async bulkDeleteRecordsAsync(
+    ids: string[],
+    reason: string,
+    adminEmail = 'superadmin'
+  ): Promise<{
+    success: boolean;
+    deletedCount: number;
+    skippedUsedCount: number;
+    error?: string;
+  }> {
+    if (!ids.length) {
+      return { success: false, deletedCount: 0, skippedUsedCount: 0, error: 'No records selected.' };
+    }
 
-    const filtered = list.filter((r) => r.id !== match.id && r.studentId.trim().toUpperCase() !== cleanId);
-    persistList(filtered);
+    try {
+      const { data: existingRows, error: fetchErr } = await supabase
+        .from('current_student_ids')
+        .select('id, student_id, verification_status')
+        .in('id', ids);
 
-    supabase
-      .from('current_student_ids')
-      .delete()
-      .or(`student_id.eq.${cleanId},id.eq.${match.id}`)
-      .then(
-        (res) => {
-          if (res.error) console.warn('[StudentIdService] deleteRecord notice:', res.error.message);
-        },
-        (err) => {
-          console.warn('[StudentIdService] deleteRecord network error:', err);
-        }
-      );
+      if (fetchErr) {
+        return {
+          success: false,
+          deletedCount: 0,
+          skippedUsedCount: 0,
+          error: fetchErr.message || 'Failed to verify selected records in Supabase.',
+        };
+      }
 
-    EventStore.recordAuditHistory({
-      adminId: adminEmail,
-      adminName: 'Super Administrator',
-      entityType: 'STUDENT_ID',
-      entityId: match.studentId,
-      action: 'DELETE_STUDENT_ID',
-      previousValue: `${match.studentId} (${match.className})`,
-      reason: reason.trim(),
-    });
+      const rows = existingRows || [];
+      const deletableIds = rows
+        .filter((r: any) => r.verification_status !== 'USED')
+        .map((r: any) => r.id);
+      const skippedUsedCount = rows.length - deletableIds.length;
 
-    return { success: true };
+      if (deletableIds.length === 0) {
+        return {
+          success: false,
+          deletedCount: 0,
+          skippedUsedCount,
+          error: 'Selected Student IDs are already USED and cannot be deleted.',
+        };
+      }
+
+      const { error: deleteErr } = await supabase
+        .from('current_student_ids')
+        .delete()
+        .in('id', deletableIds);
+
+      if (deleteErr) {
+        return {
+          success: false,
+          deletedCount: 0,
+          skippedUsedCount,
+          error: deleteErr.message || 'Failed to delete selected Student IDs from Supabase.',
+        };
+      }
+
+      EventStore.recordAuditHistory({
+        adminId: adminEmail,
+        adminName: 'Super Administrator',
+        entityType: 'STUDENT_ID',
+        entityId: `BULK-DELETE-${Date.now()}`,
+        action: 'BULK_DELETE_STUDENT_IDS',
+        previousValue: `${deletableIds.length} IDs deleted (${skippedUsedCount} USED skipped)`,
+        reason: reason.trim(),
+      });
+
+      return {
+        success: true,
+        deletedCount: deletableIds.length,
+        skippedUsedCount,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        deletedCount: 0,
+        skippedUsedCount: 0,
+        error: err?.message || 'Network error during bulk delete.',
+      };
+    }
   }
 }

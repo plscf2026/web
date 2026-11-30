@@ -9,7 +9,8 @@ import {
   isStudentBelowClass6,
 } from './rules';
 import { CurrentStudentIdRecord } from '../types';
-import { StudentIdService, getDeletedStudentIds, clearDeletedStudentIds } from '../services/studentIdStore';
+import { StudentIdService } from '../services/studentIdStore';
+import { supabase } from '../services/supabase';
 import { parseScannedInput } from './tokenGenerator';
 
 test('Strict 11-digit Bangladeshi mobile validation in Contact & Registration forms', () => {
@@ -193,16 +194,15 @@ test('Current Student registration requires verified student ID', () => {
   assert.equal(res2.errors.studentId, undefined);
 });
 
-test('Super Admin student ID import parses flexible headers (student_id, student_name, class, year)', () => {
+test('Super Admin student ID CSV parser parses flexible headers (student_id, student_name, class, year)', () => {
   const csvContent = `student_id, student_name, class, year\nPLSC-TEST-901, Tareq Mahmud, Class 10, 2026\nPLSC-TEST-902, Jannat Ferdous, Class 9, 2026`;
-  const report = StudentIdService.importFromCSV(csvContent);
-  assert.equal(report.addedCount >= 0, true);
-
-  const verified = StudentIdService.verifyStudentId('PLSC-TEST-901');
-  assert.equal(verified.success, true);
-  assert.equal(verified.record?.studentName, 'Tareq Mahmud');
-  assert.equal(verified.record?.className, 'Class 10');
-  assert.equal(verified.record?.academicYear, '2026');
+  const parsed = StudentIdService.parseCSV(csvContent);
+  assert.equal(parsed.totalRows, 2);
+  assert.equal(parsed.validRecords.length, 2);
+  assert.equal(parsed.validRecords[0].studentId, 'PLSC-TEST-901');
+  assert.equal(parsed.validRecords[0].studentName, 'Tareq Mahmud');
+  assert.equal(parsed.validRecords[0].className, 'Class 10');
+  assert.equal(parsed.validRecords[0].academicYear, '2026');
 });
 
 test('Student ID async verification correctly maps student_name from remote database RPC payload', async () => {
@@ -282,65 +282,236 @@ test('isStudentBelowClass6 accurately identifies students below Class 6 across n
   assert.equal(isStudentBelowClass6(undefined), false);
 });
 
-test('Student ID Deletion Engine: Existing and dynamic IDs delete permanently without resurrection', async () => {
-  // Clear any previous test deleted tracking
-  clearDeletedStudentIds();
+test('Supabase-Only Student ID Management: CRUD, Bulk Ops, CSV Import, Storage Clearing & DB Failure Handling', async () => {
+  const origFrom = supabase.from.bind(supabase);
+  let dbRows: any[] = [
+    {
+      id: 'SID-USED-1',
+      student_id: 'PLSC-2026-USED1',
+      student_name: 'Used Student',
+      class_name: 'Class 10',
+      academic_year: '2026',
+      status: 'ACTIVE',
+      verification_status: 'USED',
+      used_registration_id: 'PLSCF-2027-001',
+      reserved_until: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    },
+  ];
 
-  // 1. Initial list has the active seed ID(s) (e.g. PLSC-2026-101)
-  const initialList = StudentIdService.getAllStudentIds();
-  const targetId = initialList[0]?.studentId || 'PLSC-2026-101';
-  const existsBefore = initialList.some((s) => s.studentId === targetId);
-  assert.equal(existsBefore, true, `${targetId} should initially exist`);
+  const createMockTable = () => {
+    const applyOr = (rows: any[], expr: string) => {
+      const parts = expr.split(',');
+      return rows.filter((r) =>
+        parts.some((p) => {
+          const [col, op, val] = p.split('.');
+          if (op === 'eq') return String(r[col]) === val;
+          return false;
+        })
+      );
+    };
 
-  // 2. Delete the existing seed Student ID
-  const deleteRes = await StudentIdService.deleteRecordAsync(targetId, 'Audit Test: Admin removal of test seed ID');
-  assert.equal(deleteRes.success, true, 'Deletion should report success');
+    return {
+      select: (_cols?: string) => ({
+        order: async () => ({ data: [...dbRows], error: null }),
+        or: (expr: string) => ({
+          single: async () => {
+            const match = applyOr(dbRows, expr)[0];
+            return match ? { data: match, error: null } : { data: null, error: { message: 'Not found' } };
+          },
+        }),
+        in: async (_col: string, vals: string[]) => ({
+          data: dbRows.filter((r) => vals.includes(r.id)),
+          error: null,
+        }),
+        then: (resolve: any) => resolve({ data: dbRows.map((r) => ({ student_id: r.student_id })), error: null }),
+      }),
+      insert: (payload: any) => {
+        const items = Array.isArray(payload) ? payload : [payload];
+        for (const item of items) {
+          if (dbRows.some((r) => r.student_id === item.student_id)) {
+            return {
+              select: () => ({
+                single: async () => ({ data: null, error: { code: '23505', message: 'duplicate key' } }),
+                then: (resolve: any) => resolve({ data: null, error: { code: '23505', message: 'duplicate key' } }),
+              }),
+            };
+          }
+        }
+        dbRows.push(...items);
+        return {
+          select: () => ({
+            single: async () => ({ data: items[0], error: null }),
+            then: (resolve: any) => resolve({ data: items, error: null }),
+          }),
+        };
+      },
+      update: (patch: any) => ({
+        eq: (col: string, val: string) => ({
+          select: () => ({
+            single: async () => {
+              const idx = dbRows.findIndex((r) => r[col] === val);
+              if (idx === -1) return { data: null, error: { message: 'Not found' } };
+              dbRows[idx] = { ...dbRows[idx], ...patch };
+              return { data: dbRows[idx], error: null };
+            },
+          }),
+        }),
+        or: (expr: string) => ({
+          select: () => ({
+            single: async () => {
+              const match = applyOr(dbRows, expr)[0];
+              if (!match) return { data: null, error: { message: 'Not found' } };
+              const idx = dbRows.findIndex((r) => r.id === match.id);
+              dbRows[idx] = { ...dbRows[idx], ...patch };
+              return { data: dbRows[idx], error: null };
+            },
+          }),
+        }),
+        in: (_col: string, vals: string[]) => ({
+          select: async () => {
+            const updated: any[] = [];
+            dbRows = dbRows.map((r) => {
+              if (vals.includes(r.id)) {
+                const next = { ...r, ...patch };
+                updated.push(next);
+                return next;
+              }
+              return r;
+            });
+            return { data: updated, error: null };
+          },
+        }),
+      }),
+      delete: () => ({
+        eq: async (col: string, val: string) => {
+          dbRows = dbRows.filter((r) => r[col] !== val);
+          return { error: null };
+        },
+        in: async (_col: string, vals: string[]) => {
+          dbRows = dbRows.filter((r) => !vals.includes(r.id));
+          return { error: null };
+        },
+      }),
+    };
+  };
 
-  // 3. Verify it is removed immediately from getAllStudentIds()
-  const listAfterDelete = StudentIdService.getAllStudentIds();
-  const existsAfter = listAfterDelete.some((s) => s.studentId === targetId);
-  assert.equal(existsAfter, false, `${targetId} must NOT exist in student list after deletion`);
+  try {
+    (supabase as any).from = (table: string) => {
+      if (table === 'current_student_ids') return createMockTable();
+      return origFrom(table);
+    };
 
-  // 4. Verify deleted tracking contains targetId
-  const deletedSet = getDeletedStudentIds();
-  assert.equal(deletedSet.has(targetId), true, `${targetId} must be registered in deleted tracking set`);
+    // 1. Add Student ID directly to Supabase
+    const addRes = await StudentIdService.addStudentIdAsync({
+      studentId: 'PLSC-2026-105',
+      studentName: 'Nafis Fuad',
+      className: 'Class 9',
+      academicYear: '2026',
+    });
+    assert.equal(addRes.success, true);
+    assert.equal(addRes.record?.studentId, 'PLSC-2026-105');
 
-  // 5. Subsequent call (simulating page reload or component re-render) must NEVER resurrect it
-  const listSubsequent = StudentIdService.getAllStudentIds();
-  assert.equal(listSubsequent.some((s) => s.studentId === targetId), false, `${targetId} must remain absent on re-fetch`);
+    // Duplicate ID rejected
+    const dupRes = await StudentIdService.addStudentIdAsync({
+      studentId: 'PLSC-2026-105',
+      className: 'Class 9',
+    });
+    assert.equal(dupRes.success, false);
+    assert.ok(dupRes.error?.includes('already exists'));
 
-  // 6. Test USED student ID protection
-  const usedTarget = initialList.find((s) => s.verificationStatus === 'USED');
-  if (usedTarget) {
-    const cannotDeleteUsed = await StudentIdService.deleteRecordAsync(usedTarget.studentId, 'Attempt delete used');
-    assert.equal(cannotDeleteUsed.success, false, 'USED student ID must be protected from deletion');
-    assert.ok(cannotDeleteUsed.error?.includes('Cannot delete'), 'Error message should explain protection');
+    // 2. Fetch across devices / after storage clearing (no localStorage dependency)
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.clear();
+    }
+    const fetched = await StudentIdService.fetchAllStudentIds();
+    assert.equal(fetched.success, true);
+    assert.equal(fetched.data.some((r) => r.studentId === 'PLSC-2026-105' && r.studentName === 'Nafis Fuad'), true);
+    // Ensure no localStorage keys were created
+    if (typeof window !== 'undefined' && window.localStorage) {
+      assert.equal(window.localStorage.getItem('plscf_current_student_ids_v2'), null);
+      assert.equal(window.localStorage.getItem('plscf_deleted_student_ids_v2'), null);
+    }
+
+    // 3. Edit Student ID
+    const updateRes = await StudentIdService.updateRecordAsync(
+      'PLSC-2026-105',
+      { studentName: 'Nafis Fuad Updated', className: 'Class 10' },
+      'Class promotion'
+    );
+    assert.equal(updateRes.success, true);
+    assert.equal(updateRes.record?.studentName, 'Nafis Fuad Updated');
+    assert.equal(updateRes.record?.className, 'Class 10');
+
+    // 4. Toggle Status
+    const toggleRes = await StudentIdService.toggleStatusAsync('PLSC-2026-105', 'Temporarily suspended');
+    assert.equal(toggleRes.success, true);
+    assert.equal(toggleRes.record?.status, 'INACTIVE');
+
+    // 5. CSV Import with duplicate detection against Supabase
+    const csvRes = await StudentIdService.importFromCSVAsync(
+      'student_id, student_name, class, year\nPLSC-2026-105, Duplicate, Class 10, 2026\nPLSC-2026-201, Amina Khatun, Class 8, 2026\nPLSC-2026-202, Rafiq Islam, Class 7, 2026'
+    );
+    assert.equal(csvRes.cloudSyncSuccess, true);
+    assert.equal(csvRes.addedCount, 2);
+    assert.equal(csvRes.duplicateCount, 1);
+
+    // 6. Bulk Toggle Status & Bulk Delete (USED IDs protected)
+    const afterCsv = await StudentIdService.fetchAllStudentIds();
+    const bulkIds = afterCsv.data
+      .filter((r) => r.studentId === 'PLSC-2026-201' || r.studentId === 'PLSC-2026-202')
+      .map((r) => r.id);
+    const bulkToggle = await StudentIdService.bulkToggleStatusAsync(bulkIds, 'INACTIVE', 'Bulk deactivate');
+    assert.equal(bulkToggle.success, true);
+    assert.equal(bulkToggle.updatedCount, 2);
+
+    const bulkDelete = await StudentIdService.bulkDeleteRecordsAsync(
+      [...bulkIds, 'SID-USED-1'],
+      'Cleanup test batch'
+    );
+    assert.equal(bulkDelete.success, true);
+    assert.equal(bulkDelete.deletedCount, 2);
+    assert.equal(bulkDelete.skippedUsedCount, 1);
+
+    // 7. Single Delete & USED Protection
+    const cannotDeleteUsed = await StudentIdService.deleteRecordAsync('PLSC-2026-USED1', 'Attempt delete used');
+    assert.equal(cannotDeleteUsed.success, false);
+
+    const deleteRes = await StudentIdService.deleteRecordAsync('PLSC-2026-105', 'Cleanup');
+    assert.equal(deleteRes.success, true);
+
+    // 8. Database Connection Failure Handling (must report failure, never fake success)
+    (supabase as any).from = () => ({
+      select: () => ({
+        order: async () => ({ data: null, error: { message: 'Connection refused' } }),
+        then: (resolve: any) => resolve({ data: null, error: { message: 'Connection refused' } }),
+      }),
+      insert: () => ({
+        select: () => ({
+          single: async () => ({ data: null, error: { message: 'Connection refused' } }),
+        }),
+      }),
+    });
+
+    const failedFetch = await StudentIdService.fetchAllStudentIds();
+    assert.equal(failedFetch.success, false);
+    assert.equal(failedFetch.data.length, 0);
+    assert.equal(failedFetch.error, 'Connection refused');
+
+    const failedAdd = await StudentIdService.addStudentIdAsync({
+      studentId: 'PLSC-2026-999',
+      className: 'Class 9',
+    });
+    assert.equal(failedAdd.success, false);
+    assert.equal(failedAdd.error, 'Connection refused');
+
+    const failedCsv = await StudentIdService.importFromCSVAsync(
+      'student_id, student_name, class, year\nPLSC-2026-888, Test Student, Class 9, 2026'
+    );
+    assert.equal(failedCsv.cloudSyncSuccess, false);
+    assert.equal(failedCsv.addedCount, 0);
+  } finally {
+    (supabase as any).from = origFrom;
   }
-
-  // 7. Test Add, Update, and Delete on dynamic Student ID
-  const dynamicId = 'PLSC-DYN-999';
-  const addRes = await StudentIdService.addStudentIdAsync({
-    studentId: dynamicId,
-    studentName: 'Dynamic Student',
-    className: 'Class 10',
-    academicYear: '2026',
-  });
-  assert.equal(addRes.success, true);
-
-  const listWithDynamic = StudentIdService.getAllStudentIds();
-  assert.equal(listWithDynamic.some((s) => s.studentId === dynamicId), true);
-
-  // Update dynamic
-  const updateRes = await StudentIdService.updateRecordAsync(dynamicId, {
-    studentName: 'Dynamic Student Updated',
-  }, 'Name correction');
-  assert.equal(updateRes, true);
-
-  const updatedRec = StudentIdService.getAllStudentIds().find((s) => s.studentId === dynamicId);
-  assert.equal(updatedRec?.studentName, 'Dynamic Student Updated');
-
-  // Delete dynamic
-  const deleteDynRes = await StudentIdService.deleteRecordAsync(dynamicId, 'Cleaning up dynamic test ID');
-  assert.equal(deleteDynRes.success, true);
-  assert.equal(StudentIdService.getAllStudentIds().some((s) => s.studentId === dynamicId), false);
 });

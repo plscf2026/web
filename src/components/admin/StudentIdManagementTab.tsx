@@ -30,9 +30,10 @@ interface StudentIdManagementTabProps {
 export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
   language,
 }) => {
-  const [studentIds, setStudentIds] = useState<CurrentStudentIdRecord[]>(() =>
-    StudentIdService.getAllStudentIds()
-  );
+  const [studentIds, setStudentIds] = useState<CurrentStudentIdRecord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClass, setSelectedClass] = useState('ALL');
   const [selectedYear, setSelectedYear] = useState('ALL');
@@ -47,28 +48,56 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
     setCurrentPage(1);
   }, [searchQuery, selectedClass, selectedYear, selectedUsage]);
 
-  // Synchronize student IDs with Supabase on mount
+  const loadStudentIds = async (showSpinner = false) => {
+    if (showSpinner) setIsLoading(true);
+    const res = await StudentIdService.fetchAllStudentIds();
+    if (res.success) {
+      setStudentIds(res.data);
+      setLoadError(null);
+      setSelectedIds((prev) => prev.filter((id) => res.data.some((r) => r.id === id)));
+    } else {
+      setLoadError(
+        res.error ||
+          (language === 'bn'
+            ? 'ডাটাবেজ থেকে স্টুডেন্ট আইডি লোড করা যায়নি।'
+            : 'Failed to load Student IDs from Supabase.')
+      );
+    }
+    setIsLoading(false);
+  };
+
+  // Fetch student IDs from Supabase on mount
   useEffect(() => {
     let active = true;
-    StudentIdService.syncWithSupabase()
-      .then((list) => {
-        if (active && Array.isArray(list)) {
-          setStudentIds(list);
-        }
-      })
-      .catch(() => {});
+    setIsLoading(true);
+    StudentIdService.fetchAllStudentIds().then((res) => {
+      if (!active) return;
+      if (res.success) {
+        setStudentIds(res.data);
+        setLoadError(null);
+      } else {
+        setLoadError(
+          res.error ||
+            (language === 'bn'
+              ? 'ডাটাবেজ থেকে স্টুডেন্ট আইডি লোড করা যায়নি।'
+              : 'Failed to load Student IDs from Supabase.')
+        );
+      }
+      setIsLoading(false);
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [language]);
 
   // Modal States
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [editingRecord, setEditingRecord] = useState<CurrentStudentIdRecord | null>(null);
   const [auditModalAction, setAuditModalAction] = useState<{
-    type: 'TOGGLE_STATUS' | 'DELETE';
-    record: CurrentStudentIdRecord;
+    type: 'TOGGLE_STATUS' | 'DELETE' | 'BULK_ACTIVATE' | 'BULK_DEACTIVATE' | 'BULK_DELETE';
+    record?: CurrentStudentIdRecord;
+    bulkIds?: string[];
   } | null>(null);
   const [auditReason, setAuditReason] = useState('');
   const [actionMessage, setActionMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -83,20 +112,20 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
   const [csvContent, setCsvContent] = useState('');
   const [isImporting, setIsImporting] = useState(false);
   const [isAddingSingle, setIsAddingSingle] = useState(false);
+  const [isUpdatingRecord, setIsUpdatingRecord] = useState(false);
+  const [isProcessingAudit, setIsProcessingAudit] = useState(false);
   const [importReport, setImportReport] = useState<{
     totalRows: number;
     addedCount: number;
     duplicateCount: number;
     invalidCount: number;
     errorRows: string[];
+    cloudSyncSuccess?: boolean;
+    cloudError?: string;
   } | null>(null);
 
-  const refreshList = () => {
-    setStudentIds(StudentIdService.getAllStudentIds());
-  };
-
   const metrics = useMemo(() => {
-    return StudentIdService.getMetrics();
+    return StudentIdService.computeMetrics(studentIds);
   }, [studentIds]);
 
   // Filtered List
@@ -117,6 +146,27 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
     });
   }, [studentIds, selectedClass, selectedYear, selectedUsage, searchQuery]);
 
+  const paginatedList = useMemo(
+    () => paginate(filteredList, currentPage, pageSize),
+    [filteredList, currentPage, pageSize]
+  );
+
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllPage = () => {
+    const pageIds = paginatedList.map((r) => r.id);
+    const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+    }
+  };
+
   // Handle Add Single ID
   const handleAddSingleId = async (e: React.SyntheticEvent) => {
     e.preventDefault();
@@ -132,18 +182,21 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
       });
 
       if (res.success) {
-        refreshList();
+        await loadStudentIds();
         setShowAddModal(false);
         setNewId('');
         setNewName('');
         setActionMessage({
-          text: language === 'bn' ? 'স্টুডেন্ট আইডি সফলভাবে ডাটাবেজে যুক্ত করা হয়েছে।' : 'Student ID added to database successfully.',
+          text:
+            language === 'bn'
+              ? 'স্টুডেন্ট আইডি সফলভাবে সুপাবেজ ডাটাবেজে যুক্ত করা হয়েছে।'
+              : 'Student ID saved to Supabase database successfully.',
           type: 'success',
         });
-        setTimeout(() => setActionMessage(null), 3000);
+        setTimeout(() => setActionMessage(null), 3500);
       } else {
         setActionMessage({
-          text: res.error || 'Failed to add student ID',
+          text: res.error || 'Failed to add student ID to Supabase.',
           type: 'error',
         });
       }
@@ -159,15 +212,33 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
     try {
       const res = await StudentIdService.importFromCSVAsync(csvContent);
       setImportReport(res);
-      refreshList();
-      if (res.addedCount > 0) {
+      if (!res.cloudSyncSuccess) {
         setActionMessage({
-          text: language === 'bn'
-            ? `${res.addedCount}টি নতুন আইডি সফলভাবে ডাটাবেজে আপলোড হয়েছে।`
-            : `Successfully uploaded ${res.addedCount} new Student IDs to database.`,
+          text:
+            res.cloudError ||
+            (language === 'bn'
+              ? 'সুপাবেজ ডাটাবেজে সিএসভি আপলোড ব্যর্থ হয়েছে।'
+              : 'Failed to upload CSV records to Supabase database.'),
+          type: 'error',
+        });
+      } else if (res.addedCount > 0) {
+        await loadStudentIds();
+        setActionMessage({
+          text:
+            language === 'bn'
+              ? `${res.addedCount}টি নতুন আইডি সফলভাবে সুপাবেজ ডাটাবেজে আপলোড হয়েছে।`
+              : `Successfully uploaded ${res.addedCount} new Student IDs to Supabase.`,
           type: 'success',
         });
         setTimeout(() => setActionMessage(null), 4000);
+      } else {
+        setActionMessage({
+          text:
+            language === 'bn'
+              ? 'কোনো নতুন আইডি যুক্ত হয়নি (সবগুলো ডুপ্লিকেট অথবা অবৈধ)।'
+              : 'No new Student IDs were added (all rows were duplicates or invalid).',
+          type: 'error',
+        });
       }
     } finally {
       setIsImporting(false);
@@ -199,76 +270,154 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
     document.body.removeChild(link);
   };
 
-  // Handle Confirmed Audit Action (Toggle or Delete)
+  // Handle Confirmed Audit Action (Single or Bulk Toggle / Delete)
   const handleConfirmAuditAction = async () => {
     if (!auditModalAction || !auditReason.trim()) return;
+    setIsProcessingAudit(true);
 
-    if (auditModalAction.type === 'TOGGLE_STATUS') {
-      const nextStatus: StudentIdStatus = auditModalAction.record.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-      const updated = await StudentIdService.toggleStatusAsync(
-        auditModalAction.record.studentId,
-        auditReason.trim(),
-        'SUPER_ADMIN'
-      );
-      if (updated) {
-        refreshList();
-        setActionMessage({
-          text: language === 'bn'
-            ? `আইডি ${auditModalAction.record.studentId} স্ট্যাটাস পরিবর্তন করা হয়েছে।`
-            : `ID ${auditModalAction.record.studentId} status updated to ${nextStatus}.`,
-          type: 'success',
-        });
-      } else {
-        setActionMessage({ text: 'Student ID record was not found.', type: 'error' });
+    try {
+      if (auditModalAction.type === 'TOGGLE_STATUS' && auditModalAction.record) {
+        const nextStatus: StudentIdStatus =
+          auditModalAction.record.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+        const res = await StudentIdService.toggleStatusAsync(
+          auditModalAction.record.studentId,
+          auditReason.trim(),
+          'SUPER_ADMIN'
+        );
+        if (res.success) {
+          await loadStudentIds();
+          setActionMessage({
+            text:
+              language === 'bn'
+                ? `আইডি ${auditModalAction.record.studentId} স্ট্যাটাস পরিবর্তন করা হয়েছে।`
+                : `ID ${auditModalAction.record.studentId} status updated to ${nextStatus}.`,
+            type: 'success',
+          });
+        } else {
+          setActionMessage({
+            text: res.error || 'Failed to update Student ID status in Supabase.',
+            type: 'error',
+          });
+        }
+      } else if (auditModalAction.type === 'DELETE' && auditModalAction.record) {
+        const res = await StudentIdService.deleteRecordAsync(
+          auditModalAction.record.studentId,
+          auditReason.trim(),
+          'SUPER_ADMIN'
+        );
+        if (res.success) {
+          await loadStudentIds();
+          setActionMessage({
+            text:
+              language === 'bn'
+                ? `আইডি ${auditModalAction.record.studentId} সফলভাবে মুছে ফেলা হয়েছে।`
+                : `ID ${auditModalAction.record.studentId} deleted from Supabase successfully.`,
+            type: 'success',
+          });
+        } else {
+          setActionMessage({
+            text: res.error || 'Failed to delete record from Supabase.',
+            type: 'error',
+          });
+        }
+      } else if (
+        (auditModalAction.type === 'BULK_ACTIVATE' || auditModalAction.type === 'BULK_DEACTIVATE') &&
+        auditModalAction.bulkIds?.length
+      ) {
+        const targetStatus: StudentIdStatus =
+          auditModalAction.type === 'BULK_ACTIVATE' ? 'ACTIVE' : 'INACTIVE';
+        const res = await StudentIdService.bulkToggleStatusAsync(
+          auditModalAction.bulkIds,
+          targetStatus,
+          auditReason.trim(),
+          'SUPER_ADMIN'
+        );
+        if (res.success) {
+          setSelectedIds([]);
+          await loadStudentIds();
+          setActionMessage({
+            text:
+              language === 'bn'
+                ? `${res.updatedCount}টি আইডির স্ট্যাটাস ${targetStatus} করা হয়েছে।`
+                : `Updated ${res.updatedCount} Student IDs to ${targetStatus}.`,
+            type: 'success',
+          });
+        } else {
+          setActionMessage({
+            text: res.error || 'Bulk status update failed in Supabase.',
+            type: 'error',
+          });
+        }
+      } else if (auditModalAction.type === 'BULK_DELETE' && auditModalAction.bulkIds?.length) {
+        const res = await StudentIdService.bulkDeleteRecordsAsync(
+          auditModalAction.bulkIds,
+          auditReason.trim(),
+          'SUPER_ADMIN'
+        );
+        if (res.success) {
+          setSelectedIds([]);
+          await loadStudentIds();
+          const skipMsg =
+            res.skippedUsedCount > 0 ? ` (${res.skippedUsedCount} USED IDs protected)` : '';
+          setActionMessage({
+            text:
+              language === 'bn'
+                ? `${res.deletedCount}টি আইডি মুছে ফেলা হয়েছে।`
+                : `Deleted ${res.deletedCount} Student IDs from Supabase${skipMsg}.`,
+            type: 'success',
+          });
+        } else {
+          setActionMessage({
+            text: res.error || 'Bulk delete failed in Supabase.',
+            type: 'error',
+          });
+        }
       }
-    } else if (auditModalAction.type === 'DELETE') {
-      const res = await StudentIdService.deleteRecordAsync(
-        auditModalAction.record.studentId,
-        auditReason.trim(),
-        'SUPER_ADMIN'
-      );
-      if (res.success) {
-        refreshList();
-        setActionMessage({
-          text: language === 'bn'
-            ? `আইডি ${auditModalAction.record.studentId} সফলভাবে মুছে ফেলা হয়েছে।`
-            : `ID ${auditModalAction.record.studentId} deleted successfully.`,
-          type: 'success',
-        });
-      } else {
-        setActionMessage({
-          text: res.error || 'Failed to delete record',
-          type: 'error',
-        });
-      }
+
+      setAuditModalAction(null);
+      setAuditReason('');
+      setTimeout(() => setActionMessage(null), 4000);
+    } finally {
+      setIsProcessingAudit(false);
     }
-
-    setAuditModalAction(null);
-    setAuditReason('');
-    setTimeout(() => setActionMessage(null), 3500);
   };
 
   // Handle Edit Update
   const handleUpdateRecord = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!editingRecord) return;
+    setIsUpdatingRecord(true);
 
-    const res = await StudentIdService.updateRecordAsync(editingRecord.studentId, {
-      studentName: editingRecord.studentName,
-      className: editingRecord.className,
-      academicYear: editingRecord.academicYear,
-    }, 'Student ID details updated from the admin panel.');
+    try {
+      const res = await StudentIdService.updateRecordAsync(
+        editingRecord.studentId,
+        {
+          studentName: editingRecord.studentName,
+          className: editingRecord.className,
+          academicYear: editingRecord.academicYear,
+        },
+        'Student ID details updated from the admin panel.'
+      );
 
-    if (res) {
-      refreshList();
-      setEditingRecord(null);
-      setActionMessage({
-        text: language === 'bn' ? 'রেকর্ড সফলভাবে হালনাগাদ করা হয়েছে।' : 'Record updated successfully.',
-        type: 'success',
-      });
-      setTimeout(() => setActionMessage(null), 3000);
-    } else {
-      setActionMessage({ text: 'Student ID record was not found.', type: 'error' });
+      if (res.success) {
+        await loadStudentIds();
+        setEditingRecord(null);
+        setActionMessage({
+          text:
+            language === 'bn'
+              ? 'রেকর্ড সফলভাবে সুপাবেজে হালনাগাদ করা হয়েছে।'
+              : 'Record updated in Supabase successfully.',
+          type: 'success',
+        });
+        setTimeout(() => setActionMessage(null), 3500);
+      } else {
+        setActionMessage({
+          text: res.error || 'Failed to update Student ID record in Supabase.',
+          type: 'error',
+        });
+      }
+    } finally {
+      setIsUpdatingRecord(false);
     }
   };
 
@@ -349,6 +498,17 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
           >
             <Download className="w-4 h-4 text-slate-600" />
             <span>{language === 'bn' ? 'রপ্তানি' : 'Export'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => loadStudentIds(true)}
+            disabled={isLoading}
+            className="px-3 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+            title="Refresh from Supabase"
+          >
+            <RefreshCw className={`w-4 h-4 text-[#0284C7] ${isLoading ? 'animate-spin' : ''}`} />
+            <span>{language === 'bn' ? 'রিফ্রেশ' : 'Refresh'}</span>
           </button>
         </div>
       </div>
@@ -493,13 +653,105 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
         </div>
       </div>
 
+      {/* Bulk Actions Toolbar */}
+      {selectedIds.length > 0 && (
+        <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="font-bold text-sky-900">
+            {language === 'bn'
+              ? `${selectedIds.length}টি স্টুডেন্ট আইডি নির্বাচিত হয়েছে`
+              : `${selectedIds.length} Student ID${selectedIds.length > 1 ? 's' : ''} selected`}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setAuditModalAction({
+                  type: 'BULK_ACTIVATE',
+                  bulkIds: selectedIds,
+                })
+              }
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+            >
+              {language === 'bn' ? 'সক্রিয় করুন' : 'Activate Selected'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setAuditModalAction({
+                  type: 'BULK_DEACTIVATE',
+                  bulkIds: selectedIds,
+                })
+              }
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
+            >
+              {language === 'bn' ? 'নিষ্ক্রিয় করুন' : 'Deactivate Selected'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setAuditModalAction({
+                  type: 'BULK_DELETE',
+                  bulkIds: selectedIds,
+                })
+              }
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+            >
+              {language === 'bn' ? 'মুছে ফেলুন' : 'Delete Selected'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer"
+            >
+              {language === 'bn' ? 'বাতিল' : 'Clear'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Student IDs Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        {loadError ? (
+          <div className="p-8 text-center text-xs space-y-3">
+            <AlertTriangle className="w-7 h-7 text-rose-500 mx-auto" />
+            <div className="font-bold text-rose-800">{loadError}</div>
+            <button
+              type="button"
+              onClick={() => loadStudentIds(true)}
+              className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{language === 'bn' ? 'আবার চেষ্টা করুন' : 'Retry Connection'}</span>
+            </button>
+          </div>
+        ) : isLoading ? (
+          <div className="p-10 text-center text-xs text-slate-500 space-y-2">
+            <RefreshCw className="w-6 h-6 text-[#0284C7] animate-spin mx-auto" />
+            <div>
+              {language === 'bn'
+                ? 'সুপাবেজ ডাটাবেজ থেকে স্টুডেন্ট আইডি লোড হচ্ছে...'
+                : 'Loading Student IDs from Supabase...'}
+            </div>
+          </div>
+        ) : (
+          <>
         {/* Desktop Table View (>= 640px) */}
         <div className="hidden sm:block overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="bg-[#0F172A] text-white uppercase text-[11px] tracking-wider">
+                <th className="py-3 px-3 w-10">
+                  <input
+                    type="checkbox"
+                    checked={
+                      paginatedList.length > 0 &&
+                      paginatedList.every((r) => selectedIds.includes(r.id))
+                    }
+                    onChange={toggleSelectAllPage}
+                    aria-label="Select all on page"
+                    className="rounded border-slate-400 cursor-pointer"
+                  />
+                </th>
                 <th className="py-3 px-4 font-bold">Student ID</th>
                 <th className="py-3 px-4 font-bold">Student Name</th>
                 <th className="py-3 px-4 font-bold">Class</th>
@@ -513,14 +765,24 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
             <tbody className="divide-y divide-slate-100">
               {filteredList.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                  <td colSpan={9} className="py-8 text-center text-slate-500">
                     <AlertTriangle className="w-6 h-6 text-amber-500 mx-auto mb-2" />
                     <div>{language === 'bn' ? 'কোনো স্টুডেন্ট আইডি পাওয়া যায়নি।' : 'No Student ID records match your criteria.'}</div>
                   </td>
                 </tr>
               ) : (
-                paginate(filteredList, currentPage, pageSize).map((item) => (
+                paginatedList.map((item) => (
                   <tr key={item.studentId} className="hover:bg-slate-50/70 transition-colors">
+                    {/* Bulk Select */}
+                    <td className="py-3 px-3">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(item.id)}
+                        onChange={() => toggleSelectId(item.id)}
+                        aria-label={`Select ${item.studentId}`}
+                        className="rounded border-slate-300 cursor-pointer"
+                      />
+                    </td>
                     {/* Student ID */}
                     <td className="py-3 px-4 font-mono font-bold text-slate-900">
                       {item.studentId}
@@ -653,14 +915,23 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
               <div>{language === 'bn' ? 'কোনো স্টুডেন্ট আইডি পাওয়া যায়নি।' : 'No Student ID records match your criteria.'}</div>
             </div>
           ) : (
-            paginate(filteredList, currentPage, pageSize).map((item) => (
+            paginatedList.map((item) => (
               <div key={`mobile-id-${item.studentId}`} className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-3">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="font-mono font-bold text-slate-900 block text-sm">{item.studentId}</span>
-                    <span className="font-semibold text-slate-800 text-xs block">
-                      {item.studentName || <span className="text-slate-400 italic">Name Not set</span>}
-                    </span>
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(item.id)}
+                      onChange={() => toggleSelectId(item.id)}
+                      aria-label={`Select ${item.studentId}`}
+                      className="mt-1 rounded border-slate-300 cursor-pointer"
+                    />
+                    <div>
+                      <span className="font-mono font-bold text-slate-900 block text-sm">{item.studentId}</span>
+                      <span className="font-semibold text-slate-800 text-xs block">
+                        {item.studentName || <span className="text-slate-400 italic">Name Not set</span>}
+                      </span>
+                    </div>
                   </div>
                   <div className="flex flex-col items-end gap-1">
                     <span
@@ -762,6 +1033,8 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
           onPageSizeChange={setPageSize}
           language={language}
         />
+          </>
+        )}
       </div>
 
       {/* MODAL: ADD SINGLE STUDENT ID */}
@@ -931,9 +1204,12 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold cursor-pointer"
+                  disabled={isUpdatingRecord}
+                  className="px-5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-bold cursor-pointer disabled:opacity-50"
                 >
-                  {language === 'bn' ? 'হালনাগাদ করুন' : 'Update Record'}
+                  {isUpdatingRecord
+                    ? language === 'bn' ? 'হালনাগাদ হচ্ছে...' : 'Updating in Database...'
+                    : language === 'bn' ? 'হালনাগাদ করুন' : 'Update Record'}
                 </button>
               </div>
             </form>
@@ -1075,6 +1351,14 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
                   ? language === 'bn'
                     ? 'আইডি মুছে ফেলার নিশ্চিতকরণ'
                     : 'Confirm Student ID Deletion'
+                  : auditModalAction.type === 'BULK_DELETE'
+                  ? language === 'bn'
+                    ? 'একাধিক আইডি মুছে ফেলার নিশ্চিতকরণ'
+                    : 'Confirm Bulk Student ID Deletion'
+                  : auditModalAction.type === 'BULK_ACTIVATE' || auditModalAction.type === 'BULK_DEACTIVATE'
+                  ? language === 'bn'
+                    ? 'একাধিক আইডি স্ট্যাটাস পরিবর্তনের নিশ্চিতকরণ'
+                    : 'Confirm Bulk Status Change'
                   : language === 'bn'
                   ? 'আইডি স্ট্যাটাস পরিবর্তনের নিশ্চিতকরণ'
                   : 'Confirm ID Status Change'}
@@ -1082,11 +1366,20 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
             </div>
 
             <div className="text-xs text-slate-600 space-y-2 mb-4">
-              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div><strong>Student ID:</strong> {auditModalAction.record.studentId}</div>
-                <div><strong>Student:</strong> {auditModalAction.record.studentName || 'N/A'} ({auditModalAction.record.className})</div>
-                <div><strong>Current Status:</strong> {auditModalAction.record.status} ({auditModalAction.record.verificationStatus})</div>
-              </div>
+              {auditModalAction.record ? (
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div><strong>Student ID:</strong> {auditModalAction.record.studentId}</div>
+                  <div><strong>Student:</strong> {auditModalAction.record.studentName || 'N/A'} ({auditModalAction.record.className})</div>
+                  <div><strong>Current Status:</strong> {auditModalAction.record.status} ({auditModalAction.record.verificationStatus})</div>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <div><strong>Selected Records:</strong> {auditModalAction.bulkIds?.length || 0} Student IDs</div>
+                  {auditModalAction.type === 'BULK_DELETE' && (
+                    <div className="text-amber-700 mt-1">USED student IDs are automatically protected and will not be deleted.</div>
+                  )}
+                </div>
+              )}
               <p className="font-semibold text-rose-700">
                 {language === 'bn'
                   ? 'নিরাপত্তা অডিট লগিংয়ের জন্য অনুগ্রহ করে পরিবর্তনের কারণ উল্লেখ করুন:'
@@ -1120,7 +1413,8 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
                     setAuditModalAction(null);
                     setAuditReason('');
                   }}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold cursor-pointer"
+                  disabled={isProcessingAudit}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {language === 'bn' ? 'বাতিল' : 'Cancel'}
                 </button>
@@ -1128,14 +1422,18 @@ export const StudentIdManagementTab: React.FC<StudentIdManagementTabProps> = ({
                 <button
                   type="button"
                   onClick={handleConfirmAuditAction}
-                  disabled={!auditReason.trim()}
+                  disabled={!auditReason.trim() || isProcessingAudit}
                   className={`px-5 py-2 rounded-xl font-bold text-white cursor-pointer ${
-                    auditModalAction.type === 'DELETE'
+                    auditModalAction.type === 'DELETE' || auditModalAction.type === 'BULK_DELETE'
                       ? 'bg-rose-600 hover:bg-rose-700'
                       : 'bg-[#0284C7] hover:bg-[#0EA5E9]'
                   } disabled:opacity-50`}
                 >
-                  {auditModalAction.type === 'DELETE'
+                  {isProcessingAudit
+                    ? language === 'bn'
+                      ? 'প্রক্রিয়াধীন...'
+                      : 'Processing...'
+                    : auditModalAction.type === 'DELETE' || auditModalAction.type === 'BULK_DELETE'
                     ? language === 'bn'
                       ? 'মুছে ফেলুন'
                       : 'Delete Record'

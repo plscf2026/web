@@ -56,10 +56,10 @@ test('1. Registration validation requires valid address (>= 2 chars) matching se
   assert.ok(shortAddress.errors.address);
 });
 
-test('2. StudentIdService.verifyStudentIdAsync prioritizes authoritative cloud RPC over stale seed cache', async () => {
+test('2. StudentIdService.verifyStudentIdAsync relies exclusively on authoritative Supabase RPC with zero offline seed fallback', async () => {
   const origRpc = supabase.rpc.bind(supabase);
   try {
-    // Cloud reports seed ID PLSC-2026-101 is ALREADY_USED
+    // Cloud reports ID PLSC-2026-101 is ALREADY_USED
     (supabase as any).rpc = async (fnName: string) => {
       if (fnName === 'rpc_verify_student_id') {
         return { data: { success: false, status: 'ALREADY_USED' }, error: null };
@@ -71,13 +71,13 @@ test('2. StudentIdService.verifyStudentIdAsync prioritizes authoritative cloud R
     assert.equal(cloudUsed.success, false);
     assert.equal(cloudUsed.status, 'ALREADY_USED');
 
-    // Network/transport failure falls back gracefully to local cache for offline testing
+    // Network/transport failure must NOT fall back to localStorage or hardcoded seed data
     (supabase as any).rpc = async () => {
       return { data: null, error: { message: 'TypeError: fetch failed' } };
     };
-    const offlineSeed = await StudentIdService.verifyStudentIdAsync('PLSC-2026-101');
-    assert.equal(offlineSeed.success, true);
-    assert.equal(offlineSeed.status, 'AVAILABLE');
+    const networkFailure = await StudentIdService.verifyStudentIdAsync('PLSC-2026-101');
+    assert.equal(networkFailure.success, false);
+    assert.equal(networkFailure.isNetworkError, true);
   } finally {
     (supabase as any).rpc = origRpc;
   }
