@@ -68,20 +68,6 @@ GRANT ALL ON public.current_student_ids TO authenticated, service_role;
 -- 5. Seed initial official student records (Idempotent seed)
 INSERT INTO public.current_student_ids (id, student_id, student_name, class_name, academic_year, status, verification_status)
 VALUES
-    ('STU-REC-101', 'PLSC-2026-101', 'Samiul Islam', 'Class 10', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-102', 'PLSC-2026-102', 'Mehedi Hasan', 'Class 10', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-103', 'PLSC-2026-103', 'Fatema Tuj Zohra', 'Class 10', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-104', 'PLSC-2026-104', 'Ayesha Siddiqua', 'Class 12', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-105', 'PLSC-2026-105', 'Nafis Fuad', 'Class 9', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-106', 'PLSC-2026-106', 'Sadia Afrin', 'Class 11', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-107', 'PLSC-2026-107', 'Rifat Hossain', 'Class 11', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-108', 'PLSC-2026-108', 'Nusrat Binte Alam', 'Class 12', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-109', 'PLSC-2026-109', 'Tahsin Ahmed', 'Class 9', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-110', 'PLSC-2026-110', 'Farzana Akter', 'Class 10', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-111', 'PLSC-2026-111', 'Tanvir Mahmud', 'Class 12', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-112', 'PLSC-2026-112', 'Mahira Khan', 'Class 8', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-113', 'PLSC-2026-113', 'Zubair Rahman', 'Class 7', '2026', 'ACTIVE', 'AVAILABLE'),
-    ('STU-REC-114', 'PLSC-2026-114', 'Samia Sultana', 'Class 6', '2026', 'ACTIVE', 'AVAILABLE'),
     ('STU-REC-115', 'PLSC-2026-115', 'Rayhan Kabir', 'Class 11', '2026', 'ACTIVE', 'AVAILABLE')
 ON CONFLICT (student_id) DO UPDATE SET
     student_name = EXCLUDED.student_name,
