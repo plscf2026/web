@@ -33,6 +33,7 @@ import {
   GovernanceSettingsService,
   GovernanceSettingsSnapshot,
 } from './services/governanceSettingsService';
+import { PaymentRecoveryBanner } from './components/PaymentRecoveryBanner';
 
 // Route-level code-splitting: heavy pages and portals are loaded on-demand
 const RegistrationPage = lazy(() => import('./components/RegistrationPage').then((m) => ({ default: m.RegistrationPage })));
@@ -722,6 +723,35 @@ export default function App() {
           governanceStatus={governanceSnapshot.status}
         />
       </div>
+
+      {/* Payment Recovery Banner (shown after page refresh if a recent pending payment exists) */}
+      {!isPaymentModalOpen && (
+        <PaymentRecoveryBanner
+          language={language}
+          onCheckStatus={(invoiceNumber) => {
+            const session = PayStationService.getPendingSession();
+            if (session && session.type === 'registration' && session.formData) {
+              handleNavigate('register', true, { category: session.formData.category });
+              setPendingRegistrationData(session.formData);
+              setPreservedRegistrationData(session.formData);
+              if (session.fees) {
+                setPendingFees(session.fees);
+              }
+              setPaymentModalInvoice(invoiceNumber);
+              setPaymentModalError('');
+              setPaymentModalStep('verifying');
+              setIsPaymentModalOpen(true);
+            } else if (session && session.type === 'donation') {
+              try {
+                sessionStorage.setItem('plscf_returned_donation_invoice', invoiceNumber);
+              } catch { /* ignore */ }
+              handleNavigate('donate', true);
+            } else {
+              handleNavigate('find-ticket', true);
+            }
+          }}
+        />
+      )}
 
       {/* Secure Payment Gateway Modal */}
       {isPaymentModalOpen && pendingRegistrationData && (
