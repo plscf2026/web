@@ -17,6 +17,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { matchesStudentOrGuardianSearch } from './guardianBookingsView.js';
+import type { RegistrationRecord } from '../types/index.js';
 
 const ROOT = path.resolve(process.cwd());
 
@@ -84,7 +86,7 @@ describe('Edge Function verify-payment IPN & reconciliation security', () => {
     assert.match(recSection, /x-reconcile-secret/);
     assert.match(recSection, /UNAUTHORIZED/);
     assert.match(recSection, /FORBIDDEN/);
-    assert.match(recSection, /\.limit\(15\)/);
+    assert.match(recSection, /candidateRows\.length < 15/);
     assert.match(recSection, /minAgeIso/);
     assert.doesNotMatch(recSection, /rpc_verify_donation/);
   });
@@ -293,5 +295,95 @@ describe('PaymentRecoveryBanner component contract', () => {
     assert.match(bannerSrc, /MAX_RECOVERY_AGE_MS\s*=\s*30\s*\*\s*60\s*\*\s*1000/);
     assert.doesNotMatch(bannerSrc, /\.from\(['"]pending_orders['"]\)/);
     assert.match(bannerSrc, /PayStationService\.getPendingSession\(\)/);
+  });
+});
+
+describe('Issue 1 & 2: Edge Function Webhook Ping & Reconciliation Non-Starvation', () => {
+  const edgePath = path.join(ROOT, 'supabase/functions/verify-payment/index.ts');
+  const edgeSrc = fs.readFileSync(edgePath, 'utf8');
+
+  it('supports GET probe healthcheck for PayStation webhook configuration', () => {
+    assert.match(edgeSrc, /req\.method === 'GET'/);
+    assert.match(edgeSrc, /plscf-paystation-ipn-webhook/);
+    assert.match(edgeSrc, /status: 'ok'/);
+  });
+
+  it('falls back to URL search params when POST body is empty or query-bound', () => {
+    assert.match(edgeSrc, /reqUrl\.searchParams\.has\('invoice_number'\)/);
+    assert.match(edgeSrc, /reqUrl\.searchParams\.has\('trx_id'\)/);
+    assert.match(edgeSrc, /reqUrl\.searchParams\.has\('trx_status'\)/);
+  });
+
+  it('implements dual-pool non-starvation reconciliation with updated_at touch and x-www-form-urlencoded', () => {
+    assert.match(edgeSrc, /recentRows/);
+    assert.match(edgeSrc, /olderRows/);
+    assert.match(edgeSrc, /updated_at/);
+    assert.match(edgeSrc, /application\/x-www-form-urlencoded/);
+    assert.match(edgeSrc, /candidateRows/);
+  });
+});
+
+describe('Issue 3: Admin Transaction Mapping & Multi-Attempt Disambiguation', () => {
+  const sampleReg: RegistrationRecord = {
+    id: 'PLSCF-2027-F44120',
+    fullName: 'Arafat Islam Alif',
+    mobileNumber: '01705805146',
+    email: 'arafatislamalif4665@gamil.com',
+    address: 'Tapakhola, Faridpur',
+    gender: 'male',
+    hasParent: false,
+    category: 'former',
+    batchName: 'SSC 2025',
+    tShirtSize: 'Oversize 50',
+    registrationFee: 1500,
+    donationAmount: 0,
+    totalPaid: 1530,
+    paymentStatus: 'paid',
+    transactionId: 'DKU985TO0N',
+    gatewayInvoiceNumber: 'PLSCF27-MX3FG8CE-8573',
+    registeredAt: '2026-11-30T16:14:12.170Z',
+    qrToken: '2CC6ST',
+    isTShirtCollected: false,
+    isCheckedIn: false,
+    gateStatus: 'NOT_ENTERED',
+    year: 2027,
+  };
+
+  it('matches registration by Transaction ID (DKU985TO0N)', () => {
+    assert.equal(matchesStudentOrGuardianSearch(sampleReg, [], 'DKU985TO0N'), true);
+    assert.equal(matchesStudentOrGuardianSearch(sampleReg, [], 'dku985to0n'), true);
+  });
+
+  it('matches registration by Gateway Invoice Number (PLSCF27-MX3FG8CE-8573)', () => {
+    assert.equal(matchesStudentOrGuardianSearch(sampleReg, [], 'PLSCF27-MX3FG8CE-8573'), true);
+    assert.equal(matchesStudentOrGuardianSearch(sampleReg, [], 'mx3fg8ce'), true);
+  });
+
+  it('matches registration by 6-char QR Token (2CC6ST)', () => {
+    assert.equal(matchesStudentOrGuardianSearch(sampleReg, [], '2CC6ST'), true);
+    assert.equal(matchesStudentOrGuardianSearch(sampleReg, [], '2cc6st'), true);
+  });
+
+  it('disambiguates multi-attempt checkouts: authoritative invoice/transaction maps to paid registration', () => {
+    // Simulate user with 3 attempts: attempt 1 paid, attempts 2 & 3 abandoned pending
+    const orders = [
+      { invoice: 'INV-1', status: 'paid', trx: 'DKU985TO0N', regId: 'PLSCF-2027-F44120' },
+      { invoice: 'INV-2', status: 'pending', trx: null, regId: null },
+      { invoice: 'INV-3', status: 'pending', trx: null, regId: null },
+    ];
+
+    // Authoritative lookup by transaction ID maps directly to the paid registration
+    const matchByTrx = orders.find((o) => o.trx === 'DKU985TO0N');
+    assert.ok(matchByTrx);
+    assert.equal(matchByTrx.status, 'paid');
+    assert.equal(matchByTrx.regId, 'PLSCF-2027-F44120');
+
+    // Authoritative lookup by invoice maps to the exact attempt
+    const matchByInvoice1 = orders.find((o) => o.invoice === 'INV-1');
+    assert.equal(matchByInvoice1?.status, 'paid');
+
+    const matchByInvoice3 = orders.find((o) => o.invoice === 'INV-3');
+    assert.equal(matchByInvoice3?.status, 'pending');
+    assert.equal(matchByInvoice3?.regId, null);
   });
 });

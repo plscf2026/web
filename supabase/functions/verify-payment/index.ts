@@ -230,7 +230,23 @@ serve(async (req) => {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
 
-  if (req.method !== 'POST') {
+  // Handle gateway healthcheck / ping probes or GET-based webhook verification
+  if (req.method === 'GET') {
+    const url = new URL(req.url);
+    const invoiceFromUrl = url.searchParams.get('invoice_number') || url.searchParams.get('invoice');
+    const trxIdFromUrl = url.searchParams.get('trx_id') || url.searchParams.get('trxId');
+    const statusFromUrl = url.searchParams.get('trx_status') || url.searchParams.get('status');
+
+    // If GET is carrying IPN/payment parameters, permit it to proceed to verification
+    if (!invoiceFromUrl || (!trxIdFromUrl && !statusFromUrl)) {
+      return jsonResponse({
+        status: 'ok',
+        service: 'plscf-paystation-ipn-webhook',
+        message: 'PayStation IPN endpoint is active and accepting notifications.',
+        timestamp: new Date().toISOString(),
+      }, 200, corsHeaders);
+    }
+  } else if (req.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
   }
 
@@ -263,13 +279,42 @@ serve(async (req) => {
   }
 
   try {
-    const rawBodyText = await req.text();
+    const rawBodyText = req.method === 'GET' ? '' : await req.text();
     let body: any = {};
-    try {
-      body = JSON.parse(rawBodyText);
-    } catch {
-      const params = new URLSearchParams(rawBodyText);
-      body = Object.fromEntries(params.entries());
+    if (rawBodyText) {
+      try {
+        body = JSON.parse(rawBodyText);
+      } catch {
+        const params = new URLSearchParams(rawBodyText);
+        body = Object.fromEntries(params.entries());
+      }
+    }
+
+    // Merge URL search parameters as fallback (handles GET IPN callbacks or POSTs with query params)
+    const reqUrl = new URL(req.url);
+    if (!body.invoice_number && reqUrl.searchParams.has('invoice_number')) {
+      body.invoice_number = reqUrl.searchParams.get('invoice_number');
+    }
+    if (!body.invoice_number && reqUrl.searchParams.has('invoice')) {
+      body.invoice_number = reqUrl.searchParams.get('invoice');
+    }
+    if (!body.trx_id && reqUrl.searchParams.has('trx_id')) {
+      body.trx_id = reqUrl.searchParams.get('trx_id');
+    }
+    if (!body.trx_id && reqUrl.searchParams.has('trxId')) {
+      body.trx_id = reqUrl.searchParams.get('trxId');
+    }
+    if (!body.trx_status && reqUrl.searchParams.has('trx_status')) {
+      body.trx_status = reqUrl.searchParams.get('trx_status');
+    }
+    if (!body.trx_status && reqUrl.searchParams.has('status')) {
+      body.trx_status = reqUrl.searchParams.get('status');
+    }
+    if (!body.trx_amount && reqUrl.searchParams.has('trx_amount')) {
+      body.trx_amount = reqUrl.searchParams.get('trx_amount');
+    }
+    if (!body.payment_method && reqUrl.searchParams.has('payment_method')) {
+      body.payment_method = reqUrl.searchParams.get('payment_method');
     }
 
     const isDirectIpn = Boolean(
@@ -612,25 +657,54 @@ serve(async (req) => {
       const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
       // Skip orders created < 45s ago to avoid racing active checkouts in progress
       const minAgeIso = new Date(Date.now() - 45 * 1000).toISOString();
-      const { data: pendingRows, error: fetchErr } = await sbAdmin
+      const recentWindowIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+
+      // Pool 1: Newly created pending orders (last 30m) to catch interrupted client redirects promptly
+      const { data: recentRows, error: recentErr } = await sbAdmin
         .from('pending_orders')
-        .select('invoice_number, amount, currency, order_type, gateway_environment, fees')
+        .select('invoice_number, amount, currency, order_type, gateway_environment, fees, created_at')
+        .eq('status', 'pending')
+        .is('promoted_registration_id', null)
+        .gte('created_at', recentWindowIso)
+        .lte('created_at', minAgeIso)
+        .order('created_at', { ascending: false })
+        .limit(7);
+
+      if (recentErr) {
+        return jsonResponse({ success: false, error: recentErr.message }, 500, corsHeaders);
+      }
+
+      const recentInvoices = new Set((recentRows || []).map((r: any) => String(r.invoice_number)));
+      const remainingSlots = Math.max(1, 15 - recentInvoices.size);
+
+      // Pool 2: Round-robin scan of older pending orders (up to 48h), ordered by updated_at ASC NULLS FIRST
+      // to ensure all pending orders in the system cycle through without starvation.
+      const { data: olderRows, error: olderErr } = await sbAdmin
+        .from('pending_orders')
+        .select('invoice_number, amount, currency, order_type, gateway_environment, fees, created_at')
         .eq('status', 'pending')
         .is('promoted_registration_id', null)
         .gte('created_at', cutoffIso)
         .lte('created_at', minAgeIso)
-        .order('created_at', { ascending: false })
-        .limit(15);
+        .order('updated_at', { ascending: true, nullsFirst: true })
+        .limit(remainingSlots + recentInvoices.size);
 
-      if (fetchErr) {
-        return jsonResponse({ success: false, error: fetchErr.message }, 500, corsHeaders);
+      if (olderErr) {
+        return jsonResponse({ success: false, error: olderErr.message }, 500, corsHeaders);
+      }
+
+      const candidateRows: any[] = [...(recentRows || [])];
+      for (const row of (olderRows || [])) {
+        if (!recentInvoices.has(String(row.invoice_number)) && candidateRows.length < 15) {
+          candidateRows.push(row);
+        }
       }
 
       let checked = 0;
       let promoted = 0;
       const results: Array<{ invoice_number: string; status: string; registration_id?: string }> = [];
 
-      for (const row of (pendingRows || [])) {
+      for (const row of candidateRows) {
         if (isCrossEnvironmentOrder(row.gateway_environment, PAYSTATION_ENV)) continue;
         if (checked > 0) {
           // Pace gateway status checks (150ms) to respect PayStation rate limits
@@ -638,12 +712,24 @@ serve(async (req) => {
         }
         checked++;
 
+        // Touch updated_at so this order moves to the back of the round-robin queue
+        await sbAdmin
+          .from('pending_orders')
+          .update({ updated_at: new Date().toISOString() })
+          .eq('invoice_number', String(row.invoice_number))
+          .eq('status', 'pending')
+          .catch(() => null);
+
         try {
           const formBody = new URLSearchParams();
           formBody.append('invoice_number', String(row.invoice_number));
           const statusRes = await fetch(`${PAYSTATION_BASE_URL}/transaction-status`, {
             method: 'POST',
-            headers: { 'Accept': 'application/json', 'merchantId': PAYSTATION_MERCHANT_ID! },
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'merchantId': PAYSTATION_MERCHANT_ID!,
+            },
             body: formBody,
           });
           const statusJson = await statusRes.json().catch(() => null);

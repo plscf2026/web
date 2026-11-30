@@ -255,6 +255,9 @@ export function matchesStudentOrGuardianSearch(
   const studentMatch =
     reg.fullName.toLowerCase().includes(q) ||
     reg.id.toLowerCase().includes(q) ||
+    (reg.transactionId || '').toLowerCase().includes(q) ||
+    (reg.gatewayInvoiceNumber || '').toLowerCase().includes(q) ||
+    (reg.qrToken || '').toLowerCase().includes(q) ||
     (reg.mobileNumber || '').includes(searchTerm.trim()) ||
     Boolean(reg.email?.toLowerCase().includes(q)) ||
     (reg.batchName || '').toLowerCase().includes(q);

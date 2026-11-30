@@ -492,6 +492,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const [payPage, setPayPage] = useState(1);
   const [payPageSize, setPayPageSize] = useState(10);
+  const [paySearchTerm, setPaySearchTerm] = useState('');
+  const [payStatusFilter, setPayStatusFilter] = useState<'all' | 'paid' | 'pending' | 'failed'>('all');
+
+  useEffect(() => {
+    setPayPage(1);
+  }, [paySearchTerm, payStatusFilter, selectedYear]);
 
   const [donationsPage, setDonationsPage] = useState(1);
   const [donationsPageSize, setDonationsPageSize] = useState(10);
@@ -1062,6 +1068,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       matchTShirt &&
       matchSize &&
       matchBatch
+    );
+  });
+
+  // Filtered payments for Payments tab with search across Transaction ID, Invoice Number, Registration ID, and Name
+  const filteredPayments = registrationsForYear.filter((r) => {
+    const matchStatus = payStatusFilter === 'all' || r.paymentStatus === payStatusFilter;
+    if (!matchStatus) return false;
+    const q = paySearchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.fullName.toLowerCase().includes(q) ||
+      r.id.toLowerCase().includes(q) ||
+      (r.transactionId || '').toLowerCase().includes(q) ||
+      (r.gatewayInvoiceNumber || '').toLowerCase().includes(q) ||
+      (r.qrToken || '').toLowerCase().includes(q) ||
+      (r.paymentMethod || '').toLowerCase().includes(q) ||
+      (r.mobileNumber || '').includes(paySearchTerm.trim()) ||
+      Boolean(r.email?.toLowerCase().includes(q))
     );
   });
 
@@ -3211,7 +3235,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
 
                           <td className="py-3 px-3 text-[11px] text-slate-600">
-                            <span className="font-mono font-bold block">{reg.transactionId}</span>
+                            <span className="font-mono font-bold block">{reg.transactionId || 'No TxID'}</span>
+                            {reg.gatewayInvoiceNumber && (
+                              <span className="font-mono text-[9px] text-slate-500 block truncate max-w-[130px]" title={`Invoice: ${reg.gatewayInvoiceNumber}`}>
+                                {reg.gatewayInvoiceNumber}
+                              </span>
+                            )}
                             <span className="text-[10px] text-slate-400 uppercase">{reg.paymentMethod}</span>
                           </td>
 
@@ -4594,15 +4623,64 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* TAB 5: PAYMENTS */}
           {activeTab === 'payments' && (
             <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
-              <div className="flex justify-between items-center">
-                <h2 className="text-lg font-bold text-slate-900">{t.tabPayments}</h2>
-                <button
-                  onClick={() => exportToCSV(registrations, 'PLSCF_Reunion_Payments')}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{t.btnExportCsv}</span>
-                </button>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">{t.tabPayments}</h2>
+                  <p className="text-xs text-slate-500">
+                    Authoritative payment verification, gateway transaction tracking, and registration mapping.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => exportToCSV(filteredPayments, 'PLSCF_Reunion_Payments')}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t.btnExportCsv}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Payments Search & Status Filters */}
+              <div className="flex flex-col sm:flex-row gap-3 items-center justify-between pt-2 border-t border-slate-100">
+                <div className="relative w-full sm:w-80">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search TxID, Invoice, Reg ID, Name..."
+                    value={paySearchTerm}
+                    onChange={(e) => setPaySearchTerm(e.target.value)}
+                    className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
+                  />
+                  {paySearchTerm && (
+                    <button
+                      onClick={() => setPaySearchTerm('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600 font-bold"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
+                  {(['all', 'paid', 'pending', 'failed'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setPayStatusFilter(st)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold uppercase transition-colors cursor-pointer ${
+                        payStatusFilter === st
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                  <span className="text-xs text-slate-400 font-semibold ml-2 whitespace-nowrap">
+                    {filteredPayments.length} records
+                  </span>
+                </div>
               </div>
 
               {/* Payments Table: Desktop View (>= 640px) */}
@@ -4611,6 +4689,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                       <th className="py-2.5 px-3">Transaction ID</th>
+                      <th className="py-2.5 px-3">Invoice Number</th>
+                      <th className="py-2.5 px-3">Registration ID</th>
                       <th className="py-2.5 px-3">Student Name</th>
                       <th className="py-2.5 px-3">Method</th>
                       <th className="py-2.5 px-3">Amount</th>
@@ -4619,10 +4699,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {paginate(registrations, payPage, payPageSize).map((r) => (
+                    {paginate(filteredPayments, payPage, payPageSize).map((r) => (
                       <tr key={r.id} className="hover:bg-slate-50">
                         <td className="py-2.5 px-3 font-mono font-bold text-slate-800">
-                          {r.transactionId}
+                          {r.transactionId || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500 text-[11px]">
+                          {r.gatewayInvoiceNumber || '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="font-mono font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded text-[11px]">
+                            {r.id}
+                          </span>
                         </td>
                         <td className="py-2.5 px-3 font-medium text-slate-900">{r.fullName}</td>
                         <td className="py-2.5 px-3 uppercase font-semibold text-slate-600">
@@ -4646,18 +4734,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </td>
                       </tr>
                     ))}
+                    {filteredPayments.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-8 text-center text-slate-400 text-xs font-semibold">
+                          No payment records found matching "{paySearchTerm}".
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
 
               {/* Payments Table: Mobile Responsive Cards (< 640px) */}
               <div className="sm:hidden space-y-3">
-                {paginate(registrations, payPage, payPageSize).map((r) => (
+                {paginate(filteredPayments, payPage, payPageSize).map((r) => (
                   <div key={`mobile-pay-${r.id}`} className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <span className="font-bold text-slate-900 block text-sm truncate">{r.fullName}</span>
-                        <span className="font-mono text-xs text-slate-500 font-bold block truncate">{r.transactionId || 'No TxID'}</span>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="font-mono text-[11px] font-bold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">
+                            {r.id}
+                          </span>
+                          <span className="font-mono text-xs text-slate-700 font-bold block truncate">
+                            {r.transactionId || 'No TxID'}
+                          </span>
+                        </div>
+                        {r.gatewayInvoiceNumber && (
+                          <span className="font-mono text-[10px] text-slate-400 block truncate mt-0.5">
+                            Inv: {r.gatewayInvoiceNumber}
+                          </span>
+                        )}
                       </div>
                       <span
                         className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase shrink-0 ${
@@ -4684,12 +4791,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
                 ))}
+                {filteredPayments.length === 0 && (
+                  <div className="py-8 text-center text-slate-400 text-xs font-semibold">
+                    No payment records found matching "{paySearchTerm}".
+                  </div>
+                )}
               </div>
 
               {/* Payments Global Pagination */}
               <GlobalPagination
                 currentPage={payPage}
-                totalRecords={registrations.length}
+                totalRecords={filteredPayments.length}
                 pageSize={payPageSize}
                 onPageChange={setPayPage}
                 onPageSizeChange={setPayPageSize}
