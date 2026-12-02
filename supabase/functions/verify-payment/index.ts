@@ -933,11 +933,11 @@ serve(async (req) => {
             return jsonResponse({ success: false, error: 'UNAUTHORIZED' }, 401, corsHeaders);
           }
           const { data: adminRow } = await sbAdmin
-            .from('admin_users')
-            .select('role, is_active')
+            .from('admin_accounts')
+            .select('id, role')
             .eq('auth_user_id', userData.user.id)
             .maybeSingle();
-          if (!adminRow || adminRow.is_active === false) {
+          if (!adminRow) {
             return jsonResponse({ success: false, error: 'FORBIDDEN' }, 403, corsHeaders);
           }
         }

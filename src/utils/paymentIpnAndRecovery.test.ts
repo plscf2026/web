@@ -334,6 +334,7 @@ describe('Issue 3: Admin Transaction Mapping & Multi-Attempt Disambiguation', ()
   const sampleReg: RegistrationRecord = {
     id: 'PLSCF-2027-F44120',
     fullName: 'Arafat Islam Alif',
+    photoUrl: 'https://hnthoszbkhvygoowtvau.supabase.co/storage/v1/object/public/student-photos/sample.jpg',
     mobileNumber: '01705805146',
     email: 'arafatislamalif4665@gamil.com',
     address: 'Tapakhola, Faridpur',
@@ -346,6 +347,7 @@ describe('Issue 3: Admin Transaction Mapping & Multi-Attempt Disambiguation', ()
     donationAmount: 0,
     totalPaid: 1530,
     paymentStatus: 'paid',
+    paymentMethod: 'bkash',
     transactionId: 'DKU985TO0N',
     gatewayInvoiceNumber: 'PLSCF27-MX3FG8CE-8573',
     registeredAt: '2026-11-30T16:14:12.170Z',
