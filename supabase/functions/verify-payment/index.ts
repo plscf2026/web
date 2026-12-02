@@ -362,6 +362,16 @@ serve(async (req) => {
           }
           return {};
         },
+        recordInitiationResult: async (invoice, patch) => {
+          const { error: patchErr } = await sbAdmin
+            .from('pending_orders')
+            .update({ ...patch, updated_at: new Date().toISOString() })
+            .eq('invoice_number', invoice)
+            .neq('status', 'paid');
+          if (patchErr) {
+            console.warn('[initiate-payment] Failed recording initiation metadata:', patchErr.message);
+          }
+        },
         fetchGateway: async (url, init) => {
           const res = await fetch(url, init);
           return { status: res.status, text: await res.text() };
@@ -517,6 +527,270 @@ serve(async (req) => {
       } catch (err: any) {
         console.error('[verify-payment transaction-status-v2 Error]', err);
         return jsonResponse({ success: false, error: 'GATEWAY_STATUS_UNAVAILABLE' }, 502, corsHeaders);
+      }
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // 3b. ACTION: record-payment-outcome
+    //     Safely records non-paid return URL / timeout failure diagnostics
+    //     on unpaid pending_orders without ever promoting to 'paid'.
+    // ────────────────────────────────────────────────────────────────────────
+    if (action === 'record-payment-outcome') {
+      const invoice = String(body.invoiceNumber || body.invoice_number || '').trim();
+      const rawOutcome = String(body.outcomeStatus || body.outcome_status || '').toLowerCase().trim();
+      const failureReason = String(body.failureReason || body.failure_reason || '').trim().slice(0, 400);
+
+      if (!invoice) {
+        return jsonResponse({ success: false, error: 'invoice_number is required.' }, 400, corsHeaders);
+      }
+
+      const allowedOutcomes = new Set(['failed', 'cancelled', 'canceled', 'expired', 'processing', 'initiation_failed']);
+      if (!allowedOutcomes.has(rawOutcome)) {
+        return jsonResponse({ success: false, error: 'INVALID_OUTCOME_STATUS' }, 400, corsHeaders);
+      }
+
+      const normalizedGatewayStatus = rawOutcome === 'canceled' ? 'cancelled' : rawOutcome;
+
+      try {
+        const { data: existingOrder, error: fetchErr } = await sbAdmin
+          .from('pending_orders')
+          .select('invoice_number, status, promoted_registration_id')
+          .eq('invoice_number', invoice)
+          .maybeSingle();
+
+        if (fetchErr || !existingOrder) {
+          return jsonResponse({ success: false, error: 'ORDER_NOT_FOUND' }, 404, corsHeaders);
+        }
+
+        // Never downgrade a paid or promoted booking
+        if (existingOrder.status === 'paid' || existingOrder.promoted_registration_id) {
+          return jsonResponse({
+            success: true,
+            already_paid: true,
+            invoice_number: invoice,
+            status: 'paid',
+          }, 200, corsHeaders);
+        }
+
+        const nowIso = new Date().toISOString();
+        const { error: updateErr } = await sbAdmin
+          .from('pending_orders')
+          .update({
+            gateway_status: normalizedGatewayStatus,
+            payment_failure_reason: failureReason || null,
+            last_gateway_check_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('invoice_number', invoice)
+          .neq('status', 'paid');
+
+        if (updateErr) {
+          return jsonResponse({ success: false, error: updateErr.message }, 500, corsHeaders);
+        }
+
+        return jsonResponse({
+          success: true,
+          invoice_number: invoice,
+          gateway_status: normalizedGatewayStatus,
+        }, 200, corsHeaders);
+      } catch (err: any) {
+        console.error('[record-payment-outcome Error]', err);
+        return jsonResponse({ success: false, error: 'RECORD_OUTCOME_FAILED' }, 500, corsHeaders);
+      }
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // 3c. ACTION: check-pending-order-status (Admin Authenticated)
+    //     Authoritatively checks PayStation live status before allowing Admin
+    //     edit/soft-delete. Auto-promotes delayed paid transactions via
+    //     rpc_verify_payment so paid registrations are never deleted.
+    // ────────────────────────────────────────────────────────────────────────
+    if (action === 'check-pending-order-status') {
+      const authHeader = req.headers.get('Authorization') || req.headers.get('authorization') || '';
+      const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
+      if (!jwt) {
+        return jsonResponse({ success: false, error: 'UNAUTHORIZED', message: 'Admin authentication required.' }, 401, corsHeaders);
+      }
+
+      const { data: userData, error: userErr } = await sbAdmin.auth.getUser(jwt);
+      if (userErr || !userData?.user) {
+        return jsonResponse({ success: false, error: 'UNAUTHORIZED', message: 'Invalid or expired admin session.' }, 401, corsHeaders);
+      }
+
+      const { data: adminAcc, error: adminErr } = await sbAdmin
+        .from('admin_accounts')
+        .select('id, role, username, full_name')
+        .eq('auth_user_id', userData.user.id)
+        .maybeSingle();
+
+      if (adminErr || !adminAcc) {
+        return jsonResponse({ success: false, error: 'FORBIDDEN', message: 'Admin account authorization required.' }, 403, corsHeaders);
+      }
+
+      const invoice = String(body.invoiceNumber || body.invoice_number || '').trim();
+      if (!invoice) {
+        return jsonResponse({ success: false, error: 'INVALID_INVOICE', message: 'invoice_number is required.' }, 400, corsHeaders);
+      }
+
+      const { data: pendingOrder, error: orderErr } = await sbAdmin
+        .from('pending_orders')
+        .select('*')
+        .eq('invoice_number', invoice)
+        .maybeSingle();
+
+      if (orderErr || !pendingOrder) {
+        return jsonResponse({ success: false, error: 'ORDER_NOT_FOUND', message: 'Pending order not found.' }, 404, corsHeaders);
+      }
+
+      const createdAtMs = Date.parse(String(pendingOrder.created_at || ''));
+      const orderAgeMinutes = Number.isFinite(createdAtMs)
+        ? Math.max(0, Math.round(((Date.now() - createdAtMs) / 60000) * 10) / 10)
+        : 0;
+
+      // Already promoted/paid in DB
+      if (pendingOrder.status === 'paid' || pendingOrder.promoted_registration_id) {
+        return jsonResponse({
+          success: true,
+          invoice_number: invoice,
+          is_paid: true,
+          promoted: true,
+          registration_id: pendingOrder.promoted_registration_id,
+          gateway_status: 'successful',
+          trx_id: pendingOrder.transaction_id || '',
+          order_age_minutes: orderAgeMinutes,
+          checked_at: new Date().toISOString(),
+          safe_to_modify: false,
+          safe_to_delete: false,
+          message: 'Payment is already confirmed and promoted.',
+        }, 200, corsHeaders);
+      }
+
+      if (isCrossEnvironmentOrder(pendingOrder.gateway_environment, PAYSTATION_ENV)) {
+        return jsonResponse({
+          success: false,
+          error: 'CROSS_ENVIRONMENT_ORDER',
+          invoice_number: invoice,
+          gateway_status: pendingOrder.gateway_status || 'unknown',
+          order_age_minutes: orderAgeMinutes,
+          safe_to_modify: false,
+          safe_to_delete: false,
+          message: `Order belongs to ${pendingOrder.gateway_environment} environment while gateway is configured for ${PAYSTATION_ENV}.`,
+        }, 409, corsHeaders);
+      }
+
+      try {
+        const formBody = new URLSearchParams();
+        formBody.append('invoice_number', invoice);
+        const statusRes = await fetch(`${PAYSTATION_BASE_URL}/transaction-status`, {
+          method: 'POST',
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'merchantId': PAYSTATION_MERCHANT_ID!,
+          },
+          body: formBody,
+          signal: AbortSignal.timeout(10000),
+        });
+        const statusJson = await statusRes.json().catch(() => null);
+        const rawData = statusJson?.data || {};
+        const gwStatusRaw = String(rawData.trx_status || statusJson?.status || '').toLowerCase().trim();
+        const gwTrxId = String(rawData.trx_id || pendingOrder.transaction_id || '').trim();
+        const gwMethod = String(rawData.payment_method || '').trim();
+        const nowIso = new Date().toISOString();
+
+        let effectiveGwStatus = gwStatusRaw;
+        if (!effectiveGwStatus && statusJson?.status_code && String(statusJson.status_code) !== '200') {
+          const msgLower = String(statusJson?.message || '').toLowerCase();
+          if (msgLower.includes('not found') || msgLower.includes('no transaction') || msgLower.includes('invalid')) {
+            effectiveGwStatus = 'not_found';
+          }
+        }
+        if (!effectiveGwStatus) effectiveGwStatus = 'unknown';
+
+        // If gateway shows success or a transaction ID exists, run full dual verification & auto-promote!
+        if (['success', 'successful', 'paid', 'completed'].includes(effectiveGwStatus) || gwTrxId) {
+          if (gwTrxId && ALLOW_PAYMENT_FINALIZATION) {
+            const gwCheck = await verifyGatewayTransactionStatus(gwTrxId, invoice, pendingOrder);
+            if (gwCheck.ok && gwCheck.trxId && gwCheck.amount) {
+              const verifiedMethod = normalizeGatewayMethodForPersistence(gwCheck.method || gwMethod || 'paystation');
+              const sig = await generateHmacSha256Signature(invoice, gwCheck.trxId, gwCheck.amount, PAYMENT_SIGNING_SECRET!);
+              const { data: rpcRes } = await sbAdmin.rpc('rpc_verify_payment', {
+                p_reg_id: invoice,
+                p_trx_id: gwCheck.trxId,
+                p_method: verifiedMethod,
+                p_amount: gwCheck.amount,
+                p_signature: sig,
+                p_verified_by: `ADMIN_GATEWAY_CHECK:${adminAcc.username}`,
+                p_pending_data: { gatewayInvoiceNumber: invoice },
+              });
+              if (rpcRes && rpcRes.success !== false) {
+                return jsonResponse({
+                  success: true,
+                  invoice_number: invoice,
+                  is_paid: true,
+                  promoted: true,
+                  registration_id: rpcRes.registration_id || rpcRes.donation_id,
+                  gateway_status: 'successful',
+                  trx_id: gwCheck.trxId,
+                  order_age_minutes: orderAgeMinutes,
+                  checked_at: nowIso,
+                  safe_to_modify: false,
+                  safe_to_delete: false,
+                  message: 'PayStation confirmed successful payment and automatically finalized booking.',
+                }, 200, corsHeaders);
+              }
+            }
+          }
+        }
+
+        const failureNote = ['failed', 'cancelled', 'canceled', 'expired', 'not_found'].includes(effectiveGwStatus)
+          ? (String(statusJson?.message || rawData?.error_message || `PayStation gateway status: ${effectiveGwStatus}`).slice(0, 400))
+          : (pendingOrder.payment_failure_reason || null);
+
+        await sbAdmin
+          .from('pending_orders')
+          .update({
+            gateway_status: effectiveGwStatus === 'canceled' ? 'cancelled' : effectiveGwStatus,
+            last_gateway_check_at: nowIso,
+            ...(failureNote ? { payment_failure_reason: failureNote } : {}),
+            updated_at: nowIso,
+          })
+          .eq('invoice_number', invoice)
+          .neq('status', 'paid');
+
+        const isDefinitiveUnpaid = ['failed', 'cancelled', 'canceled', 'expired', 'not_found', 'initiation_failed'].includes(effectiveGwStatus);
+        const isStaleProcessing = effectiveGwStatus === 'processing' && orderAgeMinutes >= 15;
+        const safeToModify = !gwTrxId && (isDefinitiveUnpaid || orderAgeMinutes >= 15);
+        const safeToDelete = !gwTrxId && (isDefinitiveUnpaid || isStaleProcessing);
+
+        return jsonResponse({
+          success: true,
+          invoice_number: invoice,
+          is_paid: false,
+          promoted: false,
+          gateway_status: effectiveGwStatus === 'canceled' ? 'cancelled' : effectiveGwStatus,
+          trx_id: gwTrxId,
+          order_age_minutes: orderAgeMinutes,
+          checked_at: nowIso,
+          safe_to_modify: safeToModify,
+          safe_to_delete: safeToDelete,
+          failure_reason: failureNote,
+          message: safeToDelete
+            ? 'Verified unpaid with PayStation.'
+            : isStaleProcessing
+            ? 'Order is processing under 15 minutes; deletion blocked.'
+            : 'Gateway status requires verification before modification or deletion.',
+        }, 200, corsHeaders);
+      } catch (err: any) {
+        console.error('[check-pending-order-status Error]', err);
+        return jsonResponse({
+          success: false,
+          error: 'GATEWAY_STATUS_UNAVAILABLE',
+          invoice_number: invoice,
+          safe_to_modify: false,
+          safe_to_delete: false,
+          message: err?.message || 'Unable to verify payment status with PayStation. Operations paused for safety.',
+        }, 502, corsHeaders);
       }
     }
 
@@ -745,6 +1019,21 @@ serve(async (req) => {
           const trxId = String(statusJson?.data?.trx_id || '').trim();
 
           if (!['success', 'successful'].includes(rawSt) || !trxId) {
+            if (rawSt) {
+              try {
+                await sbAdmin
+                  .from('pending_orders')
+                  .update({
+                    gateway_status: rawSt === 'canceled' ? 'cancelled' : rawSt,
+                    last_gateway_check_at: new Date().toISOString(),
+                    ...(rawSt === 'failed' || rawSt === 'cancelled' || rawSt === 'canceled' || rawSt === 'expired'
+                      ? { payment_failure_reason: String(statusJson?.message || `Gateway reported ${rawSt}`).slice(0, 400) }
+                      : {}),
+                  })
+                  .eq('invoice_number', String(row.invoice_number))
+                  .eq('status', 'pending');
+              } catch { /* non-blocking diagnostics update */ }
+            }
             continue;
           }
 

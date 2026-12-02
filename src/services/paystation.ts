@@ -49,6 +49,8 @@ export interface PayStationOrderPayload {
   registration_id?: string;
   qr_token?: string;
   year?: number;
+  parent_booking_invoice?: string;
+  gateway_retry_count?: number;
   form_data?: Record<string, unknown>;
   return_origin?: string;
   currency?: string;

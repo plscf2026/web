@@ -41,6 +41,9 @@ export interface NormalizedRegistrationFormData {
   parentRelation: string | null;
   parentPhotoUrl: string | null;
   parentPhotoStoragePath: string | null;
+  documentUrl?: string | null;
+  documentName?: string | null;
+  documentStoragePath?: string | null;
   guardianRegistrationId: string | null;
   guardianQrToken: string | null;
   year: number;
@@ -254,6 +257,9 @@ export function validateAndBuildPendingRegistrationData(
       parentRelation,
       parentPhotoUrl,
       parentPhotoStoragePath: cleanStr(rawForm.parentPhotoStoragePath ?? rawForm.parent_photo_storage_path, 300) || null,
+      documentUrl: cleanStr(rawForm.documentUrl ?? rawForm.document_url, 500) || null,
+      documentName: cleanStr(rawForm.documentName ?? rawForm.document_name, 160) || null,
+      documentStoragePath: cleanStr(rawForm.documentStoragePath ?? rawForm.document_storage_path, 300) || null,
       guardianRegistrationId,
       guardianQrToken,
       year,

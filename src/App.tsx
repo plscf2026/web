@@ -27,6 +27,7 @@ import {
 } from './utils/navigation';
 import { syncDocumentSeo } from './utils/seo';
 import { SupabaseService } from './services/supabase';
+import { PendingBookingService } from './services/pendingBookingService';
 import { subscribeToAuthSync } from './services/authSync';
 import { AboutContactService } from './services/aboutContactService';
 import {
@@ -297,6 +298,17 @@ export default function App() {
           if (statusParam.includes('fail') || statusParam.includes('cancel')) {
             setPaymentModalStep('failed');
             const rawReasonOriginal = (params.get('message') || params.get('error') || params.get('reason') || '').trim();
+            if (activeInvoice) {
+              void PendingBookingService.recordPaymentOutcome({
+                invoiceNumber: activeInvoice,
+                outcomeStatus: statusParam.includes('cancel') ? 'cancelled' : 'failed',
+                failureReason:
+                  rawReasonOriginal ||
+                  (statusParam.includes('cancel')
+                    ? 'Payment cancelled on PayStation gateway'
+                    : 'Payment not completed on PayStation gateway'),
+              });
+            }
             const rawMsg = rawReasonOriginal.toLowerCase();
             const isInsufficientBalance = rawMsg.includes('balance') || statusParam.includes('balance');
             const isLocalBrowser =

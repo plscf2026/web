@@ -15,6 +15,7 @@ export interface InitiatePaymentGatewayResponse {
 export interface InitiatePaymentDeps {
   loadSettings: () => Promise<InitiatePaymentSettingsResult>;
   upsertPendingOrder: (row: Record<string, unknown>) => Promise<{ error?: string }>;
+  recordInitiationResult?: (invoiceNumber: string, patch: Record<string, unknown>) => Promise<void>;
   fetchGateway: (url: string, init: RequestInit) => Promise<InitiatePaymentGatewayResponse>;
   config: {
     paystationEnv: string;
@@ -225,6 +226,27 @@ export async function executeInitiatePayment(
   }
 
   const cleanInvoice = String(order.invoice_number).trim();
+  const parentBookingInvoice =
+    typeof order.parent_booking_invoice === 'string' && order.parent_booking_invoice.trim()
+      ? order.parent_booking_invoice.trim()
+      : null;
+  const retryCount =
+    Number.isFinite(Number(order.gateway_retry_count)) && Number(order.gateway_retry_count) > 0
+      ? Math.floor(Number(order.gateway_retry_count))
+      : 0;
+  const docUrl =
+    typeof authoritativeFormData.documentUrl === 'string' && authoritativeFormData.documentUrl.trim()
+      ? authoritativeFormData.documentUrl.trim()
+      : null;
+  const docName =
+    typeof authoritativeFormData.documentName === 'string' && authoritativeFormData.documentName.trim()
+      ? authoritativeFormData.documentName.trim()
+      : null;
+  const docStoragePath =
+    typeof authoritativeFormData.documentStoragePath === 'string' && authoritativeFormData.documentStoragePath.trim()
+      ? authoritativeFormData.documentStoragePath.trim()
+      : null;
+
   const upsertRes = await deps.upsertPendingOrder({
     id: `ORD-${cleanInvoice}`,
     invoice_number: cleanInvoice,
@@ -246,6 +268,12 @@ export async function executeInitiatePayment(
     },
     gateway_provider: 'PAYSTATION',
     gateway_environment: deps.config.paystationEnv === 'production' ? 'production' : 'sandbox',
+    gateway_status: 'initiated',
+    payment_failure_reason: null,
+    is_deleted: false,
+    ...(parentBookingInvoice ? { parent_booking_invoice: parentBookingInvoice } : {}),
+    ...(retryCount > 0 ? { gateway_retry_count: retryCount } : {}),
+    ...(docUrl ? { document_url: docUrl, document_name: docName, document_storage_path: docStoragePath } : {}),
   });
 
   if (upsertRes.error) {
@@ -315,6 +343,12 @@ export async function executeInitiatePayment(
       }
 
       if (!validGatewayUrl) {
+        if (deps.recordInitiationResult) {
+          await deps.recordInitiationResult(cleanInvoice, {
+            gateway_status: 'initiation_failed',
+            payment_failure_reason: 'PayStation returned an invalid or non-PayStation checkout URL.',
+          }).catch(() => {});
+        }
         return {
           status: 502,
           body: {
@@ -323,6 +357,14 @@ export async function executeInitiatePayment(
             message: 'PayStation returned an invalid or non-PayStation checkout URL.',
           },
         };
+      }
+
+      if (deps.recordInitiationResult) {
+        await deps.recordInitiationResult(cleanInvoice, {
+          gateway_payment_url: validGatewayUrl.toString(),
+          gateway_status: 'processing',
+          payment_failure_reason: null,
+        }).catch(() => {});
       }
 
       return {
@@ -340,22 +382,37 @@ export async function executeInitiatePayment(
       };
     }
 
+    const failMsg = createData?.message || `PayStation gateway rejected payment initiation (HTTP ${createRes.status}).`;
+    if (deps.recordInitiationResult) {
+      await deps.recordInitiationResult(cleanInvoice, {
+        gateway_status: 'initiation_failed',
+        payment_failure_reason: String(failMsg).slice(0, 400),
+      }).catch(() => {});
+    }
+
     return {
       status: createRes.status >= 400 && createRes.status < 600 ? createRes.status : 502,
       body: {
         success: false,
         error: 'GATEWAY_INITIATION_FAILED',
         status_code: createData?.status_code,
-        message: createData?.message || `PayStation gateway rejected payment initiation (HTTP ${createRes.status}).`,
+        message: failMsg,
       },
     };
   } catch (err: any) {
+    const netMsg = err?.message || 'Payment initiation failed to reach PayStation.';
+    if (deps.recordInitiationResult) {
+      await deps.recordInitiationResult(cleanInvoice, {
+        gateway_status: 'initiation_failed',
+        payment_failure_reason: String(netMsg).slice(0, 400),
+      }).catch(() => {});
+    }
     return {
       status: 502,
       body: {
         success: false,
         error: 'GATEWAY_UNREACHABLE',
-        message: err?.message || 'Payment initiation failed to reach PayStation.',
+        message: netMsg,
       },
     };
   }

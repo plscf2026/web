@@ -19,6 +19,7 @@ import { ParentIdCardBadge } from './idcard/ParentIdCardBadge';
 import { IdCardStore } from '../services/idCardStore';
 import { AppStore } from '../services/store';
 import { StudentPhotoStorageService, isBase64DataUrl, extractStoragePathFromPublicUrl } from '../services/studentPhotoStorageService';
+import { PendingBookingService } from '../services/pendingBookingService';
 
 export interface PaymentModalProps {
   isOpen: boolean;
@@ -94,6 +95,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
   const invoiceRef = useRef(initialInv);
   const amountRef = useRef(initialAmt);
+  const previousInvoiceRef = useRef<string | null>(pendingSession?.invoiceNumber || null);
+  const retryCountRef = useRef<number>(0);
   const isFinalizingRef = useRef(false);
   const hasAutoStartedRef = useRef(false);
 
@@ -247,6 +250,26 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           return;
         }
 
+        const rawErr = String(verifyRes.error || '').toLowerCase().trim();
+        const failedMatch = /^payment status:\s*(failed|cancelled|canceled|expired)\b/.exec(rawErr);
+        if (failedMatch) {
+          const outcomeStatus = failedMatch[1] === 'canceled' ? 'cancelled' : (failedMatch[1] as 'failed' | 'cancelled' | 'expired');
+          void PendingBookingService.recordPaymentOutcome({
+            invoiceNumber: invoiceRef.current,
+            outcomeStatus,
+            failureReason: verifyRes.error || `PayStation gateway status: ${outcomeStatus}`,
+          });
+          setErrorMessage(
+            verifyRes.error ||
+              (isBangla
+                ? 'PayStation গেটওয়েতে পেমেন্ট ব্যর্থ বা বাতিল হয়েছে। আপনার নিবন্ধন সংরক্ষিত রয়েছে।'
+                : `PayStation reported ${outcomeStatus}. Your registration details remain safely saved.`)
+          );
+          clearInterval(interval);
+          setStep('failed');
+          return;
+        }
+
         // Still processing — keep polling
       } catch (e) {
         console.warn('[PaymentModal] Poll attempt error:', e);
@@ -254,6 +277,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
       if (attempts >= MAX_POLL_ATTEMPTS) {
         clearInterval(interval);
+        void PendingBookingService.recordPaymentOutcome({
+          invoiceNumber: invoiceRef.current,
+          outcomeStatus: 'processing',
+          failureReason: 'Awaiting delayed PayStation confirmation after polling window.',
+        });
         // Let user manually check
       }
     }, POLL_INTERVAL_MS);
@@ -287,8 +315,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       };
 
       const reusableRegId =
-        pendingSession?.invoiceNumber === invoiceRef.current &&
-        pendingSession?.formData?.category === enrichedFormData.category
+        pendingSession?.formData?.category === enrichedFormData.category &&
+        pendingSession?.registrationId
           ? pendingSession.registrationId
           : undefined;
 
@@ -381,6 +409,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         registration_id: pendingRecord.id,
         qr_token: pendingRecord.qrToken,
         year: activeYear,
+        ...(previousInvoiceRef.current && previousInvoiceRef.current !== invoiceRef.current
+          ? {
+              parent_booking_invoice: previousInvoiceRef.current,
+              gateway_retry_count: retryCountRef.current || 1,
+            }
+          : {}),
         form_data: {
           registrationId: pendingRecord.id,
           qrToken: pendingRecord.qrToken,
@@ -393,6 +427,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           bloodGroup: hydratedFormData.bloodGroup || null,
           photoUrl: persistedPhotoUrl,
           photoStoragePath: persistedPhotoPath,
+          documentUrl: (hydratedFormData as any).documentUrl || null,
+          documentName: (hydratedFormData as any).documentName || null,
+          documentStoragePath: (hydratedFormData as any).documentStoragePath || null,
           category: hydratedFormData.category,
           studentId: hydratedFormData.studentId || null,
           passingYear: hydratedFormData.passingYear || null,
@@ -751,6 +788,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 onClick={() => {
                   setErrorMessage('');
                   setPollCount(0);
+                  previousInvoiceRef.current = invoiceRef.current;
+                  retryCountRef.current += 1;
                   // Regenerate invoice to avoid duplicate before retrying PayStation Hosted Checkout
                   invoiceRef.current = `PLSCF27-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
                   void handlePayStationHostedCheckout();
@@ -781,6 +820,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 onClick={() => {
                   setErrorMessage('');
                   setPollCount(0);
+                  previousInvoiceRef.current = invoiceRef.current;
+                  retryCountRef.current += 1;
                   invoiceRef.current = `PLSCF27-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
                   void handlePayStationHostedCheckout();
                 }}

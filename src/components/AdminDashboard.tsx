@@ -132,6 +132,8 @@ import { ManualApprovalTab } from './admin/manual/ManualApprovalTab';
 import { UserAccessManagementTab } from './admin/UserAccessManagementTab';
 import { AdminStudentPhotoModal } from './admin/photos/AdminStudentPhotoModal';
 import { AdminEditAttendeeModal } from './admin/AdminEditAttendeeModal';
+import { PendingPaymentsPanel } from './admin/PendingPaymentsPanel';
+import { PendingBookingService } from '../services/pendingBookingService';
 import { ThankYouCardModal } from './ThankYouCardModal';
 // Heavy administrative portals loaded lazily to preserve bundle performance
 const IdCardManagementPortal = lazy(() =>
@@ -483,6 +485,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [gateFilter, setGateFilter] = useState<'all' | 'entry' | 'back' | 'not_entered' | 'in' | 'out'>('all');
   const [foodFilter, setFoodFilter] = useState<string>('all');
   const [tshirtFilter, setTshirtFilter] = useState<'all' | 'given' | 'pending'>('all');
+  const [bookingsSubView, setBookingsSubView] = useState<'all' | 'paid' | 'pending_payments'>('all');
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!adminSession?.id) return;
+    let active = true;
+    PendingBookingService.getActivePendingCount(selectedYear).then((cnt) => {
+      if (active) setPendingPaymentsCount(cnt);
+    });
+    return () => {
+      active = false;
+    };
+  }, [adminSession?.id, selectedYear]);
   const [tshirtSizeFilter, setTshirtSizeFilter] = useState<string>('all');
   const [batchFilter, setBatchFilter] = useState<string>('all');
 
@@ -2739,7 +2754,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </span>
 
                   <button
-                    onClick={() => fetchSupabaseRegistrationsForYear(selectedYear, true)}
+                    onClick={() => {
+                      void fetchSupabaseRegistrationsForYear(selectedYear, true);
+                      void PendingBookingService.getActivePendingCount(selectedYear).then(setPendingPaymentsCount);
+                    }}
                     disabled={isFetchingFromSupabase}
                     className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer transition-colors"
                     title="Fetch latest bookings directly from Supabase (registrations_2027)"
@@ -2758,6 +2776,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
+              {/* Bookings View Switcher: All Bookings / Paid Bookings / Pending Payments (Dynamic Supabase Counter) */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookingsSubView('all');
+                    setStatusFilter('all');
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                    bookingsSubView === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>{language === 'bn' ? 'সকল বুকিং' : 'All Bookings'}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                      bookingsSubView === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {registrationsForYear.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookingsSubView('paid');
+                    setStatusFilter('paid');
+                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                    bookingsSubView === 'paid'
+                      ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                      : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{language === 'bn' ? 'পরিশোধিত বুকিং (Paid)' : 'Paid Bookings'}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                      bookingsSubView === 'paid' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {genuineRegistrations.filter((r) => r.paymentStatus === 'paid').length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBookingsSubView('pending_payments')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                    bookingsSubView === 'pending_payments'
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                      : 'bg-amber-50/70 text-amber-900 border-amber-300 hover:bg-amber-100'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>
+                    {language === 'bn'
+                      ? `অপেক্ষমান পেমেন্ট (${pendingPaymentsCount})`
+                      : `Pending Payments (${pendingPaymentsCount})`}
+                  </span>
+                </button>
+              </div>
+
+              {bookingsSubView === 'pending_payments' ? (
+                <PendingPaymentsPanel
+                  language={language}
+                  selectedYear={selectedYear}
+                  isSuperAdmin={isSuperAdmin}
+                  adminId={adminSession?.id}
+                  adminName={adminSession?.fullName || adminSession?.username}
+                  onCountsUpdated={(nextCounts) => setPendingPaymentsCount(nextCounts.active_unpaid_count)}
+                  onOrderPromoted={() => {
+                    void fetchSupabaseRegistrationsForYear(selectedYear, true);
+                  }}
+                />
+              ) : (
+                <>
               {/* Bookings Statistics Bar */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
@@ -3814,6 +3912,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onPageSizeChange={setRegPageSize}
                 language={language}
               />
+                </>
+              )}
             </div>
           )}
 
