@@ -596,4 +596,176 @@ export class PendingBookingService {
       return { success: false, error: err?.message || 'Unexpected restore error.' };
     }
   }
+
+  static async settlePendingBookingManually(params: {
+    invoiceNumber: string;
+    paymentMethod: 'cash' | 'bkash' | 'nagad' | 'rocket' | 'bank_transfer' | 'card' | 'manual';
+    reference?: string;
+    notes?: string;
+    includeGatewayFee?: boolean;
+    adminId?: string;
+    adminName?: string;
+  }): Promise<{
+    success: boolean;
+    registrationId?: string;
+    qrToken?: string;
+    guardianId?: string | null;
+    transactionId?: string;
+    settledAmount?: number;
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_admin_settle_pending_order', {
+        p_invoice_number: params.invoiceNumber,
+        p_payment_method: params.paymentMethod,
+        p_reference: params.reference?.trim() || null,
+        p_notes: params.notes?.trim() || null,
+        p_include_gateway_fee: Boolean(params.includeGatewayFee),
+        p_admin_id: params.adminId || null,
+        p_admin_name: params.adminName || null,
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      if (!data || data.success === false) {
+        return {
+          success: false,
+          error: data?.message || data?.error || 'Failed settling pending booking.',
+        };
+      }
+
+      return {
+        success: true,
+        registrationId: data.registration_id,
+        qrToken: data.qr_token,
+        guardianId: data.guardian_id || null,
+        transactionId: data.transaction_id,
+        settledAmount: Number(data.settled_amount || 0),
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Unexpected error settling payment.' };
+    }
+  }
+
+  static async initiateAdminPayStationCheckout(order: PendingBookingRecord): Promise<{
+    success: boolean;
+    alreadyPaid?: boolean;
+    registrationId?: string;
+    invoiceNumber?: string;
+    paymentUrl?: string;
+    error?: string;
+  }> {
+    if (order.is_deleted) {
+      return { success: false, error: 'Restore this pending booking before initiating payment.' };
+    }
+
+    if (order.later_paid_registration_id) {
+      return {
+        success: false,
+        alreadyPaid: true,
+        registrationId: order.later_paid_registration_id,
+        error: `This member is already registered and paid (${order.later_paid_registration_id}).`,
+      };
+    }
+
+    // Check live PayStation status first to avoid duplicate payments
+    const preCheck = await this.checkGatewayStatus(order.invoice_number);
+    if (preCheck.success && (preCheck.is_paid || preCheck.promoted)) {
+      return {
+        success: true,
+        alreadyPaid: true,
+        registrationId: preCheck.registration_id,
+      };
+    }
+
+    const fd = order.form_data || {};
+    const fees = order.fees || {};
+    const newInvoice = `PLSCF27-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const category = fd.category === 'current' ? 'current' : 'former';
+    const donationAmount = Number(fees.donationAmount || 0);
+    const amountPayable = Number(order.amount || fees.totalPayable || 0);
+    const activeYear = Number(fd.year || 2027) || 2027;
+
+    try {
+      const { PayStationService } = await import('./paystation');
+      const callbackUrl = PayStationService.buildCallbackUrl({
+        type: 'registration',
+        invoiceNumber: newInvoice,
+        amount: amountPayable,
+      });
+
+      const createRes = await PayStationService.createPayment({
+        invoice_number: newInvoice,
+        order_type: 'registration',
+        category,
+        has_parent: Boolean(fd.hasParent),
+        donation_amount: donationAmount,
+        payment_method: 'paystation',
+        student_id: fd.studentId || null,
+        registration_id: fd.registrationId || undefined,
+        qr_token: fd.qrToken || undefined,
+        year: activeYear,
+        parent_booking_invoice: order.invoice_number,
+        gateway_retry_count: Number(order.gateway_retry_count || 0) + 1,
+        form_data: fd,
+        return_origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+        currency: 'BDT',
+        payment_amount: amountPayable,
+        pay_with_charge: 0,
+        reference: category === 'current' ? (fd.studentId || 'CURRENT') : 'ALUMNI-REUNION',
+        cust_name: String(fd.fullName || order.customer_name || '').trim(),
+        cust_phone: String(fd.mobileNumber || order.customer_phone || '').trim(),
+        cust_email: (fd.email || order.customer_email || undefined) as string | undefined,
+        cust_address: String(fd.address || ''),
+        callback_url: callbackUrl,
+        checkout_items: JSON.stringify({
+          type: 'admin_pending_payment',
+          sourceInvoice: order.invoice_number,
+          category,
+          batch: fd.batchName,
+          tshirt: fd.tShirtSize,
+          regId: fd.registrationId,
+          hasParent: Boolean(fd.hasParent),
+        }),
+        opt_a: category,
+        opt_b: String(fd.batchName || ''),
+        opt_c: String(fd.registrationId || newInvoice),
+      });
+
+      if (!createRes.success || !createRes.paymentUrl) {
+        return {
+          success: false,
+          error: createRes.error || 'Failed to initiate PayStation checkout session.',
+        };
+      }
+
+      let validUrl: URL | null = null;
+      try {
+        const parsed = new URL(createRes.paymentUrl);
+        if (parsed.protocol === 'https:' && parsed.hostname.endsWith('paystation.com.bd')) {
+          validUrl = parsed;
+        }
+      } catch {
+        validUrl = null;
+      }
+
+      if (!validUrl) {
+        return { success: false, error: 'PayStation returned an invalid checkout URL.' };
+      }
+
+      return {
+        success: true,
+        alreadyPaid: false,
+        invoiceNumber: createRes.invoiceNumber || newInvoice,
+        paymentUrl: validUrl.toString(),
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Unexpected error initiating PayStation payment.',
+      };
+    }
+  }
 }

@@ -19,6 +19,8 @@ import {
   AlertCircle,
   Loader2,
   Ban,
+  CreditCard,
+  Banknote,
 } from 'lucide-react';
 import {
   PendingBookingService,
@@ -101,6 +103,20 @@ export function PendingPaymentsPanel({
 
   // Restore state
   const [restoringInvoice, setRestoringInvoice] = useState<string | null>(null);
+
+  // Pay / Settle Modal state (Admin PayStation Checkout or Manual Settlement)
+  const [payOrder, setPayOrder] = useState<PendingBookingRecord | null>(null);
+  const [payMode, setPayMode] = useState<'paystation' | 'manual'>('paystation');
+  const [isInitiatingGatewayPay, setIsInitiatingGatewayPay] = useState(false);
+  const [activeCheckoutUrl, setActiveCheckoutUrl] = useState<string | null>(null);
+  const [activeCheckoutInvoice, setActiveCheckoutInvoice] = useState<string | null>(null);
+  const [isCheckingGatewayPay, setIsCheckingGatewayPay] = useState(false);
+  const [manualMethod, setManualMethod] = useState<'cash' | 'bkash' | 'nagad' | 'rocket' | 'bank_transfer' | 'card'>('cash');
+  const [manualReference, setManualReference] = useState('');
+  const [manualNotes, setManualNotes] = useState('');
+  const [manualIncludeGatewayFee, setManualIncludeGatewayFee] = useState(false);
+  const [isSettlingManual, setIsSettlingManual] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
 
   // Debounce search input
   useEffect(() => {
@@ -434,6 +450,126 @@ export function PendingPaymentsPanel({
       text: `Restored ${order.invoice_number} back into Active Pending Payments.`,
     });
     await loadPendingBookings();
+  };
+
+  const openPayModal = (order: PendingBookingRecord) => {
+    if (!isSuperAdmin || order.is_deleted) return;
+    setPayOrder(order);
+    setPayMode('paystation');
+    setIsInitiatingGatewayPay(false);
+    setActiveCheckoutUrl(null);
+    setActiveCheckoutInvoice(null);
+    setIsCheckingGatewayPay(false);
+    setManualMethod('cash');
+    setManualReference('');
+    setManualNotes('');
+    setManualIncludeGatewayFee(false);
+    setIsSettlingManual(false);
+    setPayError(null);
+  };
+
+  const handleVerifyAdminCheckout = useCallback(
+    async (invoiceToVerify: string, customerNameFallback?: string | null) => {
+      if (!invoiceToVerify) return;
+      setIsCheckingGatewayPay(true);
+      const checkRes = await PendingBookingService.checkGatewayStatus(invoiceToVerify);
+      setIsCheckingGatewayPay(false);
+
+      if (checkRes.success && (checkRes.is_paid || checkRes.promoted)) {
+        setBannerMsg({
+          type: 'success',
+          text: `PayStation confirmed payment for ${customerNameFallback || invoiceToVerify}! Registration finalized (${checkRes.registration_id || 'PROMOTED'}) and moved to Paid Bookings.`,
+        });
+        setPayOrder(null);
+        setActiveCheckoutUrl(null);
+        setActiveCheckoutInvoice(null);
+        if (viewOrder?.invoice_number === payOrder?.invoice_number) setViewOrder(null);
+        await loadPendingBookings();
+        onOrderPromoted?.();
+        return;
+      }
+
+      if (!checkRes.success) {
+        setPayError(checkRes.message || 'Unable to verify PayStation transaction status right now.');
+      }
+    },
+    [loadPendingBookings, onOrderPromoted, payOrder?.invoice_number, viewOrder?.invoice_number]
+  );
+
+  // Auto-poll newly initiated Admin PayStation session every 4s while Pay Modal is open
+  useEffect(() => {
+    if (!payOrder || payMode !== 'paystation' || !activeCheckoutInvoice) return;
+    const timer = window.setInterval(() => {
+      void handleVerifyAdminCheckout(activeCheckoutInvoice, payOrder.customer_name);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [payOrder, payMode, activeCheckoutInvoice, handleVerifyAdminCheckout]);
+
+  const handleStartAdminGatewayPayment = async () => {
+    if (!payOrder || !isSuperAdmin) return;
+    setPayError(null);
+    setIsInitiatingGatewayPay(true);
+
+    const res = await PendingBookingService.initiateAdminPayStationCheckout(payOrder);
+    setIsInitiatingGatewayPay(false);
+
+    if (res.alreadyPaid) {
+      setBannerMsg({
+        type: 'success',
+        text: `Already paid & finalized (${res.registrationId || payOrder.invoice_number}). Moved to Paid Bookings.`,
+      });
+      setPayOrder(null);
+      await loadPendingBookings();
+      onOrderPromoted?.();
+      return;
+    }
+
+    if (!res.success || !res.paymentUrl || !res.invoiceNumber) {
+      setPayError(res.error || 'Could not initiate PayStation checkout.');
+      return;
+    }
+
+    setActiveCheckoutUrl(res.paymentUrl);
+    setActiveCheckoutInvoice(res.invoiceNumber);
+    window.open(res.paymentUrl, '_blank', 'noopener,noreferrer');
+    await loadPendingBookings();
+  };
+
+  const handleSettleManually = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payOrder || !isSuperAdmin) return;
+    setPayError(null);
+
+    if (manualMethod !== 'cash' && manualReference.trim().length < 3) {
+      setPayError(`Please enter a valid transaction / reference ID for ${manualMethod.toUpperCase()}.`);
+      return;
+    }
+
+    setIsSettlingManual(true);
+    const res = await PendingBookingService.settlePendingBookingManually({
+      invoiceNumber: payOrder.invoice_number,
+      paymentMethod: manualMethod,
+      reference: manualReference,
+      notes: manualNotes,
+      includeGatewayFee: manualIncludeGatewayFee,
+      adminId,
+      adminName,
+    });
+    setIsSettlingManual(false);
+
+    if (!res.success) {
+      setPayError(res.error || 'Failed to settle pending booking manually.');
+      return;
+    }
+
+    setBannerMsg({
+      type: 'success',
+      text: `Settled ${payOrder.form_data?.fullName || payOrder.customer_name || payOrder.invoice_number} (BDT ${Number(res.settledAmount || 0).toLocaleString()} via ${manualMethod.toUpperCase()}, Ref: ${res.transactionId}). Finalized as ${res.registrationId} in Paid Bookings.`,
+    });
+    setPayOrder(null);
+    if (viewOrder?.invoice_number === payOrder.invoice_number) setViewOrder(null);
+    await loadPendingBookings();
+    onOrderPromoted?.();
   };
 
   const renderGatewayBadge = (order: PendingBookingRecord) => {
@@ -824,6 +960,15 @@ export function PendingPaymentsPanel({
                           <>
                             <button
                               type="button"
+                              onClick={() => openPayModal(item)}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer shadow-2xs"
+                              title="Pay or Settle from Admin side (PayStation or Manual)"
+                            >
+                              <CreditCard className="w-3 h-3" />
+                              <span>Pay</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditModal(item)}
                               className="p-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 cursor-pointer"
                               title="Modify pending booking (Super Admin)"
@@ -907,6 +1052,14 @@ export function PendingPaymentsPanel({
                 )}
                 {isSuperAdmin && !item.is_deleted && (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => openPayModal(item)}
+                      className="py-1.5 px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <CreditCard className="w-3 h-3" />
+                      <span>Pay</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEditModal(item)}
@@ -1113,6 +1266,18 @@ export function PendingPaymentsPanel({
               )}
               {isSuperAdmin && !viewOrder.is_deleted && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewOrder;
+                      setViewOrder(null);
+                      openPayModal(target);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Pay / Settle Booking</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1548,6 +1713,247 @@ export function PendingPaymentsPanel({
               >
                 {isConfirmingDelete ? 'Soft Deleting...' : 'Confirm Soft Delete'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL D: PAY / SETTLE PENDING BOOKING (ADMIN SIDE) ── */}
+      {payOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs p-3 sm:p-6 flex items-center justify-center">
+          <div className="bg-white rounded-2xl border border-emerald-200 shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-emerald-100 bg-emerald-50 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-emerald-950">
+                <CreditCard className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h3 className="font-black text-base">Pay / Settle Pending Booking</h3>
+                  <p className="text-[11px] text-emerald-700 font-mono">
+                    {payOrder.invoice_number} • Reg: {payOrder.form_data?.registrationId || 'Pending'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPayOrder(null);
+                  setActiveCheckoutUrl(null);
+                  setActiveCheckoutInvoice(null);
+                }}
+                className="p-1.5 rounded-full hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs">
+              {/* Member & Amount Summary */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-black text-slate-900 text-sm">
+                    {payOrder.form_data?.fullName || payOrder.customer_name}
+                  </div>
+                  <div className="text-slate-600 font-mono text-[11px]">
+                    {payOrder.form_data?.mobileNumber || payOrder.customer_phone} •{' '}
+                    {payOrder.form_data?.batchName || payOrder.form_data?.currentClass || 'Reunion 2027'}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-[10px] text-slate-500 uppercase font-bold">Total Payable</div>
+                  <div className="text-lg font-black text-emerald-700">
+                    ৳{Number(payOrder.amount || 0).toLocaleString()}
+                  </div>
+                </div>
+              </div>
+
+              {payOrder.later_paid_registration_id && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Warning: Member already has paid registration {payOrder.later_paid_registration_id}. Verify before settling to avoid duplicates.
+                  </span>
+                </div>
+              )}
+
+              {/* Mode Tabs */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayMode('paystation');
+                    setPayError(null);
+                  }}
+                  className={`py-2 px-3 rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    payMode === 'paystation'
+                      ? 'bg-white text-emerald-700 shadow-xs border border-emerald-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>Pay via PayStation</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayMode('manual');
+                    setPayError(null);
+                  }}
+                  className={`py-2 px-3 rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    payMode === 'manual'
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-300'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                  <span>Mark Paid Manually</span>
+                </button>
+              </div>
+
+              {payError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                  {payError}
+                </div>
+              )}
+
+              {payMode === 'paystation' ? (
+                <div className="space-y-3">
+                  {!activeCheckoutUrl ? (
+                    <>
+                      <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 space-y-1">
+                        <div className="font-bold">Online Checkout from Admin Side</div>
+                        <p className="text-sky-800">
+                          Creates a linked PayStation checkout session preserving this member's exact registration data and opens PayStation in a new tab. Once you complete payment, this modal auto-verifies and moves them to <strong>Paid Bookings</strong>.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isInitiatingGatewayPay}
+                        onClick={() => void handleStartAdminGatewayPayment()}
+                        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 shadow-sm"
+                      >
+                        {isInitiatingGatewayPay ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Checking & Opening PayStation...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="w-4 h-4" />
+                            <span>Open PayStation Checkout (৳{Number(payOrder.amount || 0).toLocaleString()})</span>
+                          </>
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-2">
+                        <div className="font-bold flex items-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
+                          <span>Waiting for PayStation Payment Completion...</span>
+                        </div>
+                        <div className="text-[11px] font-mono">
+                          Active Invoice: <strong>{activeCheckoutInvoice}</strong>
+                        </div>
+                        <a
+                          href={activeCheckoutUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Re-open PayStation Checkout Tab</span>
+                        </a>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isCheckingGatewayPay || !activeCheckoutInvoice}
+                        onClick={() =>
+                          activeCheckoutInvoice &&
+                          void handleVerifyAdminCheckout(activeCheckoutInvoice, payOrder.customer_name)
+                        }
+                        className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isCheckingGatewayPay ? 'animate-spin' : ''}`} />
+                        <span>{isCheckingGatewayPay ? 'Verifying with PayStation...' : 'I Completed Payment — Verify & Finalize Now'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleSettleManually} className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Payment Method *</label>
+                      <select
+                        value={manualMethod}
+                        onChange={(e) => setManualMethod(e.target.value as any)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                      >
+                        <option value="cash">Cash (Admin / Desk)</option>
+                        <option value="bkash">Personal / Agent bKash</option>
+                        <option value="nagad">Personal / Agent Nagad</option>
+                        <option value="rocket">Rocket</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                        <option value="card">Card (Manual POS)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
+                        Transaction / Receipt Ref {manualMethod === 'cash' ? '(Optional)' : '*'}
+                      </label>
+                      <input
+                        type="text"
+                        required={manualMethod !== 'cash'}
+                        placeholder={manualMethod === 'cash' ? 'Auto-generated if blank' : 'e.g., BKH8923XYZ'}
+                        value={manualReference}
+                        onChange={(e) => setManualReference(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={manualIncludeGatewayFee}
+                      onChange={(e) => setManualIncludeGatewayFee(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    <span>
+                      Include 2% online gateway charge (
+                      {manualIncludeGatewayFee
+                        ? `৳${Number(payOrder.amount || 0).toLocaleString()}`
+                        : `Base subtotal: ৳${Math.max(
+                            Number(payOrder.fees?.subtotal || 0),
+                            Number(payOrder.amount || 0) - Number(payOrder.fees?.gatewayCharge || 0)
+                          ).toLocaleString()}`}
+                      )
+                    </span>
+                  </label>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Settlement Notes (Optional)</label>
+                    <textarea
+                      rows={2}
+                      placeholder="e.g., Collected offline by Super Admin and approved..."
+                      value={manualNotes}
+                      onChange={(e) => setManualNotes(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSettlingManual}
+                    className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isSettlingManual
+                      ? 'Settling & Promoting Booking...'
+                      : 'Confirm Payment & Approve to Paid Bookings'}
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </div>

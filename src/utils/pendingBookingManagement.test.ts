@@ -342,4 +342,20 @@ test('SQL migration & Edge Function enforce Super Admin RBAC, soft delete only, 
   assert.ok(dashboardSrc.includes('<PendingPaymentsPanel'));
   assert.ok(dashboardSrc.includes('T-Shirt Pending'));
   assert.ok(dashboardSrc.includes('admin-pending-sync-'));
+
+  // Migration 20270505000000 + Panel support Admin Pay via PayStation & Manual Settlement
+  const settleSql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20270505000000_admin_settle_pending_order.sql'),
+    'utf8'
+  );
+  const panelSrc = fs.readFileSync(
+    path.join(ROOT, 'src/components/admin/PendingPaymentsPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(settleSql.includes('rpc_admin_settle_pending_order'));
+  assert.ok(settleSql.includes("v_admin_role IS DISTINCT FROM 'super_admin'"));
+  assert.ok(settleSql.includes("'SETTLE_PENDING_BOOKING_MANUAL'"));
+  assert.ok(panelSrc.includes('openPayModal'));
+  assert.ok(panelSrc.includes('Pay via PayStation'));
+  assert.ok(panelSrc.includes('Mark Paid Manually'));
 });
