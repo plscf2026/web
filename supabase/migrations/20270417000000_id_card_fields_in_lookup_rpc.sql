@@ -8,8 +8,8 @@
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.rpc_lookup_ticket(
-  p_identifier TEXT,
-  p_mobile TEXT DEFAULT NULL
+  p_identifier TEXT DEFAULT ''::text,
+  p_mobile TEXT DEFAULT ''::text
 )
 RETURNS JSONB
 LANGUAGE plpgsql
