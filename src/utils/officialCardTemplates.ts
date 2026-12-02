@@ -375,15 +375,16 @@ export function rasterizeSvgToCanvas(
   });
 }
 
-async function renderOfficialCardPngDataUrl(data: OfficialCardData): Promise<string> {
+async function rasterizeOfficialCardCanvas(data: OfficialCardData): Promise<HTMLCanvasElement> {
   const readyData = await preloadCardAssets(data);
   const svgString = buildOfficialCardSvg(readyData);
-  const isAlumniExport = readyData.cardType === 'alumni';
-  const canvas = await rasterizeSvgToCanvas(
-    svgString,
-    isAlumniExport ? 1800 : 900,
-    isAlumniExport ? 2700 : 1350
-  );
+  // Render all official cards (Student, Guardian, Alumni) at 2x (1800x2700, ~760 DPI on 60x90mm)
+  // so small facade lettering and details remain razor-sharp in exported PNGs and PDFs.
+  return rasterizeSvgToCanvas(svgString, 1800, 2700);
+}
+
+async function renderOfficialCardPngDataUrl(data: OfficialCardData): Promise<string> {
+  const canvas = await rasterizeOfficialCardCanvas(data);
   return canvas.toDataURL('image/png');
 }
 
@@ -393,14 +394,7 @@ async function renderOfficialCardPngDataUrl(data: OfficialCardData): Promise<str
 export async function generateOfficialCardImage(
   data: OfficialCardData
 ): Promise<{ dataUrl: string; blob: Blob }> {
-  const readyData = await preloadCardAssets(data);
-  const svgString = buildOfficialCardSvg(readyData);
-  const isAlumniExport = readyData.cardType === 'alumni';
-  const canvas = await rasterizeSvgToCanvas(
-    svgString,
-    isAlumniExport ? 1800 : 900,
-    isAlumniExport ? 2700 : 1350
-  );
+  const canvas = await rasterizeOfficialCardCanvas(data);
 
   const dataUrl = canvas.toDataURL('image/png');
   const blob = await new Promise<Blob>((resolve, reject) => {

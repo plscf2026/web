@@ -213,3 +213,35 @@ test('6. Alumni ID Card uses uniform typography across all 5 info fields and rem
   assert.ok(studentSvg.includes('font-size="23.49">01811111111</text>'));
   assert.ok(studentSvg.includes('font-size="19.62">NSR010</text>'));
 });
+
+test('7. Current Student & Guardian ID Cards remove Gaussian blur filter on building school name and export at 1800x2700', () => {
+  for (const cardType of ['student', 'parent'] as const) {
+    const svg = buildOfficialCardSvg({
+      cardType,
+      name: cardType === 'parent' ? 'Salma Begum' : 'Nusrat Jahan',
+      classOrBatch: cardType === 'parent' ? 'Nusrat Jahan' : '10',
+      yearOrSession: cardType === 'parent' ? 'Mother' : '2026',
+      mobile: '01811111111',
+      token: cardType === 'parent' ? 'P-010' : 'NSR010',
+      registrationId: cardType === 'parent' ? 'PLSCF-2027-G10' : 'PLSCF-2027-C3001',
+      uniqueId: `sharp_building_${cardType}`,
+    });
+
+    const buildingGroupMatch = svg.match(/<g id="building-school-name"[^>]*>/);
+    assert.ok(buildingGroupMatch, `${cardType} building-school-name group must exist`);
+    assert.ok(
+      !buildingGroupMatch[0].includes('building-lettering-softness'),
+      `${cardType} building-school-name must not apply Gaussian blur`
+    );
+    assert.ok(
+      buildingGroupMatch[0].includes('fill="#1d2b33"') && buildingGroupMatch[0].includes('opacity=".98"'),
+      `${cardType} building-school-name must use sharp dark fill and opacity .98`
+    );
+  }
+
+  const tplSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/utils/officialCardTemplates.ts'),
+    'utf8'
+  );
+  assert.match(tplSrc, /rasterizeSvgToCanvas\(svgString,\s*1800,\s*2700\)/);
+});
