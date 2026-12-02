@@ -171,3 +171,45 @@ test('5. Guardian ID Card resolves linkedStudentName from both student registrat
   assert.equal(card.linkedStudentName, 'Ayaan Rahman');
   assert.equal(card.parentRelation, 'Mother');
 });
+
+test('6. Alumni ID Card uses uniform typography across all 5 info fields and removes blur filter on building name', () => {
+  const alumniSvg = buildOfficialCardSvg({
+    cardType: 'alumni',
+    name: 'Md. Tariqul Islam',
+    classOrBatch: '2003',
+    yearOrSession: 'Class 10',
+    mobile: '01712345678',
+    token: 'KRM005',
+    registrationId: 'PLSCF-2027-F64129',
+    uniqueId: 'alumni_typo_1',
+  });
+
+  // Uniform font-size="22" on wrapper & all 5 value fields; no legacy mixed sizes
+  assert.ok(alumniSvg.includes('font-family="Arial, \'Kohinoor Bangla\', \'Noto Sans Bengali\', sans-serif" font-size="22"'));
+  assert.ok(alumniSvg.includes('<text x="104" y="905">Last Class Attended</text>'));
+  assert.ok(!alumniSvg.includes('font-size="21">Last Class Attended'));
+  assert.ok(alumniSvg.includes('<text id="student-class_alumni_typo_1" x="345" y="861" font-size="22">2003</text>'));
+  assert.ok(alumniSvg.includes('<text id="year_alumni_typo_1" x="345" y="905" font-size="22">Class 10</text>'));
+  assert.ok(alumniSvg.includes('<text id="mobile-number_alumni_typo_1" x="345" y="949" font-size="22">01712345678</text>'));
+  assert.ok(alumniSvg.includes('<text id="token-number_alumni_typo_1" x="345" y="993" font-size="22">KRM005</text>'));
+  assert.ok(alumniSvg.includes('<text id="registration-id_alumni_typo_1" x="345" y="1037" font-size="22">PLSCF-2027-F64129</text>'));
+
+  // School name on building has no Gaussian blur filter
+  const buildingGroupMatch = alumniSvg.match(/<g id="building-school-name"[^>]*>/);
+  assert.ok(buildingGroupMatch, 'building-school-name group must exist');
+  assert.ok(!buildingGroupMatch[0].includes('building-lettering-softness'), 'building-school-name must not apply Gaussian blur');
+
+  // Current Student & Guardian cards remain untouched
+  const studentSvg = buildOfficialCardSvg({
+    cardType: 'student',
+    name: 'Nusrat Jahan',
+    classOrBatch: '10',
+    yearOrSession: '2026',
+    mobile: '01811111111',
+    token: 'NSR010',
+    registrationId: 'PLSCF-2027-C3001',
+    uniqueId: 'student_untouched_1',
+  });
+  assert.ok(studentSvg.includes('font-size="23.49">01811111111</text>'));
+  assert.ok(studentSvg.includes('font-size="19.62">NSR010</text>'));
+});

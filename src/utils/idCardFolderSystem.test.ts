@@ -172,6 +172,23 @@ test('2. Search by name, Member ID, or Guardian Token ID + QR compatibility', as
   const gData = await buildGuardianOfficialCardData(card, guardian);
   assert.equal(sData.registrationId, 'PLSCF-2027-F6333');
   assert.equal(sData.token, 'JODAEL');
+  assert.equal(sData.classOrBatch, '2026');
+  assert.equal(sData.yearOrSession, 'N/A');
+
+  const alumniWithLastClass = makeCard({
+    registrationId: 'PLSCF-2027-F6334',
+    idNumber: 'PLSCF-2027-F6334',
+    studentName: 'Kamal Uddin',
+    category: 'former',
+    passingYear: '2003',
+    lastClassAttended: 'Class 10',
+    batchYear: '2003',
+    batchName: 'SSC 2003',
+    qrToken: 'KML003',
+  });
+  const alumniData = await buildStudentOfficialCardData(alumniWithLastClass);
+  assert.equal(alumniData.classOrBatch, '2003');
+  assert.equal(alumniData.yearOrSession, 'Class 10');
   assert.equal(gData.registrationId, 'PLSCF-2027-G9121');
   assert.equal(gData.token, 'D6A69S');
   assert.ok(gData.qrDataUrl?.startsWith('data:image/png;base64,'));

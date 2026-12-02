@@ -235,10 +235,20 @@ export function buildOfficialCardSvg(data: OfficialCardData): string {
     }" text-anchor="middle" font-family="Georgia, 'Kohinoor Bangla', 'Noto Serif Bengali', 'Noto Sans Bengali', serif" font-size="${nameFontSize}" font-weight="700">${safeName}</text>`
   );
 
+  const getAlumniFieldFontSize = (value: string): number => {
+    const len = value.length;
+    if (len > 24) return 17;
+    if (len > 20) return 19;
+    return 22;
+  };
+
   // 4. Class / Batch / Linked Student Name field
   const rawClass = (data.classOrBatch ?? '').toString().trim() || (cardType === 'parent' ? 'STUDENT NAME' : cardType === 'alumni' ? '2018' : 'X');
   const safeClass = escapeXml(rawClass);
-  const classFontSize = rawClass.length > 24 ? 17 : rawClass.length > 18 ? 20 : rawClass.length > 14 ? 23 : 28;
+  const classFontSize =
+    cardType === 'alumni'
+      ? getAlumniFieldFontSize(rawClass)
+      : rawClass.length > 24 ? 17 : rawClass.length > 18 ? 20 : rawClass.length > 14 ? 23 : 28;
   svg = svg.replace(
     /<text id="student-class"[^>]*>.*?<\/text>/,
     `<text id="student-class_${uid}" x="345" y="861" font-size="${classFontSize}">${safeClass}</text>`
@@ -247,35 +257,44 @@ export function buildOfficialCardSvg(data: OfficialCardData): string {
   // 5. Year / Last Class Attended / Relation with Student field
   const rawYear = (data.yearOrSession ?? '').toString().trim() || (cardType === 'parent' ? 'Guardian' : cardType === 'alumni' ? 'SSC' : '2026');
   const safeYear = escapeXml(rawYear);
-  const yearFontSize = rawYear.length > 24 ? 17 : rawYear.length > 18 ? 20 : rawYear.length > 14 ? 23 : 28;
+  const yearFontSize =
+    cardType === 'alumni'
+      ? getAlumniFieldFontSize(rawYear)
+      : rawYear.length > 24 ? 17 : rawYear.length > 18 ? 20 : rawYear.length > 14 ? 23 : 28;
   svg = svg.replace(
     /<text id="year"[^>]*>.*?<\/text>/,
     `<text id="year_${uid}" x="345" y="905" font-size="${yearFontSize}">${safeYear}</text>`
   );
 
   // 6. Mobile Number field
-  const safeMobile = escapeXml(data.mobile || '01XXX XXXXXX');
+  const rawMobile = (data.mobile || '01XXX XXXXXX').toString().trim();
+  const safeMobile = escapeXml(rawMobile);
+  const mobileFontSize = cardType === 'alumni' ? getAlumniFieldFontSize(rawMobile) : '23.49';
   svg = svg.replace(
     /<text id="mobile-number"[^>]*>.*?<\/text>/,
-    `<text id="mobile-number_${uid}" x="345" y="949" font-size="23.49">${safeMobile}</text>`
+    `<text id="mobile-number_${uid}" x="345" y="949" font-size="${mobileFontSize}">${safeMobile}</text>`
   );
 
   // 7. Token Number field
-  const safeToken = escapeXml(
+  const rawToken = (
     data.token || (cardType === 'parent' ? 'P-XXXXXX' : cardType === 'alumni' ? 'ALM-MBR-0045' : 'PLSC-DEMO-0045')
-  );
+  ).toString().trim();
+  const safeToken = escapeXml(rawToken);
+  const tokenFontSize = cardType === 'alumni' ? getAlumniFieldFontSize(rawToken) : '19.62';
   svg = svg.replace(
     /<text id="token-number"[^>]*>.*?<\/text>/,
-    `<text id="token-number_${uid}" x="345" y="993" font-size="19.62">${safeToken}</text>`
+    `<text id="token-number_${uid}" x="345" y="993" font-size="${tokenFontSize}">${safeToken}</text>`
   );
 
   // 8. Registration ID field
-  const safeRegId = escapeXml(
+  const rawRegId = (
     data.registrationId || (cardType === 'parent' ? 'PAR-REG-0000' : cardType === 'alumni' ? 'ALM-DEMO-0045' : 'REG-DEMO-0045')
-  );
+  ).toString().trim();
+  const safeRegId = escapeXml(rawRegId);
+  const regIdFontSize = cardType === 'alumni' ? getAlumniFieldFontSize(rawRegId) : '21.27';
   svg = svg.replace(
     /<text id="registration-id"[^>]*>.*?<\/text>/,
-    `<text id="registration-id_${uid}" x="345" y="1037" font-size="21.27">${safeRegId}</text>`
+    `<text id="registration-id_${uid}" x="345" y="1037" font-size="${regIdFontSize}">${safeRegId}</text>`
   );
 
   // 9. Photo integration (strict URL scheme validation)
@@ -335,6 +354,8 @@ export function rasterizeSvgToCanvas(
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, width, height);
       URLObj.revokeObjectURL(blobUrl);
       resolve(canvas);
@@ -355,7 +376,12 @@ export async function generateOfficialCardImage(
 ): Promise<{ dataUrl: string; blob: Blob }> {
   const readyData = await preloadCardAssets(data);
   const svgString = buildOfficialCardSvg(readyData);
-  const canvas = await rasterizeSvgToCanvas(svgString, 900, 1350);
+  const isAlumniExport = readyData.cardType === 'alumni';
+  const canvas = await rasterizeSvgToCanvas(
+    svgString,
+    isAlumniExport ? 1800 : 900,
+    isAlumniExport ? 2700 : 1350
+  );
 
   const dataUrl = canvas.toDataURL('image/png');
   const blob = await new Promise<Blob>((resolve, reject) => {

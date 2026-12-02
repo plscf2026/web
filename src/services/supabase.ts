@@ -1467,6 +1467,22 @@ export const SupabaseService = {
           }
           if (data.ticket) {
             const mapped = fromRegistrationDbRow(data.ticket);
+            if (mapped.category === 'former' && !('last_class_attended' in data.ticket)) {
+              try {
+                const { data: rpcData, error: rpcErr } = await supabase.rpc('rpc_lookup_ticket', {
+                  p_identifier: cleanId,
+                  p_mobile: cleanMobile,
+                });
+                const rpcTicket = !rpcErr && rpcData?.success
+                  ? (rpcData.tickets?.[0] || rpcData.student || rpcData.ticket)
+                  : null;
+                if (rpcTicket?.last_class_attended) {
+                  mapped.lastClassAttended = String(rpcTicket.last_class_attended).trim() || undefined;
+                }
+              } catch {
+                // Non-blocking enrichment fallback
+              }
+            }
             return { type: 'registration', registration: mapped, registrations: [mapped] };
           }
         }

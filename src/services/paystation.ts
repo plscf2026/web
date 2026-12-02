@@ -1017,7 +1017,7 @@ export class PayStationService {
         ? sanitizeInput(formData.studentId).toUpperCase()
         : null,
       passingYear: rpcResPayload?.passing_year || formData.passingYear || undefined,
-      lastClassAttended: formData.lastClassAttended || null,
+      lastClassAttended: rpcResPayload?.last_class_attended || formData.lastClassAttended || null,
       currentClass: rpcResPayload?.current_class || formData.currentClass || undefined,
       batchName: sanitizeInput(rpcResPayload?.batch_name || formData.batchName),
       groupOrSection: formData.groupOrSection || null,

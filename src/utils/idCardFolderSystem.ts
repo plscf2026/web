@@ -333,11 +333,21 @@ export async function buildStudentOfficialCardData(
       : `${getBaseOrigin()}/verify-student-id?id=${encodeURIComponent(regId)}&token=${encodeURIComponent(token)}`;
   const qrDataUrl = await generateStudentQrCodeDataUrl(verifyUrl);
 
+  const resolvedAlumniBatch =
+    card.passingYear?.trim() ||
+    (card.batchYear && !card.batchYear.startsWith('Class_') && card.batchYear !== 'REVIEW_REQUIRED'
+      ? card.batchYear.trim()
+      : '');
+
   return {
     cardType: resolvedType,
     name: card.studentName || 'Participant',
-    classOrBatch: card.batchName || card.batchYear || (isCurrent ? 'Class' : 'General Alumni'),
-    yearOrSession: isCurrent ? card.eventYear || 2027 : card.batchYear || 'Alumni',
+    classOrBatch: isCurrent
+      ? card.batchName || card.batchYear || 'Class'
+      : resolvedAlumniBatch || 'N/A',
+    yearOrSession: isCurrent
+      ? card.eventYear || 2027
+      : card.lastClassAttended?.trim() || 'N/A',
     mobile: card.contactNumber || 'N/A',
     token,
     registrationId: regId,
