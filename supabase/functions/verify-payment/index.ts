@@ -712,13 +712,20 @@ serve(async (req) => {
         }
         checked++;
 
-        // Touch updated_at so this order moves to the back of the round-robin queue
-        await sbAdmin
-          .from('pending_orders')
-          .update({ updated_at: new Date().toISOString() })
-          .eq('invoice_number', String(row.invoice_number))
-          .eq('status', 'pending')
-          .catch(() => null);
+        // Touch updated_at so this order moves to the back of the round-robin queue.
+        // PostgrestFilterBuilder is a thenable without `.catch()`, so wrap await in try/catch.
+        try {
+          const { error: touchErr } = await sbAdmin
+            .from('pending_orders')
+            .update({ updated_at: new Date().toISOString() })
+            .eq('invoice_number', String(row.invoice_number))
+            .eq('status', 'pending');
+          if (touchErr) {
+            console.warn(`[reconcile-pending-orders] Queue rotation notice for ${row.invoice_number}:`, touchErr.message);
+          }
+        } catch (touchEx: any) {
+          console.warn(`[reconcile-pending-orders] Queue rotation warning for ${row.invoice_number}:`, touchEx?.message || touchEx);
+        }
 
         try {
           const formBody = new URLSearchParams();
@@ -731,6 +738,7 @@ serve(async (req) => {
               'merchantId': PAYSTATION_MERCHANT_ID!,
             },
             body: formBody,
+            signal: AbortSignal.timeout(8000),
           });
           const statusJson = await statusRes.json().catch(() => null);
           const rawSt = String(statusJson?.data?.trx_status || '').toLowerCase().trim();
@@ -756,7 +764,7 @@ serve(async (req) => {
           );
           // rpc_verify_payment -> rpc_promote_pending_order_to_registration handles
           // both 'registration' and 'donation' order types atomically & idempotently.
-          const { data: rpcRes } = await sbAdmin.rpc('rpc_verify_payment', {
+          const { data: rpcRes, error: rpcErr } = await sbAdmin.rpc('rpc_verify_payment', {
             p_reg_id: String(row.invoice_number),
             p_trx_id: gwCheck.trxId!,
             p_method: verifiedMethod,
@@ -765,13 +773,17 @@ serve(async (req) => {
             p_verified_by: 'PAYSTATION_RECONCILER',
             p_pending_data: { gatewayInvoiceNumber: String(row.invoice_number).trim() },
           });
-          if (rpcRes && rpcRes.success !== false) {
+          if (rpcErr) {
+            console.warn(`[reconcile-pending-orders] RPC error for ${row.invoice_number}:`, rpcErr.message);
+          } else if (rpcRes && rpcRes.success !== false) {
             promoted++;
             results.push({
               invoice_number: row.invoice_number,
               status: row.order_type === 'donation' ? 'PROMOTED_DONATION' : 'PROMOTED',
               registration_id: rpcRes.registration_id || rpcRes.donation_id,
             });
+          } else if (rpcRes?.error) {
+            console.warn(`[reconcile-pending-orders] Promotion skipped for ${row.invoice_number}: ${rpcRes.error} — ${rpcRes.message || ''}`);
           }
         } catch (err) {
           console.warn(`[reconcile-pending-orders] Error checking ${row.invoice_number}:`, err);

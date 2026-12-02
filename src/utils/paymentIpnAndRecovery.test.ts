@@ -89,6 +89,13 @@ describe('Edge Function verify-payment IPN & reconciliation security', () => {
     assert.match(recSection, /candidateRows\.length < 15/);
     assert.match(recSection, /minAgeIso/);
     assert.doesNotMatch(recSection, /rpc_verify_donation/);
+
+    const recFull = edgeSrc.slice(recStart, edgeSrc.indexOf('// 5. ACTION: verify-payment'));
+    assert.doesNotMatch(
+      recFull,
+      /\.eq\([^)]*\)\s*\.catch\(/,
+      'Must never call .catch() directly on PostgrestFilterBuilder (throws TypeError in Deno/Supabase v2)'
+    );
   });
 });
 
