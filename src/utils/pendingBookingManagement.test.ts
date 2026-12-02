@@ -321,10 +321,21 @@ test('SQL migration & Edge Function enforce Super Admin RBAC, soft delete only, 
   assert.ok(migrationSql.includes('ORDER BY p.created_at DESC'));
   assert.ok(!/DELETE FROM public\.pending_orders/i.test(migrationSql), 'Never hard-delete pending_orders');
 
-  // Edge Function guarantees
+  // Edge Function guarantees (including block-scoped sbAdmin initialization in each new action)
   assert.ok(edgeFnSrc.includes("action === 'record-payment-outcome'"));
   assert.ok(edgeFnSrc.includes("action === 'check-pending-order-status'"));
   assert.ok(edgeFnSrc.includes(".from('admin_accounts')"));
+
+  const outcomeSection = edgeFnSrc.slice(
+    edgeFnSrc.indexOf("if (action === 'record-payment-outcome')"),
+    edgeFnSrc.indexOf("if (action === 'check-pending-order-status')")
+  );
+  const checkSection = edgeFnSrc.slice(
+    edgeFnSrc.indexOf("if (action === 'check-pending-order-status')"),
+    edgeFnSrc.indexOf("if (action === 'ipn'")
+  );
+  assert.ok(outcomeSection.includes('createClient(supabaseUrl, supabaseServiceKey)'), 'record-payment-outcome must instantiate sbAdmin cleanly');
+  assert.ok(checkSection.includes('createClient(supabaseUrl, supabaseServiceKey)'), 'check-pending-order-status must instantiate sbAdmin cleanly');
 
   // AdminDashboard preserves T-Shirt Pending separation, embeds Pending Payments, and subscribes to Realtime updates
   assert.ok(dashboardSrc.includes('Pending Payments (${pendingPaymentsCount})'));

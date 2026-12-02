@@ -551,6 +551,13 @@ serve(async (req) => {
 
       const normalizedGatewayStatus = rawOutcome === 'canceled' ? 'cancelled' : rawOutcome;
 
+      const supabaseUrl        = Deno.env.get('SUPABASE_URL');
+      const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      if (!supabaseUrl || !supabaseServiceKey) {
+        return jsonResponse({ success: false, error: 'DB_CONFIG_MISSING', message: 'Database service credentials missing.' }, 503, corsHeaders);
+      }
+      const sbAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
       try {
         const { data: existingOrder, error: fetchErr } = await sbAdmin
           .from('pending_orders')
@@ -606,6 +613,13 @@ serve(async (req) => {
     //     rpc_verify_payment so paid registrations are never deleted.
     // ────────────────────────────────────────────────────────────────────────
     if (action === 'check-pending-order-status') {
+      const supabaseUrl        = Deno.env.get('SUPABASE_URL');
+      const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      if (!supabaseUrl || !supabaseServiceKey) {
+        return jsonResponse({ success: false, error: 'DB_CONFIG_MISSING', message: 'Database service credentials missing.' }, 503, corsHeaders);
+      }
+      const sbAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
       const authHeader = req.headers.get('Authorization') || req.headers.get('authorization') || '';
       const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
       if (!jwt) {
@@ -760,6 +774,7 @@ serve(async (req) => {
 
         const isDefinitiveUnpaid = ['failed', 'cancelled', 'canceled', 'expired', 'not_found', 'initiation_failed'].includes(effectiveGwStatus);
         const isStaleProcessing = effectiveGwStatus === 'processing' && orderAgeMinutes >= 15;
+        const isActiveProcessing = effectiveGwStatus === 'processing' && orderAgeMinutes < 15;
         const safeToModify = !gwTrxId && (isDefinitiveUnpaid || orderAgeMinutes >= 15);
         const safeToDelete = !gwTrxId && (isDefinitiveUnpaid || isStaleProcessing);
 
@@ -777,8 +792,8 @@ serve(async (req) => {
           failure_reason: failureNote,
           message: safeToDelete
             ? 'Verified unpaid with PayStation.'
-            : isStaleProcessing
-            ? 'Order is processing under 15 minutes; deletion blocked.'
+            : isActiveProcessing
+            ? 'Order is actively processing (under 15 minutes old); deletion is blocked until settlement.'
             : 'Gateway status requires verification before modification or deletion.',
         }, 200, corsHeaders);
       } catch (err: any) {
