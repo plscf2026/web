@@ -317,6 +317,8 @@ test('SQL migration & Edge Function enforce Super Admin RBAC, soft delete only, 
   assert.ok(migrationSql.includes("'SOFT_DELETE_PENDING_BOOKING'"));
   assert.ok(migrationSql.includes("'RESTORE_PENDING_BOOKING'"));
   assert.ok(migrationSql.includes('FORBIDDEN_PAYMENT_FIELD_MODIFICATION'));
+  assert.ok(migrationSql.includes('PARTITION BY so.member_key'));
+  assert.ok(migrationSql.includes('ORDER BY p.created_at DESC'));
   assert.ok(!/DELETE FROM public\.pending_orders/i.test(migrationSql), 'Never hard-delete pending_orders');
 
   // Edge Function guarantees
@@ -324,8 +326,9 @@ test('SQL migration & Edge Function enforce Super Admin RBAC, soft delete only, 
   assert.ok(edgeFnSrc.includes("action === 'check-pending-order-status'"));
   assert.ok(edgeFnSrc.includes(".from('admin_accounts')"));
 
-  // AdminDashboard preserves T-Shirt Pending separation & embeds Pending Payments
+  // AdminDashboard preserves T-Shirt Pending separation, embeds Pending Payments, and subscribes to Realtime updates
   assert.ok(dashboardSrc.includes('Pending Payments (${pendingPaymentsCount})'));
   assert.ok(dashboardSrc.includes('<PendingPaymentsPanel'));
   assert.ok(dashboardSrc.includes('T-Shirt Pending'));
+  assert.ok(dashboardSrc.includes('admin-pending-sync-'));
 });

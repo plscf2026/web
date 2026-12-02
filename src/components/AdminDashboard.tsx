@@ -491,11 +491,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (!adminSession?.id) return;
     let active = true;
-    PendingBookingService.getActivePendingCount(selectedYear).then((cnt) => {
-      if (active) setPendingPaymentsCount(cnt);
-    });
+
+    const refreshPendingCount = () => {
+      PendingBookingService.getActivePendingCount(selectedYear).then((cnt) => {
+        if (active) setPendingPaymentsCount(cnt);
+      });
+    };
+
+    refreshPendingCount();
+
+    const channel = supabase
+      .channel(`admin-pending-sync-${selectedYear}-${adminSession.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'pending_orders' },
+        () => {
+          if (active) refreshPendingCount();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'registrations_2027' },
+        () => {
+          if (active) {
+            refreshPendingCount();
+            void fetchSupabaseRegistrationsForYear(selectedYear, true);
+          }
+        }
+      )
+      .subscribe();
+
+    const intervalId = window.setInterval(refreshPendingCount, 15000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshPendingCount();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
     return () => {
       active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      void supabase.removeChannel(channel);
     };
   }, [adminSession?.id, selectedYear]);
   const [tshirtSizeFilter, setTshirtSizeFilter] = useState<string>('all');

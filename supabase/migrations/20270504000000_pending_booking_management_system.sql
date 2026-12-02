@@ -50,7 +50,9 @@ CREATE INDEX IF NOT EXISTS idx_pending_orders_parent_booking
 
 -- ----------------------------------------------------------------------------
 -- 2. RPC: rpc_admin_list_pending_bookings
---    Returns exact Supabase counts and paginated pending registration rows.
+--    Returns exact Supabase counts (deduplicated per unique pending member so
+--    multiple payment retries or later-paid members never inflate counters)
+--    and paginated pending registration rows ordered newest-first.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.rpc_admin_list_pending_bookings(
   p_status_filter TEXT DEFAULT 'active_unpaid',
@@ -66,20 +68,22 @@ SECURITY DEFINER
 SET search_path = public, auth, extensions
 AS $$
 DECLARE
-  v_caller_role      TEXT := COALESCE(NULLIF(current_setting('request.jwt.claim.role', true), ''), '');
-  v_admin_role       TEXT := public.current_admin_role();
-  v_status_filter    TEXT := lower(trim(COALESCE(NULLIF(p_status_filter, ''), 'active_unpaid')));
-  v_env_filter       TEXT := lower(trim(COALESCE(NULLIF(p_environment, ''), 'all')));
-  v_search           TEXT := NULLIF(trim(COALESCE(p_search, '')), '');
-  v_limit            INTEGER := LEAST(GREATEST(COALESCE(p_limit, 50), 1), 200);
-  v_offset           INTEGER := GREATEST(COALESCE(p_offset, 0), 0);
-  v_active_unpaid    INTEGER := 0;
-  v_pending_count    INTEGER := 0;
-  v_failed_count     INTEGER := 0;
-  v_deleted_count    INTEGER := 0;
-  v_paid_count       INTEGER := 0;
-  v_total_matching   INTEGER := 0;
-  v_items            JSONB := '[]'::jsonb;
+  v_caller_role           TEXT := COALESCE(NULLIF(current_setting('request.jwt.claim.role', true), ''), '');
+  v_admin_role            TEXT := public.current_admin_role();
+  v_status_filter         TEXT := lower(trim(COALESCE(NULLIF(p_status_filter, ''), 'active_unpaid')));
+  v_env_filter            TEXT := lower(trim(COALESCE(NULLIF(p_environment, ''), 'all')));
+  v_search                TEXT := NULLIF(trim(COALESCE(p_search, '')), '');
+  v_limit                 INTEGER := LEAST(GREATEST(COALESCE(p_limit, 50), 1), 200);
+  v_offset                INTEGER := GREATEST(COALESCE(p_offset, 0), 0);
+  v_active_unpaid         INTEGER := 0;
+  v_pending_count         INTEGER := 0;
+  v_failed_count          INTEGER := 0;
+  v_deleted_count         INTEGER := 0;
+  v_paid_count            INTEGER := 0;
+  v_raw_unpaid_attempts   INTEGER := 0;
+  v_superseded_paid_count INTEGER := 0;
+  v_total_matching        INTEGER := 0;
+  v_items                 JSONB := '[]'::jsonb;
 BEGIN
   IF v_caller_role <> 'service_role'
      AND v_admin_role IS NULL
@@ -93,58 +97,120 @@ BEGIN
   END IF;
 
   -- Compute authoritative counts strictly from Supabase pending_orders
+  WITH scoped_orders AS (
+    SELECT
+      po.*,
+      CASE
+        WHEN COALESCE(po.form_data->>'category', 'former') = 'current'
+          AND NULLIF(trim(COALESCE(po.form_data->>'studentId', '')), '') IS NOT NULL
+          THEN 'CUR:' || upper(trim(po.form_data->>'studentId'))
+        WHEN NULLIF(public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, '')), '') IS NOT NULL
+          AND NULLIF(lower(trim(regexp_replace(COALESCE(NULLIF(trim(po.form_data->>'fullName'), ''), po.customer_name, ''), '\s+', ' ', 'g'))), '') IS NOT NULL
+          THEN 'FRM:' || public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, ''))
+               || ':' || lower(trim(regexp_replace(COALESCE(NULLIF(trim(po.form_data->>'fullName'), ''), po.customer_name, ''), '\s+', ' ', 'g')))
+        ELSE COALESCE(NULLIF(trim(po.form_data->>'registrationId'), ''), po.invoice_number)
+      END AS member_key,
+      EXISTS (
+        SELECT 1
+        FROM public.registrations_2027 r
+        WHERE r.payment_status = 'paid'
+          AND (
+            r.gateway_invoice_number = po.invoice_number
+            OR (
+              COALESCE(po.form_data->>'category', 'former') = 'current'
+              AND NULLIF(trim(COALESCE(po.form_data->>'studentId', '')), '') IS NOT NULL
+              AND upper(trim(COALESCE(r.student_id, ''))) = upper(trim(po.form_data->>'studentId'))
+            )
+            OR (
+              COALESCE(po.form_data->>'category', 'former') <> 'current'
+              AND NULLIF(public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, '')), '') IS NOT NULL
+              AND public.normalize_mobile_number(r.mobile_number)
+                = public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, ''))
+              AND lower(trim(regexp_replace(COALESCE(r.full_name, ''), '\s+', ' ', 'g')))
+                = lower(trim(regexp_replace(COALESCE(NULLIF(trim(po.form_data->>'fullName'), ''), po.customer_name, ''), '\s+', ' ', 'g')))
+            )
+          )
+      ) AS has_paid_registration
+    FROM public.pending_orders po
+    WHERE COALESCE(NULLIF(trim(po.order_type), ''), 'registration') = 'registration'
+      AND (
+        v_env_filter = 'all'
+        OR COALESCE(NULLIF(trim(po.gateway_environment), ''), 'production') = v_env_filter
+      )
+      AND (
+        p_year IS NULL
+        OR (
+          CASE
+            WHEN trim(COALESCE(po.form_data->>'year', '')) ~ '^\d{4}$'
+              THEN (trim(po.form_data->>'year'))::int
+            ELSE 2027
+          END
+        ) = p_year
+      )
+  ),
+  unpaid_members AS (
+    SELECT
+      so.*,
+      ROW_NUMBER() OVER (PARTITION BY so.member_key ORDER BY so.created_at DESC) AS member_rn
+    FROM scoped_orders so
+    WHERE so.status <> 'paid'
+      AND so.promoted_registration_id IS NULL
+      AND so.has_paid_registration = FALSE
+  )
   SELECT
-    COUNT(*) FILTER (
-      WHERE COALESCE(po.is_deleted, FALSE) = FALSE
-        AND po.status IN ('pending', 'failed', 'cancelled', 'expired')
-        AND po.promoted_registration_id IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM public.registrations_2027 r
-          WHERE r.gateway_invoice_number = po.invoice_number
-        )
-    )::int,
-    COUNT(*) FILTER (
-      WHERE COALESCE(po.is_deleted, FALSE) = FALSE
-        AND po.status = 'pending'
-        AND po.promoted_registration_id IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM public.registrations_2027 r
-          WHERE r.gateway_invoice_number = po.invoice_number
-        )
-    )::int,
-    COUNT(*) FILTER (
-      WHERE COALESCE(po.is_deleted, FALSE) = FALSE
-        AND po.status IN ('failed', 'cancelled', 'expired')
-        AND po.promoted_registration_id IS NULL
-    )::int,
-    COUNT(*) FILTER (
-      WHERE COALESCE(po.is_deleted, FALSE) = TRUE
-        AND po.status <> 'paid'
-        AND po.promoted_registration_id IS NULL
-    )::int,
-    COUNT(*) FILTER (
-      WHERE po.status = 'paid' OR po.promoted_registration_id IS NOT NULL
-    )::int
+    (SELECT COUNT(*)::int FROM unpaid_members um WHERE um.member_rn = 1 AND COALESCE(um.is_deleted, FALSE) = FALSE),
+    (SELECT COUNT(*)::int FROM unpaid_members um WHERE um.member_rn = 1 AND COALESCE(um.is_deleted, FALSE) = FALSE AND um.status = 'pending'),
+    (SELECT COUNT(*)::int FROM unpaid_members um WHERE um.member_rn = 1 AND COALESCE(um.is_deleted, FALSE) = FALSE AND um.status IN ('failed', 'cancelled', 'expired')),
+    (SELECT COUNT(*)::int FROM scoped_orders so WHERE COALESCE(so.is_deleted, FALSE) = TRUE AND so.status <> 'paid' AND so.promoted_registration_id IS NULL),
+    (SELECT COUNT(*)::int FROM scoped_orders so WHERE so.status = 'paid' OR so.promoted_registration_id IS NOT NULL),
+    (SELECT COUNT(*)::int FROM unpaid_members um WHERE COALESCE(um.is_deleted, FALSE) = FALSE),
+    (SELECT COUNT(*)::int FROM scoped_orders so WHERE so.status <> 'paid' AND so.promoted_registration_id IS NULL AND so.has_paid_registration = TRUE)
   INTO
     v_active_unpaid,
     v_pending_count,
     v_failed_count,
     v_deleted_count,
-    v_paid_count
-  FROM public.pending_orders po
-  WHERE COALESCE(NULLIF(trim(po.order_type), ''), 'registration') = 'registration'
-    AND (
-      v_env_filter = 'all'
-      OR COALESCE(NULLIF(trim(po.gateway_environment), ''), 'production') = v_env_filter
-    )
-    AND (
-      p_year IS NULL
-      OR COALESCE(NULLIF(trim(po.form_data->>'year'), '')::int, 2027) = p_year
-    );
+    v_paid_count,
+    v_raw_unpaid_attempts,
+    v_superseded_paid_count;
 
-  -- Count rows matching requested filter & search
-  WITH filtered AS (
-    SELECT po.*
+  -- Build filtered result rows (with per-member attempt aggregation & latest-first ordering)
+  WITH scoped_orders AS (
+    SELECT
+      po.*,
+      CASE
+        WHEN COALESCE(po.form_data->>'category', 'former') = 'current'
+          AND NULLIF(trim(COALESCE(po.form_data->>'studentId', '')), '') IS NOT NULL
+          THEN 'CUR:' || upper(trim(po.form_data->>'studentId'))
+        WHEN NULLIF(public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, '')), '') IS NOT NULL
+          AND NULLIF(lower(trim(regexp_replace(COALESCE(NULLIF(trim(po.form_data->>'fullName'), ''), po.customer_name, ''), '\s+', ' ', 'g'))), '') IS NOT NULL
+          THEN 'FRM:' || public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, ''))
+               || ':' || lower(trim(regexp_replace(COALESCE(NULLIF(trim(po.form_data->>'fullName'), ''), po.customer_name, ''), '\s+', ' ', 'g')))
+        ELSE COALESCE(NULLIF(trim(po.form_data->>'registrationId'), ''), po.invoice_number)
+      END AS member_key,
+      (
+        SELECT jsonb_build_object('id', r.id, 'gateway_invoice_number', r.gateway_invoice_number)
+        FROM public.registrations_2027 r
+        WHERE r.payment_status = 'paid'
+          AND (
+            r.gateway_invoice_number = po.invoice_number
+            OR (
+              COALESCE(po.form_data->>'category', 'former') = 'current'
+              AND NULLIF(trim(COALESCE(po.form_data->>'studentId', '')), '') IS NOT NULL
+              AND upper(trim(COALESCE(r.student_id, ''))) = upper(trim(po.form_data->>'studentId'))
+            )
+            OR (
+              COALESCE(po.form_data->>'category', 'former') <> 'current'
+              AND NULLIF(public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, '')), '') IS NOT NULL
+              AND public.normalize_mobile_number(r.mobile_number)
+                = public.normalize_mobile_number(COALESCE(NULLIF(trim(po.form_data->>'mobileNumber'), ''), po.customer_phone, ''))
+              AND lower(trim(regexp_replace(COALESCE(r.full_name, ''), '\s+', ' ', 'g')))
+                = lower(trim(regexp_replace(COALESCE(NULLIF(trim(po.form_data->>'fullName'), ''), po.customer_name, ''), '\s+', ' ', 'g')))
+            )
+          )
+        ORDER BY r.registered_at DESC NULLS LAST
+        LIMIT 1
+      ) AS paid_match_json
     FROM public.pending_orders po
     WHERE COALESCE(NULLIF(trim(po.order_type), ''), 'registration') = 'registration'
       AND (
@@ -153,164 +219,131 @@ BEGIN
       )
       AND (
         p_year IS NULL
-        OR COALESCE(NULLIF(trim(po.form_data->>'year'), '')::int, 2027) = p_year
+        OR (
+          CASE
+            WHEN trim(COALESCE(po.form_data->>'year', '')) ~ '^\d{4}$'
+              THEN (trim(po.form_data->>'year'))::int
+            ELSE 2027
+          END
+        ) = p_year
       )
-      AND (
+  ),
+  member_attempts AS (
+    SELECT
+      so.member_key,
+      COUNT(*)::int AS attempt_count,
+      COALESCE(jsonb_agg(so.invoice_number ORDER BY so.created_at DESC), '[]'::jsonb) AS member_invoices
+    FROM scoped_orders so
+    WHERE COALESCE(so.is_deleted, FALSE) = FALSE
+      AND so.status <> 'paid'
+      AND so.promoted_registration_id IS NULL
+    GROUP BY so.member_key
+  ),
+  annotated AS (
+    SELECT
+      so.*,
+      ROW_NUMBER() OVER (PARTITION BY so.member_key ORDER BY so.created_at DESC) AS member_rn,
+      COALESCE(ma.attempt_count, 1) AS attempt_count,
+      COALESCE(ma.member_invoices, '[]'::jsonb) AS member_invoices
+    FROM scoped_orders so
+    LEFT JOIN member_attempts ma ON ma.member_key = so.member_key
+    WHERE so.status <> 'paid'
+      AND so.promoted_registration_id IS NULL
+  ),
+  filtered AS (
+    SELECT *
+    FROM annotated a
+    WHERE (
         (v_status_filter = 'active_unpaid'
-          AND COALESCE(po.is_deleted, FALSE) = FALSE
-          AND po.status IN ('pending', 'failed', 'cancelled', 'expired')
-          AND po.promoted_registration_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM public.registrations_2027 r WHERE r.gateway_invoice_number = po.invoice_number))
+          AND a.member_rn = 1
+          AND COALESCE(a.is_deleted, FALSE) = FALSE
+          AND a.status IN ('pending', 'failed', 'cancelled', 'expired')
+          AND a.paid_match_json IS NULL)
         OR (v_status_filter = 'pending'
-          AND COALESCE(po.is_deleted, FALSE) = FALSE
-          AND po.status = 'pending'
-          AND po.promoted_registration_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM public.registrations_2027 r WHERE r.gateway_invoice_number = po.invoice_number))
+          AND a.member_rn = 1
+          AND COALESCE(a.is_deleted, FALSE) = FALSE
+          AND a.status = 'pending'
+          AND a.paid_match_json IS NULL)
         OR (v_status_filter = 'failed_cancelled'
-          AND COALESCE(po.is_deleted, FALSE) = FALSE
-          AND po.status IN ('failed', 'cancelled', 'expired')
-          AND po.promoted_registration_id IS NULL)
+          AND a.member_rn = 1
+          AND COALESCE(a.is_deleted, FALSE) = FALSE
+          AND a.status IN ('failed', 'cancelled', 'expired')
+          AND a.paid_match_json IS NULL)
         OR (v_status_filter = 'deleted'
-          AND COALESCE(po.is_deleted, FALSE) = TRUE
-          AND po.status <> 'paid'
-          AND po.promoted_registration_id IS NULL)
-        OR (v_status_filter = 'all_unpaid'
-          AND po.status <> 'paid'
-          AND po.promoted_registration_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM public.registrations_2027 r WHERE r.gateway_invoice_number = po.invoice_number))
+          AND COALESCE(a.is_deleted, FALSE) = TRUE)
+        OR (v_status_filter = 'all_unpaid')
       )
       AND (
         v_search IS NULL
-        OR po.invoice_number ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.customer_name, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.customer_phone, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.customer_email, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.transaction_id, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.payment_failure_reason, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.form_data->>'registrationId', '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.form_data->>'studentId', '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.form_data->>'batchName', '') ILIKE ('%' || v_search || '%')
+        OR a.invoice_number ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.customer_name, '') ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.customer_phone, '') ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.customer_email, '') ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.transaction_id, '') ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.payment_failure_reason, '') ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.form_data->>'registrationId', '') ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.form_data->>'studentId', '') ILIKE ('%' || v_search || '%')
+        OR COALESCE(a.form_data->>'batchName', '') ILIKE ('%' || v_search || '%')
       )
-  )
-  SELECT COUNT(*)::int INTO v_total_matching FROM filtered;
-
-  WITH filtered AS (
-    SELECT po.*
-    FROM public.pending_orders po
-    WHERE COALESCE(NULLIF(trim(po.order_type), ''), 'registration') = 'registration'
-      AND (
-        v_env_filter = 'all'
-        OR COALESCE(NULLIF(trim(po.gateway_environment), ''), 'production') = v_env_filter
-      )
-      AND (
-        p_year IS NULL
-        OR COALESCE(NULLIF(trim(po.form_data->>'year'), '')::int, 2027) = p_year
-      )
-      AND (
-        (v_status_filter = 'active_unpaid'
-          AND COALESCE(po.is_deleted, FALSE) = FALSE
-          AND po.status IN ('pending', 'failed', 'cancelled', 'expired')
-          AND po.promoted_registration_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM public.registrations_2027 r WHERE r.gateway_invoice_number = po.invoice_number))
-        OR (v_status_filter = 'pending'
-          AND COALESCE(po.is_deleted, FALSE) = FALSE
-          AND po.status = 'pending'
-          AND po.promoted_registration_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM public.registrations_2027 r WHERE r.gateway_invoice_number = po.invoice_number))
-        OR (v_status_filter = 'failed_cancelled'
-          AND COALESCE(po.is_deleted, FALSE) = FALSE
-          AND po.status IN ('failed', 'cancelled', 'expired')
-          AND po.promoted_registration_id IS NULL)
-        OR (v_status_filter = 'deleted'
-          AND COALESCE(po.is_deleted, FALSE) = TRUE
-          AND po.status <> 'paid'
-          AND po.promoted_registration_id IS NULL)
-        OR (v_status_filter = 'all_unpaid'
-          AND po.status <> 'paid'
-          AND po.promoted_registration_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM public.registrations_2027 r WHERE r.gateway_invoice_number = po.invoice_number))
-      )
-      AND (
-        v_search IS NULL
-        OR po.invoice_number ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.customer_name, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.customer_phone, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.customer_email, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.transaction_id, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.payment_failure_reason, '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.form_data->>'registrationId', '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.form_data->>'studentId', '') ILIKE ('%' || v_search || '%')
-        OR COALESCE(po.form_data->>'batchName', '') ILIKE ('%' || v_search || '%')
-      )
-    ORDER BY po.created_at DESC
+  ),
+  paged AS (
+    SELECT *
+    FROM filtered
+    ORDER BY created_at DESC
     LIMIT v_limit
     OFFSET v_offset
   )
-  SELECT COALESCE(
-    jsonb_agg(
-      jsonb_build_object(
-        'id', f.id,
-        'invoice_number', f.invoice_number,
-        'amount', f.amount,
-        'currency', f.currency,
-        'status', f.status,
-        'order_type', COALESCE(NULLIF(trim(f.order_type), ''), 'registration'),
-        'gateway_provider', f.gateway_provider,
-        'gateway_environment', COALESCE(NULLIF(trim(f.gateway_environment), ''), 'production'),
-        'gateway_payment_url', f.gateway_payment_url,
-        'gateway_status', f.gateway_status,
-        'payment_failure_reason', f.payment_failure_reason,
-        'last_gateway_check_at', f.last_gateway_check_at,
-        'gateway_retry_count', COALESCE(f.gateway_retry_count, 0),
-        'parent_booking_invoice', f.parent_booking_invoice,
-        'transaction_id', f.transaction_id,
-        'customer_name', f.customer_name,
-        'customer_phone', f.customer_phone,
-        'customer_email', f.customer_email,
-        'form_data', COALESCE(f.form_data, '{}'::jsonb),
-        'fees', COALESCE(f.fees, '{}'::jsonb),
-        'document_url', COALESCE(NULLIF(trim(f.document_url), ''), NULLIF(trim(f.form_data->>'documentUrl'), '')),
-        'document_name', COALESCE(NULLIF(trim(f.document_name), ''), NULLIF(trim(f.form_data->>'documentName'), '')),
-        'document_storage_path', COALESCE(NULLIF(trim(f.document_storage_path), ''), NULLIF(trim(f.form_data->>'documentStoragePath'), '')),
-        'is_deleted', COALESCE(f.is_deleted, FALSE),
-        'deleted_at', f.deleted_at,
-        'deleted_by', f.deleted_by,
-        'deletion_reason', f.deletion_reason,
-        'restored_at', f.restored_at,
-        'restored_by', f.restored_by,
-        'updated_by', f.updated_by,
-        'created_at', f.created_at,
-        'updated_at', f.updated_at,
-        'expires_at', f.expires_at,
-        'later_paid_registration_id', paid_match.id,
-        'later_paid_invoice_number', paid_match.gateway_invoice_number
-      )
-    ),
-    '[]'::jsonb
-  )
-  INTO v_items
-  FROM filtered f
-  LEFT JOIN LATERAL (
-    SELECT r.id, r.gateway_invoice_number
-    FROM public.registrations_2027 r
-    WHERE r.payment_status = 'paid'
-      AND (
-        (
-          COALESCE(f.form_data->>'category', 'former') = 'current'
-          AND NULLIF(trim(COALESCE(f.form_data->>'studentId', '')), '') IS NOT NULL
-          AND upper(trim(COALESCE(r.student_id, ''))) = upper(trim(f.form_data->>'studentId'))
+  SELECT
+    (SELECT COUNT(*)::int FROM filtered),
+    COALESCE(
+      (
+        SELECT jsonb_agg(
+          jsonb_build_object(
+            'id', p.id,
+            'invoice_number', p.invoice_number,
+            'amount', p.amount,
+            'currency', p.currency,
+            'status', p.status,
+            'order_type', COALESCE(NULLIF(trim(p.order_type), ''), 'registration'),
+            'gateway_provider', p.gateway_provider,
+            'gateway_environment', COALESCE(NULLIF(trim(p.gateway_environment), ''), 'production'),
+            'gateway_payment_url', p.gateway_payment_url,
+            'gateway_status', p.gateway_status,
+            'payment_failure_reason', p.payment_failure_reason,
+            'last_gateway_check_at', p.last_gateway_check_at,
+            'gateway_retry_count', COALESCE(p.gateway_retry_count, 0),
+            'parent_booking_invoice', p.parent_booking_invoice,
+            'transaction_id', p.transaction_id,
+            'customer_name', p.customer_name,
+            'customer_phone', p.customer_phone,
+            'customer_email', p.customer_email,
+            'form_data', COALESCE(p.form_data, '{}'::jsonb),
+            'fees', COALESCE(p.fees, '{}'::jsonb),
+            'document_url', COALESCE(NULLIF(trim(p.document_url), ''), NULLIF(trim(p.form_data->>'documentUrl'), '')),
+            'document_name', COALESCE(NULLIF(trim(p.document_name), ''), NULLIF(trim(p.form_data->>'documentName'), '')),
+            'document_storage_path', COALESCE(NULLIF(trim(p.document_storage_path), ''), NULLIF(trim(p.form_data->>'documentStoragePath'), '')),
+            'is_deleted', COALESCE(p.is_deleted, FALSE),
+            'deleted_at', p.deleted_at,
+            'deleted_by', p.deleted_by,
+            'deletion_reason', p.deletion_reason,
+            'restored_at', p.restored_at,
+            'restored_by', p.restored_by,
+            'updated_by', p.updated_by,
+            'created_at', p.created_at,
+            'updated_at', p.updated_at,
+            'expires_at', p.expires_at,
+            'later_paid_registration_id', p.paid_match_json->>'id',
+            'later_paid_invoice_number', p.paid_match_json->>'gateway_invoice_number',
+            'attempt_count', COALESCE(p.attempt_count, 1)::int,
+            'previous_invoices', COALESCE(p.member_invoices, '[]'::jsonb)
+          )
+          ORDER BY p.created_at DESC
         )
-        OR (
-          COALESCE(f.form_data->>'category', 'former') <> 'current'
-          AND lower(trim(regexp_replace(COALESCE(r.full_name, ''), '\s+', ' ', 'g')))
-            = lower(trim(regexp_replace(COALESCE(f.form_data->>'fullName', f.customer_name, ''), '\s+', ' ', 'g')))
-          AND public.normalize_mobile_number(r.mobile_number)
-            = public.normalize_mobile_number(COALESCE(f.form_data->>'mobileNumber', f.customer_phone, ''))
-        )
-      )
-    ORDER BY r.registered_at DESC NULLS LAST
-    LIMIT 1
-  ) paid_match ON TRUE;
+        FROM paged p
+      ),
+      '[]'::jsonb
+    )
+  INTO v_total_matching, v_items;
 
   RETURN jsonb_build_object(
     'success', true,
@@ -320,6 +353,8 @@ BEGIN
       'failed_or_cancelled_count', v_failed_count,
       'deleted_count', v_deleted_count,
       'paid_orders_count', v_paid_count,
+      'raw_unpaid_attempts_count', v_raw_unpaid_attempts,
+      'superseded_paid_count', v_superseded_paid_count,
       'total_matching', v_total_matching
     ),
     'items', v_items

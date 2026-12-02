@@ -13,6 +13,8 @@ export interface PendingBookingCounts {
   failed_or_cancelled_count: number;
   deleted_count: number;
   paid_orders_count: number;
+  raw_unpaid_attempts_count?: number;
+  superseded_paid_count?: number;
   total_matching: number;
 }
 
@@ -52,6 +54,8 @@ export interface PendingBookingRecord {
   expires_at?: string | null;
   later_paid_registration_id?: string | null;
   later_paid_invoice_number?: string | null;
+  attempt_count?: number;
+  previous_invoices?: string[];
 }
 
 export interface GatewayOrderCheckResult {

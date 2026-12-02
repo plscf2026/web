@@ -29,6 +29,7 @@ import {
   evaluatePendingDeletionSafety,
 } from '../../services/pendingBookingService';
 import { StudentPhotoStorageService } from '../../services/studentPhotoStorageService';
+import { supabase } from '../../services/supabase';
 import { Language } from '../../types';
 
 interface PendingPaymentsPanelProps {
@@ -136,6 +137,37 @@ export function PendingPaymentsPanel({
   useEffect(() => {
     void loadPendingBookings();
   }, [loadPendingBookings]);
+
+  // Automatic real-time synchronization & polling when viewing Pending Payments
+  useEffect(() => {
+    const channel = supabase
+      .channel(`pending-panel-sync-${selectedYear}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'pending_orders' },
+        () => {
+          void loadPendingBookings();
+        }
+      )
+      .subscribe();
+
+    const intervalId = window.setInterval(() => {
+      void loadPendingBookings();
+    }, 15000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadPendingBookings();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      void supabase.removeChannel(channel);
+    };
+  }, [loadPendingBookings, selectedYear]);
 
   // Resolve private signed URL whenever viewing an order with a document
   useEffect(() => {
@@ -587,6 +619,21 @@ export function PendingPaymentsPanel({
 
         <div className="flex flex-wrap items-center gap-2">
           <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as PendingBookingFilter);
+              setPage(0);
+            }}
+            className="px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white font-medium text-slate-700"
+          >
+            <option value="active_unpaid">Unique Pending Members ({counts.active_unpaid_count})</option>
+            <option value="pending">Processing / Awaiting ({counts.pending_status_count})</option>
+            <option value="failed_cancelled">Failed / Cancelled ({counts.failed_or_cancelled_count})</option>
+            <option value="all_unpaid">All Unpaid Attempts Raw ({counts.raw_unpaid_attempts_count ?? counts.active_unpaid_count})</option>
+            <option value="deleted">Deleted / Trash ({counts.deleted_count})</option>
+          </select>
+
+          <select
             value={envFilter}
             onChange={(e) => {
               setEnvFilter(e.target.value as 'all' | 'production' | 'sandbox');
@@ -672,6 +719,11 @@ export function PendingPaymentsPanel({
                         <div>
                           <div className="font-bold text-slate-900">{fullName}</div>
                           <div className="font-mono text-[10px] text-slate-500">{regId}</div>
+                          {item.attempt_count && item.attempt_count > 1 && (
+                            <span className="inline-flex items-center gap-1 mt-0.5 mr-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-bold">
+                              {item.attempt_count} payment attempts
+                            </span>
+                          )}
                           {item.later_paid_registration_id && (
                             <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
                               <CheckCircle2 className="w-2.5 h-2.5" />
