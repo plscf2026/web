@@ -311,7 +311,7 @@ serve(async (req) => {
       );
     }
 
-    const selectCols = 'id, full_name, full_name_bn, category, passing_year, current_class, batch_name, t_shirt_size, payment_status, registration_approval_status, qr_token, year, has_parent, parent_name, parent_relation';
+    const selectCols = 'id, full_name, full_name_bn, category, passing_year, last_class_attended, current_class, batch_name, t_shirt_size, payment_status, registration_approval_status, qr_token, year, has_parent, parent_name, parent_relation';
     let registration: any = null;
     let error: any = null;
 
@@ -514,6 +514,7 @@ serve(async (req) => {
           category: registration.category,
           batchName: registration.batch_name,
           passingYear: registration.passing_year || null,
+          lastClassAttended: registration.last_class_attended || null,
           currentClass: registration.current_class || null,
           tShirtSize: registration.t_shirt_size || 'L',
           paymentStatus: registration.payment_status,

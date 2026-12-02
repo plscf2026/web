@@ -245,3 +245,36 @@ test('7. Current Student & Guardian ID Cards remove Gaussian blur filter on buil
   );
   assert.match(tplSrc, /rasterizeSvgToCanvas\(svgString,\s*1800,\s*2700\)/);
 });
+
+test('8. QR verification, Edge Function, and App deep-link recovery preserve lastClassAttended for Alumni ID Cards', () => {
+  const supabaseSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/services/supabase.ts'),
+    'utf8'
+  );
+  assert.match(
+    supabaseSrc,
+    /lastClassAttended:\s*s\.lastClassAttended\s*\|\|\s*s\.last_class_attended\s*\|\|\s*undefined/
+  );
+
+  const appSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/App.tsx'),
+    'utf8'
+  );
+  assert.match(
+    appSrc,
+    /!\(local\.category === 'former' && !local\.lastClassAttended\?\.trim\(\)\)/
+  );
+
+  const verifyEdgeSrc = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/functions/verify-student-id/index.ts'),
+    'utf8'
+  );
+  assert.match(verifyEdgeSrc, /last_class_attended/);
+  assert.match(verifyEdgeSrc, /lastClassAttended:\s*registration\.last_class_attended\s*\|\|\s*null/);
+
+  const migrationSrc = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/migrations/20270507000000_include_last_class_in_verify_qr.sql'),
+    'utf8'
+  );
+  assert.match(migrationSrc, /'lastClassAttended',\s*v_student\.last_class_attended/);
+});

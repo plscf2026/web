@@ -385,7 +385,12 @@ export default function App() {
                     (await AppStore.findRegistrationAsync(lookupKey));
                   if (recoveredReg) {
                     const current = AppStore.getRegistrations();
-                    if (!current.some((r) => r.id === recoveredReg.id)) {
+                    const existingIdx = current.findIndex((r) => r.id === recoveredReg.id);
+                    if (existingIdx >= 0) {
+                      const nextList = [...current];
+                      nextList[existingIdx] = { ...current[existingIdx], ...recoveredReg };
+                      AppStore.saveRegistrations(nextList);
+                    } else {
                       AppStore.saveRegistrations([recoveredReg, ...current]);
                     }
                     setActiveTicket(recoveredReg);
@@ -446,7 +451,12 @@ export default function App() {
           }
 
           // 2. Standard Student / Alumni ID card scan
-          if (local && local.participantType !== 'guardian') {
+          // If locally cached former student record lacks lastClassAttended, refresh from Supabase first.
+          if (
+            local &&
+            local.participantType !== 'guardian' &&
+            !(local.category === 'former' && !local.lastClassAttended?.trim())
+          ) {
             return local;
           }
 
@@ -458,7 +468,7 @@ export default function App() {
           }
 
           const cloudRecord = await AppStore.findRegistrationAsync(rawHref, tokenParam || undefined);
-          return cloudRecord || null;
+          return cloudRecord || local || null;
         };
 
         void resolveDeepLinkTicket()
@@ -466,7 +476,12 @@ export default function App() {
             if (resolvedRecord) {
               if (resolvedRecord.participantType !== 'guardian') {
                 const current = AppStore.getRegistrations();
-                if (!current.some((r) => r.id === resolvedRecord.id)) {
+                const existingIdx = current.findIndex((r) => r.id === resolvedRecord.id);
+                if (existingIdx >= 0) {
+                  const nextList = [...current];
+                  nextList[existingIdx] = { ...current[existingIdx], ...resolvedRecord };
+                  AppStore.saveRegistrations(nextList);
+                } else {
                   AppStore.saveRegistrations([resolvedRecord, ...current]);
                 }
               }

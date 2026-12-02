@@ -1749,6 +1749,7 @@ export const SupabaseService = {
             category: s.category || 'former',
             batchName: s.batchName || 'General',
             passingYear: s.passingYear || undefined,
+            lastClassAttended: s.lastClassAttended || s.last_class_attended || undefined,
             currentClass: s.currentClass || undefined,
             paymentStatus: s.paymentStatus || 'paid',
             qrToken: s.qrToken,
@@ -1902,6 +1903,7 @@ export const SupabaseService = {
             category: s.category || 'former',
             batchName: s.batchName || 'General',
             passingYear: s.passingYear || undefined,
+            lastClassAttended: s.lastClassAttended || s.last_class_attended || undefined,
             currentClass: s.currentClass || undefined,
             paymentStatus: s.paymentStatus || 'paid',
             qrToken: s.qrToken || (isEdgeGuardian ? rawTokenCandidate : safeToken) || '',
@@ -2095,6 +2097,7 @@ export const SupabaseService = {
       category: string;
       batchName: string;
       passingYear?: string | null;
+      lastClassAttended?: string | null;
       currentClass?: string | null;
       photoUrl?: string;
       cardStatus?: string;
@@ -2132,6 +2135,7 @@ export const SupabaseService = {
           category: rpcRes.student.category,
           batchName: rpcRes.student.batchName,
           passingYear: rpcRes.student.passingYear || null,
+          lastClassAttended: rpcRes.student.lastClassAttended || null,
           currentClass: rpcRes.student.currentClass || null,
           photoUrl: rpcRes.student.photoUrl,
           cardStatus: 'ELIGIBLE',
