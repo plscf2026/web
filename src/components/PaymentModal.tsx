@@ -389,7 +389,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           mobileNumber: hydratedFormData.mobileNumber,
           email: hydratedFormData.email || null,
           address: hydratedFormData.address,
-          gender: hydratedFormData.gender || 'male',
+          gender: hydratedFormData.gender || null,
           bloodGroup: hydratedFormData.bloodGroup || null,
           photoUrl: persistedPhotoUrl,
           photoStoragePath: persistedPhotoPath,

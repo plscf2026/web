@@ -161,7 +161,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
   const [mobileNumber, setMobileNumber] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
-  const [gender, setGender] = useState<'male' | 'female'>('male');
+  const [gender, setGender] = useState<'male' | 'female' | ''>('');
   const [bloodGroup, setBloodGroup] = useState('');
 
   // Academic / Current Student Verification State
@@ -334,7 +334,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     setMobileNumber('');
     setEmail('');
     setAddress('');
-    setGender('male');
+    setGender('');
     setBloodGroup('');
     setStudentId('');
     setIdVerificationResult(null);
@@ -483,7 +483,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     verificationUrl: '',
     cardStatus: 'ELIGIBLE',
     category,
-    gender,
+    gender: gender || undefined,
     bloodGroup,
     hasParent: effectiveHasParent,
     parentName: effectiveHasParent ? parentName : undefined,
@@ -1391,13 +1391,30 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                           {isBangla ? 'লিঙ্গ / Gender' : 'Gender'} <span className="text-rose-500">*</span>
                         </label>
                         <select
+                          name="gender"
+                          aria-invalid={Boolean(validationErrors.gender)}
                           value={gender}
-                          onChange={(e) => setGender(e.target.value as 'male' | 'female')}
-                          className="w-full px-3.5 py-2 rounded-xl text-xs border border-slate-300 bg-white font-bold"
+                          onChange={(e) => {
+                            const nextGender = e.target.value as 'male' | 'female' | '';
+                            setGender(nextGender);
+                            clearValidationError('gender');
+                            if (nextGender !== 'female' && !isGuardianEligible(category, nextGender, effectiveCurrentClass)) {
+                              setHasParent(false);
+                            }
+                          }}
+                          className={`w-full px-3.5 py-2 rounded-xl text-xs border bg-white font-bold ${
+                            validationErrors.gender ? 'border-rose-500 bg-rose-50/30' : 'border-slate-300'
+                          }`}
                         >
+                          <option value="">{isBangla ? 'লিঙ্গ নির্বাচন করুন' : 'Select Gender'}</option>
                           <option value="male">{isBangla ? 'পুরুষ (Male)' : 'Male'}</option>
                           <option value="female">{isBangla ? 'নারী (Female)' : 'Female'}</option>
                         </select>
+                        {validationErrors.gender && (
+                          <p className="mt-1 text-[11px] text-rose-600 font-bold">
+                            {validationErrors.gender[language]}
+                          </p>
+                        )}
                       </div>
 
                       <div>

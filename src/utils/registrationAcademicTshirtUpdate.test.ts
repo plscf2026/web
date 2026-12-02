@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   validateRegistrationData,
   RegistrationFormData,
 } from './rules';
+import { ManualRegistrationService } from '../services/manualRegistrationService';
+import { validateAndBuildPendingRegistrationData } from '../../supabase/functions/verify-payment/registrationPayload.ts';
 
 test('Registration Form: Academic & T-shirt initial state and validation invariants', async (t) => {
   await t.test('1. Passing year generation starts from 2026 down to 1962', () => {
@@ -181,5 +185,89 @@ test('Registration Form: Academic & T-shirt initial state and validation invaria
       termsAccepted: true,
     };
     assert.equal(validateRegistrationData(currentForm).isValid, true);
+  });
+
+  await t.test('9. Gender initializes empty with Select Gender placeholder, blocks submission without selection, and backend never defaults to male', async () => {
+    const regPageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/RegistrationPage.tsx'),
+      'utf8'
+    );
+    const manualTabSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/admin/manual/ManualRegistrationTab.tsx'),
+      'utf8'
+    );
+    const migrationSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/migrations/20270503000000_remove_default_male_gender.sql'),
+      'utf8'
+    );
+
+    // UI source invariants: dropdown with empty initial state & "Select Gender" placeholder
+    assert.ok(regPageSrc.includes("'Select Gender'"), 'Public RegistrationPage must display Select Gender placeholder');
+    assert.ok(manualTabSrc.includes("'Select Gender'"), 'ManualRegistrationTab must display Select Gender placeholder');
+    assert.ok(!regPageSrc.includes("|| 'male'"), 'Public RegistrationPage must not default gender to male');
+    assert.ok(!manualTabSrc.includes("useState<'male' | 'female'>('male')"), 'ManualRegistrationTab must not initialize gender to male');
+
+    // Client validation blocks empty / missing gender
+    const baseValid: RegistrationFormData = {
+      fullName: 'Sagar Saha',
+      photoUrl: 'data:image/jpeg;base64,sample',
+      mobileNumber: '01712345678',
+      address: 'Faridpur',
+      gender: '',
+      bloodGroup: 'B+',
+      category: 'former',
+      passingYear: '2020',
+      lastClassAttended: 'SSC',
+      batchName: 'SSC 2020',
+      tShirtSize: 'M',
+      donationAmount: 0,
+      termsAccepted: true,
+    };
+    const emptyGenderRes = validateRegistrationData(baseValid);
+    assert.equal(emptyGenderRes.isValid, false);
+    assert.ok(emptyGenderRes.errors.gender, 'Validation must fail when gender is empty');
+
+    const undefinedGenderRes = validateRegistrationData({ ...baseValid, gender: undefined });
+    assert.equal(undefinedGenderRes.isValid, false);
+    assert.ok(undefinedGenderRes.errors.gender, 'Validation must fail when gender is undefined');
+
+    assert.equal(validateRegistrationData({ ...baseValid, gender: 'male' }).isValid, true);
+    assert.equal(validateRegistrationData({ ...baseValid, gender: 'female' }).isValid, true);
+
+    // Backend Edge Function validator rejects missing/empty gender instead of defaulting to male
+    const serverMissingGender = validateAndBuildPendingRegistrationData(
+      {
+        form_data: {
+          fullName: 'Student Name',
+          mobileNumber: '01712345678',
+          address: 'Faridpur Sadar',
+          batchName: 'SSC 2015',
+          tShirtSize: 'L',
+          photoUrl: 'https://example.com/photo.webp',
+        },
+      },
+      'former',
+      false
+    );
+    assert.equal(serverMissingGender.valid, false);
+    assert.equal(serverMissingGender.error, 'INVALID_REGISTRATION_DATA');
+
+    // Manual registration service rejects missing gender instead of defaulting to male
+    const manualMissingGender = await ManualRegistrationService.createManualRegistration(
+      {
+        fullName: 'Test Student',
+        mobileNumber: '01799887766',
+        category: 'former',
+        batchName: 'SSC 2018',
+        tShirtSize: 'L',
+      },
+      { id: 'ADM-TEST', name: 'Test Admin' }
+    );
+    assert.equal(manualMissingGender.success, false);
+    assert.match(manualMissingGender.error || '', /Gender/i);
+
+    // SQL migration drops column defaults and never mutates existing registrations
+    assert.ok(migrationSrc.includes('ALTER COLUMN gender DROP DEFAULT'));
+    assert.ok(!/UPDATE\s+public\.registrations_2027\s+SET\s+gender/i.test(migrationSrc));
   });
 });

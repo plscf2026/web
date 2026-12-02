@@ -21,7 +21,7 @@ export interface NormalizedRegistrationFormData {
   mobileNumber: string;
   email: string | null;
   address: string;
-  gender: 'male' | 'female' | 'other';
+  gender: 'male' | 'female';
   bloodGroup: string | null;
   photoUrl: string;
   photoStoragePath: string | null;
@@ -212,9 +212,15 @@ export function validateAndBuildPendingRegistrationData(
     }
   }
 
-  const rawGender = cleanStr(rawForm.gender, 16).toLowerCase();
-  const gender: 'male' | 'female' | 'other' =
-    rawGender === 'female' ? 'female' : rawGender === 'other' ? 'other' : 'male';
+  const rawGender = cleanStr(rawForm.gender ?? rawForm.gender_type ?? order.gender, 16).toLowerCase();
+  if (rawGender !== 'male' && rawGender !== 'female') {
+    return {
+      valid: false,
+      error: 'INVALID_REGISTRATION_DATA',
+      message: 'Valid gender (male or female) is required.',
+    };
+  }
+  const gender: 'male' | 'female' = rawGender;
 
   const email = cleanStr(rawForm.email ?? order.cust_email, 160) || null;
 

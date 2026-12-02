@@ -116,7 +116,7 @@ export interface ManualRegistrationInput {
   rollNumber?: string;
   tShirtSize: TShirtSize;
   address?: string;
-  gender?: 'male' | 'female';
+  gender?: 'male' | 'female' | '';
   bloodGroup?: string;
   hasParent?: boolean;
   parentName?: string;

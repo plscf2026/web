@@ -299,6 +299,11 @@ export class ManualRegistrationService {
         return { success: false, error: 'Batch or Passing Year is required.' };
       }
 
+      const cleanGender = typeof input.gender === 'string' ? input.gender.trim().toLowerCase() : '';
+      if (cleanGender !== 'male' && cleanGender !== 'female') {
+        return { success: false, error: 'Gender selection (Male or Female) is required.' };
+      }
+
       // 2. Manual payment validation (Cash / bKash / Bank Transfer)
       const methodLabel = (input.financialMethod || '').trim();
       const finAmt = Math.max(0, Number(input.financialAmount) || 0);
@@ -438,7 +443,7 @@ export class ManualRegistrationService {
         qrToken,
         isTShirtCollected: false,
         isCheckedIn: false,
-        gender: input.gender || 'male',
+        gender: cleanGender as 'male' | 'female',
         bloodGroup: input.bloodGroup ? sanitizeInput(input.bloodGroup).trim() : undefined,
         hasParent: Boolean(input.hasParent),
         parentName: input.hasParent && input.parentName ? sanitizeInput(input.parentName).trim() : undefined,

@@ -108,7 +108,7 @@ export interface RegistrationFormData {
   mobileNumber: string;
   email?: string; // Optional: users can register without an email address
   address: string;
-  gender?: 'male' | 'female';
+  gender?: 'male' | 'female' | '';
   bloodGroup?: string;
   hasParent?: boolean;
   parentName?: string;
@@ -164,6 +164,15 @@ export function validateRegistrationData(data: RegistrationFormData): Validation
         bn: 'অনুগ্রহ করে একটি সঠিক ইমেইল ঠিকানা দিন অথবা ফাঁকা রাখুন',
       };
     }
+  }
+
+  // Gender validation (must be explicitly chosen; never defaults to male)
+  const normalizedGender = typeof data.gender === 'string' ? data.gender.trim().toLowerCase() : '';
+  if (normalizedGender !== 'male' && normalizedGender !== 'female') {
+    errors.gender = {
+      en: 'Please select your gender',
+      bn: 'অনুগ্রহ করে আপনার লিঙ্গ নির্বাচন করুন',
+    };
   }
 
   // Blood group validation

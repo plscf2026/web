@@ -118,7 +118,9 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
   const [category, setCategory] = useState<StudentCategory | ''>(
     () => initialCategory || draft?.category || ''
   );
-  const [gender, setGender] = useState<'male' | 'female'>(() => draft?.gender || 'male');
+  const [gender, setGender] = useState<'male' | 'female' | ''>(() =>
+    draft?.gender === 'male' || draft?.gender === 'female' ? draft.gender : ''
+  );
   const [bloodGroup, setBloodGroup] = useState(() => draft?.bloodGroup || '');
 
   // Accompanying Parent / Guardian State (Allowed for females or current students below Class 6, max 1 parent, ৳1,500)
@@ -192,7 +194,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     setEmail('');
     setAddress('');
     setCategory(initialCategory || '');
-    setGender('male');
+    setGender('');
     setBloodGroup('');
     setHasParent(false);
     setParentName('');
@@ -324,7 +326,9 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     if (initialData.email !== undefined) setEmail(initialData.email || '');
     if (initialData.address !== undefined) setAddress(initialData.address || '');
     if (initialData.category !== undefined) setCategory(initialData.category || '');
-    if (initialData.gender !== undefined) setGender(initialData.gender || 'male');
+    if (initialData.gender !== undefined) {
+      setGender(initialData.gender === 'male' || initialData.gender === 'female' ? initialData.gender : '');
+    }
     if (initialData.bloodGroup !== undefined) setBloodGroup(initialData.bloodGroup || '');
     if (initialData.hasParent !== undefined) setHasParent(Boolean(initialData.hasParent));
     if (initialData.parentName !== undefined) setParentName(initialData.parentName || '');
@@ -515,7 +519,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     qrToken: 'XXXXXX',
     verificationUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/ticket-verification?token=PREVIEW`,
     cardStatus: 'ELIGIBLE',
-    gender,
+    gender: gender || undefined,
     bloodGroup,
     hasParent: effectiveHasParent,
     parentName: effectiveHasParent ? parentName.trim() : undefined,
@@ -1454,32 +1458,36 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {language === 'bn' ? 'লিঙ্গ / Gender' : 'Gender'} <span className="text-rose-600">*</span>
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setGender('male')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    gender === 'male'
-                      ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-xs'
-                      : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+              <div>
+                <select
+                  name="gender"
+                  aria-invalid={Boolean(validationErrors.gender)}
+                  value={gender}
+                  onChange={(e) => {
+                    const nextGender = e.target.value as 'male' | 'female' | '';
+                    setGender(nextGender);
+                    clearValidationError('gender');
+                    if (nextGender !== 'female' && !isGuardianEligible(category, nextGender, effectiveCurrentClass)) {
+                      setHasParent(false);
+                    }
+                  }}
+                  className={`w-full px-4 py-2.5 rounded-xl border text-sm transition-all focus:outline-hidden ${
+                    validationErrors.gender
+                      ? 'border-rose-500 bg-rose-50/30'
+                      : 'border-slate-300 focus:border-[#0284C7] focus:ring-2 focus:ring-[#0284C7]/20'
                   }`}
                 >
-                  <span>👨</span>
-                  <span>{language === 'bn' ? 'পুরুষ (Male)' : 'Male'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGender('female')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                    gender === 'female'
-                      ? 'border-pink-600 bg-pink-600 text-white shadow-xs'
-                      : 'border-slate-300 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>👩</span>
-                  <span>{language === 'bn' ? 'নারী (Female)' : 'Female'}</span>
-                </button>
+                  <option value="">{language === 'bn' ? 'লিঙ্গ নির্বাচন করুন' : 'Select Gender'}</option>
+                  <option value="male">{language === 'bn' ? 'পুরুষ (Male)' : 'Male'}</option>
+                  <option value="female">{language === 'bn' ? 'নারী (Female)' : 'Female'}</option>
+                </select>
               </div>
+              {validationErrors.gender && (
+                <p className="mt-1 text-xs text-rose-600 flex items-center gap-1 font-medium">
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  <span>{validationErrors.gender[language]}</span>
+                </p>
+              )}
             </div>
 
             {/* Blood Group Selection */}

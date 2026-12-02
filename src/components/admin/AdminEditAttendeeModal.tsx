@@ -270,7 +270,7 @@ export const AdminEditAttendeeModal: React.FC<AdminEditAttendeeModalProps> = ({
         mobileNumber: finalMobile,
         email: form.email?.trim() || '',
         address: form.address?.trim() || '',
-        gender: form.gender || 'male',
+        gender: form.gender || undefined,
         bloodGroup: form.bloodGroup || '',
         category: form.category,
         studentId: form.category === 'current' ? (form.studentId?.trim() || '') : '',
@@ -463,10 +463,11 @@ export const AdminEditAttendeeModal: React.FC<AdminEditAttendeeModalProps> = ({
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Gender</label>
                 <select
-                  value={form.gender || 'male'}
-                  onChange={(e) => setForm({ ...form, gender: e.target.value as 'male' | 'female' })}
+                  value={form.gender || ''}
+                  onChange={(e) => setForm({ ...form, gender: (e.target.value || undefined) as 'male' | 'female' | undefined })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white focus:border-[#0284C7] focus:outline-hidden"
                 >
+                  <option value="">Select Gender</option>
                   <option value="male">Male (ছেলে)</option>
                   <option value="female">Female (মেয়ে)</option>
                 </select>
