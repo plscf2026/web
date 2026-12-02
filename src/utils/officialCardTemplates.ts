@@ -352,13 +352,20 @@ export function rasterizeSvgToCanvas(
     const blobUrl = URLObj.createObjectURL(svgBlob);
 
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.onload = () => {
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, width, height);
-      URLObj.revokeObjectURL(blobUrl);
-      resolve(canvas);
+      const drawToCanvas = () => {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        URLObj.revokeObjectURL(blobUrl);
+        resolve(canvas);
+      };
+      // Wait for nested base64 <image> elements inside the SVG to decode before drawing (Safari/WebKit fix)
+      if (typeof img.decode === 'function') {
+        img.decode().then(drawToCanvas, drawToCanvas);
+      } else {
+        drawToCanvas();
+      }
     };
     img.onerror = (e) => {
       URLObj.revokeObjectURL(blobUrl);
@@ -366,6 +373,18 @@ export function rasterizeSvgToCanvas(
     };
     img.src = blobUrl;
   });
+}
+
+async function renderOfficialCardPngDataUrl(data: OfficialCardData): Promise<string> {
+  const readyData = await preloadCardAssets(data);
+  const svgString = buildOfficialCardSvg(readyData);
+  const isAlumniExport = readyData.cardType === 'alumni';
+  const canvas = await rasterizeSvgToCanvas(
+    svgString,
+    isAlumniExport ? 1800 : 900,
+    isAlumniExport ? 2700 : 1350
+  );
+  return canvas.toDataURL('image/png');
 }
 
 /**
@@ -395,13 +414,13 @@ export async function generateOfficialCardImage(
 }
 
 /**
- * Generate a standalone individual print-ready PDF (60 × 90 mm) matching physical card format
+ * Build a print-ready 60 × 90 mm PDF Blob from an already-rasterized PNG Data URL
+ * so mobile callers can reuse a single canvas pass for both Photo and PDF.
  */
-export async function generateOfficialCardPdf(
-  data: OfficialCardData
-): Promise<{ pdfBlob: Blob; pdfDataUri: string; fileSizeBytes: number }> {
-  const { dataUrl } = await generateOfficialCardImage(data);
-
+export function buildPdfFromCardDataUrl(
+  dataUrl: string,
+  options?: { includeDataUri?: boolean }
+): { pdfBlob: Blob; pdfDataUri: string; fileSizeBytes: number } {
   // Standard CR80 / 60 × 90 mm card size
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -414,13 +433,24 @@ export async function generateOfficialCardPdf(
 
   const arrayBuffer = doc.output('arraybuffer');
   const pdfBlob = new Blob([arrayBuffer], { type: 'application/pdf' });
-  const pdfDataUri = doc.output('datauristring');
+  const pdfDataUri = options?.includeDataUri === false ? '' : doc.output('datauristring');
 
   return {
     pdfBlob,
     pdfDataUri,
     fileSizeBytes: arrayBuffer.byteLength,
   };
+}
+
+/**
+ * Generate a standalone individual print-ready PDF (60 × 90 mm) matching physical card format
+ */
+export async function generateOfficialCardPdf(
+  data: OfficialCardData,
+  options?: { includeDataUri?: boolean }
+): Promise<{ pdfBlob: Blob; pdfDataUri: string; fileSizeBytes: number }> {
+  const dataUrl = await renderOfficialCardPngDataUrl(data);
+  return buildPdfFromCardDataUrl(dataUrl, options);
 }
 
 /**
@@ -528,10 +558,17 @@ export function detectMobileDownloadContext(userAgentOverride?: string): MobileD
       : typeof navigator !== 'undefined' && navigator.userAgent
       ? navigator.userAgent
       : '';
-  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isIPadDesktopUA =
+    typeof userAgentOverride !== 'string' &&
+    typeof navigator !== 'undefined' &&
+    /Macintosh/i.test(ua) &&
+    Number((navigator as any).maxTouchPoints || 0) > 1;
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || isIPadDesktopUA;
   const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || isIOS;
   const isInAppWebView =
-    /FBAN|FBAV|FBIOS|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|; wv\)/i.test(ua) ||
+    /FBAN|FBAV|FBIOS|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|BytedanceWebview|TikTok|; wv\)/i.test(
+      ua
+    ) ||
     (isIOS && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua));
   const canShareFiles =
     typeof navigator !== 'undefined' &&
@@ -564,7 +601,14 @@ export function triggerBlobDownload(
     link.href = blobUrl;
     link.download = filename;
     link.rel = 'noopener';
-    link.style.display = 'none';
+    if (typeof link.setAttribute === 'function') {
+      link.setAttribute('aria-hidden', 'true');
+    }
+    link.style.position = 'fixed';
+    link.style.left = '-9999px';
+    link.style.top = '-9999px';
+    link.style.opacity = '0';
+    link.style.pointerEvents = 'none';
     document.body.appendChild(link);
     link.click();
 
@@ -575,7 +619,7 @@ export function triggerBlobDownload(
           link.parentNode.removeChild(link);
         }
       } catch {}
-    }, 1000);
+    }, 1500);
   }
 
   if (!options?.skipAutoRevoke) {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildPdfFromCardDataUrl,
   detectMobileDownloadContext,
   triggerBlobDownload,
 } from './officialCardTemplates';
@@ -119,4 +120,45 @@ test('Mobile ID Card Download: OfficialCardBadge uses Blob URLs instead of data 
   assert.equal(badgeSrc.includes('link.href = pdfDataUri'), false);
   assert.match(badgeSrc, /await printOfficialCard\(/);
   assert.match(badgeSrc, /handleMobileShareFile/);
+  assert.match(badgeSrc, /preparedAssetsRef/);
+  assert.match(badgeSrc, /deliverMobileFile/);
+  assert.equal(badgeSrc.includes('download={readyMobileFile.filename}\n                  target="_blank"'), false);
+  assert.equal(badgeSrc.includes('rel="noopener noreferrer"'), false);
+});
+
+test('Mobile ID Card Download: Desktop Safari & TikTok/Android WebViews detected accurately', () => {
+  const desktopSafari = detectMobileDownloadContext(
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15'
+  );
+  assert.equal(desktopSafari.isMobile, false);
+  assert.equal(desktopSafari.isIOS, false);
+  assert.equal(desktopSafari.isInAppWebView, false);
+
+  const androidWebView = detectMobileDownloadContext(
+    'Mozilla/5.0 (Linux; Android 13; SM-G991B Build/TP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36'
+  );
+  assert.equal(androidWebView.isMobile, true);
+  assert.equal(androidWebView.isIOS, false);
+  assert.equal(androidWebView.isInAppWebView, true);
+});
+
+test('Mobile ID Card Download: buildPdfFromCardDataUrl produces valid 60x90mm PDF Blob without duplicate rasterization', async () => {
+  // Valid 1x1 transparent PNG data URI
+  const tinyPngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const result = buildPdfFromCardDataUrl(tinyPngDataUrl, { includeDataUri: false });
+  assert.equal(result.pdfBlob.type, 'application/pdf');
+  assert.ok(result.fileSizeBytes > 100);
+  assert.equal(result.pdfDataUri, '');
+  const header = new TextDecoder().decode((await result.pdfBlob.arrayBuffer()).slice(0, 5));
+  assert.equal(header, '%PDF-');
+});
+
+test('Mobile ID Card Download: rasterizeSvgToCanvas decodes nested SVG images safely without forcing blob crossOrigin', () => {
+  const tplSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/utils/officialCardTemplates.ts'),
+    'utf8'
+  );
+  assert.match(tplSrc, /img\.decode\(\)\.then\(drawToCanvas, drawToCanvas\)/);
+  assert.equal(tplSrc.includes("const img = new Image();\n    img.crossOrigin = 'anonymous';\n    img.onload"), false);
 });

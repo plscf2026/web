@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId, useMemo } from 'react';
+import React, { useState, useEffect, useId, useMemo, useRef } from 'react';
 import {
   FileText,
   Image as ImageIcon,
@@ -17,12 +17,14 @@ import {
   CardType,
   resolveCardType,
   buildOfficialCardSvg,
+  buildPdfFromCardDataUrl,
   generateOfficialCardImage,
   generateOfficialCardPdf,
   printOfficialCard,
   OfficialCardData,
   convertImageUrlToDataUrl,
   detectMobileDownloadContext,
+  MobileDownloadContext,
   triggerBlobDownload,
 } from '../../utils/officialCardTemplates';
 import { sanitizeSvg } from '../../utils/security';
@@ -60,13 +62,40 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [localQrDataUrl, setLocalQrDataUrl] = useState<string>('');
   const [embeddedPhotoDataUrl, setEmbeddedPhotoDataUrl] = useState<string>('');
+  const [photoPreloadSettled, setPhotoPreloadSettled] = useState<boolean>(false);
   const [readyMobileFile, setReadyMobileFile] = useState<{
     kind: 'image' | 'pdf';
     blob: Blob;
     blobUrl: string;
     filename: string;
     mimeType: string;
+    isInAppWebView: boolean;
   } | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mobileFallbackRef = useRef<HTMLDivElement | null>(null);
+  const preparedAssetsRef = useRef<{
+    signature: string;
+    value: { imageBlob: Blob; imageDataUrl: string; pdfBlob: Blob } | null;
+  }>({ signature: '', value: null });
+
+  const showSuccess = (msg: string, durationMs = 5000) => {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    setSuccessMessage(msg);
+    feedbackTimerRef.current = setTimeout(() => {
+      setSuccessMessage('');
+      feedbackTimerRef.current = null;
+    }, durationMs);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   // Revoke any retained mobile fallback Blob URL on replace or unmount
   useEffect(() => {
@@ -78,6 +107,15 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
         } catch {}
       }
     };
+  }, [readyMobileFile?.blobUrl]);
+
+  // Keep mobile Save / Share fallback bar visible inside scrollable popups (e.g. PaymentModal)
+  useEffect(() => {
+    if (readyMobileFile?.blobUrl && mobileFallbackRef.current) {
+      try {
+        mobileFallbackRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch {}
+    }
   }, [readyMobileFile?.blobUrl]);
 
   // Determine actual card design: 'student' | 'alumni' | 'parent'
@@ -96,17 +134,23 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
     if (targetPhoto && targetPhoto.trim()) {
       if (targetPhoto.startsWith('data:image/')) {
         setEmbeddedPhotoDataUrl(targetPhoto);
+        setPhotoPreloadSettled(true);
       } else {
+        setPhotoPreloadSettled(false);
         convertImageUrlToDataUrl(targetPhoto)
           .then((dataUri) => {
             if (!isCancelled && dataUri && dataUri.startsWith('data:image/')) {
               setEmbeddedPhotoDataUrl(dataUri);
             }
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            if (!isCancelled) setPhotoPreloadSettled(true);
+          });
       }
     } else {
       setEmbeddedPhotoDataUrl('');
+      setPhotoPreloadSettled(true);
     }
     return () => {
       isCancelled = true;
@@ -258,9 +302,163 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
 
   const svgContent = buildOfficialCardSvg(cardData);
 
+  const cardAssetSignature = [
+    cardData.cardType || '',
+    cardData.name,
+    cardData.classOrBatch || '',
+    String(cardData.yearOrSession ?? ''),
+    cardData.mobile || '',
+    cardData.token || '',
+    cardData.registrationId || '',
+    cardData.photoUrl || '',
+    cardData.qrDataUrl || '',
+    String(Boolean(cardData.isPreview)),
+  ].join('|');
+
+  // Pre-generate PNG & PDF Blobs silently on mobile once card photo & QR settle
+  // so Download Photo / Download PDF run synchronously inside the tap gesture
+  // (preserving transient UserActivation for iOS Safari / CriOS Web Share & Android Chrome).
+  useEffect(() => {
+    const mobileCtx = detectMobileDownloadContext();
+    if (!mobileCtx.isMobile || !showActions || isPreviewCard || !localQrDataUrl || !photoPreloadSettled) {
+      return;
+    }
+    if (preparedAssetsRef.current.signature === cardAssetSignature && preparedAssetsRef.current.value) {
+      return;
+    }
+
+    let isCancelled = false;
+    preparedAssetsRef.current = { signature: cardAssetSignature, value: null };
+    const warmupTimer = setTimeout(() => {
+      generateOfficialCardImage(cardData)
+        .then(({ dataUrl, blob }) => {
+          if (isCancelled) return;
+          const { pdfBlob } = buildPdfFromCardDataUrl(dataUrl, { includeDataUri: false });
+          if (!isCancelled) {
+            preparedAssetsRef.current = {
+              signature: cardAssetSignature,
+              value: { imageBlob: blob, imageDataUrl: dataUrl, pdfBlob },
+            };
+          }
+        })
+        .catch(() => {
+          // Non-fatal: click handlers still generate on demand if warm-up fails
+        });
+    }, 250);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(warmupTimer);
+    };
+  }, [cardAssetSignature, showActions, isPreviewCard, localQrDataUrl, photoPreloadSettled]);
+
   const safeFilename = `${
     isParent ? 'Parent_Pass' : resolvedCardType === 'alumni' ? 'Alumni_Card' : 'Student_ID'
   }_${(isParent ? parentPassId : (student.idNumber || student.registrationId || 'card')).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+  const getMobileReadyMessage = (kind: 'image' | 'pdf', autoTriggered: boolean) => {
+    if (autoTriggered) {
+      return isBangla
+        ? kind === 'pdf'
+          ? 'PDF ডাউনলোড শুরু হয়েছে — সেভ না হলে নিচের অপশন ট্যাপ করুন।'
+          : 'ছবি ডাউনলোড শুরু হয়েছে — সেভ না হলে নিচের অপশন ট্যাপ করুন।'
+        : kind === 'pdf'
+        ? 'Card PDF download started — tap Save / Share below if not saved.'
+        : 'Card photo download started — tap Save / Share below if not saved.';
+    }
+    return isBangla
+      ? kind === 'pdf'
+        ? 'PDF প্রস্তুত — সেভ বা শেয়ার করতে নিচের বাটনে ট্যাপ করুন।'
+        : 'ছবি প্রস্তুত — সেভ বা শেয়ার করতে নিচের বাটনে ট্যাপ করুন।'
+      : kind === 'pdf'
+      ? 'Card PDF ready — tap Share / Save or Open / Save below.'
+      : 'Card image ready — tap Share / Save or Open / Save below.';
+  };
+
+  const deliverMobileFile = (
+    kind: 'image' | 'pdf',
+    blob: Blob,
+    existingBlobUrl: string | null,
+    filename: string,
+    mimeType: string,
+    mobileCtx: MobileDownloadContext,
+    fromSyncTap: boolean
+  ) => {
+    // On iOS (Safari / CriOS) & In-App WebViews, synchronous Web Share Level 2 inside
+    // the tap gesture allows saving directly to Photos ("Save Image") or Files ("Save to Files").
+    if (
+      fromSyncTap &&
+      (mobileCtx.isIOS || mobileCtx.isInAppWebView) &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function'
+    ) {
+      try {
+        const file = new File([blob], filename, { type: mimeType });
+        const canShare =
+          typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] });
+        if (canShare) {
+          const sharePromise = navigator.share({
+            files: [file],
+            title: filename,
+          });
+          const shareBlobUrl =
+            existingBlobUrl ||
+            ((typeof window !== 'undefined' && ((window as any).URL || (window as any).webkitURL)) || URL).createObjectURL(blob);
+          setReadyMobileFile({
+            kind,
+            blob,
+            blobUrl: shareBlobUrl,
+            filename,
+            mimeType,
+            isInAppWebView: mobileCtx.isInAppWebView,
+          });
+          sharePromise
+            .then(() => {
+              showSuccess(
+                isBangla
+                  ? kind === 'pdf'
+                    ? 'অফিসিয়াল PDF সেভ / শেয়ার হয়েছে!'
+                    : 'কার্ডের ছবি সেভ / শেয়ার হয়েছে!'
+                  : kind === 'pdf'
+                  ? 'Card PDF saved / shared!'
+                  : 'ID Card Photo saved / shared!'
+              );
+            })
+            .catch((shareErr: any) => {
+              if (shareErr?.name === 'AbortError') {
+                showSuccess(getMobileReadyMessage(kind, false));
+                return;
+              }
+              if (!mobileCtx.isInAppWebView) {
+                triggerBlobDownload(blob, filename, { skipAutoRevoke: true });
+              }
+              showSuccess(getMobileReadyMessage(kind, false));
+            });
+          return;
+        }
+      } catch {
+        // Fall through to Blob download & visible fallback bar
+      }
+    }
+
+    const blobUrl =
+      existingBlobUrl ||
+      triggerBlobDownload(blob, filename, {
+        skipAutoRevoke: true,
+      }).blobUrl;
+
+    setReadyMobileFile({
+      kind,
+      blob,
+      blobUrl,
+      filename,
+      mimeType,
+      isInAppWebView: mobileCtx.isInAppWebView,
+    });
+
+    const directDownloadAttempted = fromSyncTap && !mobileCtx.isIOS && !mobileCtx.isInAppWebView;
+    showSuccess(getMobileReadyMessage(kind, directDownloadAttempted));
+  };
 
   const handlePrint = async () => {
     try {
@@ -270,8 +468,7 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
         cardData,
         `${isParent ? 'Parent Pass' : resolvedCardType === 'alumni' ? 'Alumni Card' : 'Student ID'} - ${cardData.name}`
       );
-      setSuccessMessage(isBangla ? 'প্রিন্ট ডায়ালগ প্রস্তুত!' : 'Print dialog ready!');
-      setTimeout(() => setSuccessMessage(''), 4000);
+      showSuccess(isBangla ? 'প্রিন্ট ডায়ালগ প্রস্তুত!' : 'Print dialog ready!', 4000);
     } catch (err: any) {
       console.error('[OfficialCardBadge] Print error:', err);
       setErrorMessage(isBangla ? 'প্রিন্ট করতে সমস্যা হয়েছে।' : 'Unable to initialize printer.');
@@ -281,36 +478,45 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
   };
 
   const handleDownloadPhoto = async () => {
+    const filename = `${safeFilename}.png`;
+    const mobileCtx = detectMobileDownloadContext();
+
+    // Synchronous mobile fast-path preserves UserActivation across iOS Safari, CriOS, & Android Chrome
+    if (
+      mobileCtx.isMobile &&
+      preparedAssetsRef.current.signature === cardAssetSignature &&
+      preparedAssetsRef.current.value
+    ) {
+      setErrorMessage('');
+      deliverMobileFile(
+        'image',
+        preparedAssetsRef.current.value.imageBlob,
+        null,
+        filename,
+        'image/png',
+        mobileCtx,
+        true
+      );
+      return;
+    }
+
     try {
       setDownloadingType('image');
       setErrorMessage('');
       const { blob } = await generateOfficialCardImage(cardData);
-      const filename = `${safeFilename}.png`;
-      const mobileCtx = detectMobileDownloadContext();
       const { blobUrl } = triggerBlobDownload(blob, filename, {
         skipAutoRevoke: mobileCtx.isMobile,
       });
 
       if (mobileCtx.isMobile) {
-        setReadyMobileFile({
-          kind: 'image',
-          blob,
-          blobUrl,
-          filename,
-          mimeType: 'image/png',
-        });
+        deliverMobileFile('image', blob, blobUrl, filename, 'image/png', mobileCtx, false);
+        return;
       }
 
-      setSuccessMessage(
-        mobileCtx.isInAppWebView
-          ? isBangla
-            ? 'ছবি প্রস্তুত — ডাউনলোড না হলে নিচের বাটনে ট্যাপ করুন।'
-            : 'Card image ready — tap Save / Share below if download did not start.'
-          : isBangla
-          ? 'কার্ডের ছবি সফলভাবে ডাউনলোড হয়েছে!'
-          : 'ID Card Photo downloaded successfully!'
+      showSuccess(
+        isBangla ? 'কার্ডের ছবি সফলভাবে ডাউনলোড হয়েছে!' : 'ID Card Photo downloaded successfully!',
+        4000
       );
-      setTimeout(() => setSuccessMessage(''), 4000);
     } catch (err: any) {
       console.error('[OfficialCardBadge] Photo download error:', err);
       setErrorMessage(isBangla ? 'ছবি ডাউনলোড ব্যর্থ হয়েছে।' : 'Failed to download card photo.');
@@ -320,36 +526,45 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
   };
 
   const handleDownloadPdf = async () => {
+    const filename = `${safeFilename}.pdf`;
+    const mobileCtx = detectMobileDownloadContext();
+
+    // Synchronous mobile fast-path preserves UserActivation across iOS Safari, CriOS, & Android Chrome
+    if (
+      mobileCtx.isMobile &&
+      preparedAssetsRef.current.signature === cardAssetSignature &&
+      preparedAssetsRef.current.value
+    ) {
+      setErrorMessage('');
+      deliverMobileFile(
+        'pdf',
+        preparedAssetsRef.current.value.pdfBlob,
+        null,
+        filename,
+        'application/pdf',
+        mobileCtx,
+        true
+      );
+      return;
+    }
+
     try {
       setDownloadingType('pdf');
       setErrorMessage('');
       const { pdfBlob } = await generateOfficialCardPdf(cardData);
-      const filename = `${safeFilename}.pdf`;
-      const mobileCtx = detectMobileDownloadContext();
       const { blobUrl } = triggerBlobDownload(pdfBlob, filename, {
         skipAutoRevoke: mobileCtx.isMobile,
       });
 
       if (mobileCtx.isMobile) {
-        setReadyMobileFile({
-          kind: 'pdf',
-          blob: pdfBlob,
-          blobUrl,
-          filename,
-          mimeType: 'application/pdf',
-        });
+        deliverMobileFile('pdf', pdfBlob, blobUrl, filename, 'application/pdf', mobileCtx, false);
+        return;
       }
 
-      setSuccessMessage(
-        mobileCtx.isInAppWebView
-          ? isBangla
-            ? 'PDF প্রস্তুত — ডাউনলোড না হলে নিচের বাটনে ট্যাপ করুন।'
-            : 'Card PDF ready — tap Save / Share below if download did not start.'
-          : isBangla
-          ? 'অফিসিয়াল PDF সফলভাবে ডাউনলোড হয়েছে!'
-          : 'Print-ready PDF downloaded successfully!'
+      showSuccess(
+        isBangla ? 'অফিসিয়াল PDF সফলভাবে ডাউনলোড হয়েছে!' : 'Print-ready PDF downloaded successfully!',
+        4000
       );
-      setTimeout(() => setSuccessMessage(''), 4000);
     } catch (err: any) {
       console.error('[OfficialCardBadge] PDF download error:', err);
       setErrorMessage(isBangla ? 'PDF ডাউনলোড ব্যর্থ হয়েছে।' : 'Failed to download card PDF.');
@@ -368,7 +583,9 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
         type: readyMobileFile.mimeType,
       });
       if (typeof navigator.canShare === 'function' && !navigator.canShare({ files: [file] })) {
-        window.open(readyMobileFile.blobUrl, '_blank', 'noopener,noreferrer');
+        triggerBlobDownload(readyMobileFile.blob, readyMobileFile.filename, {
+          skipAutoRevoke: true,
+        });
         return;
       }
       navigator
@@ -376,9 +593,16 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
           files: [file],
           title: readyMobileFile.filename,
         })
-        .catch(() => {});
+        .catch((err: any) => {
+          if (err?.name === 'AbortError') return;
+          triggerBlobDownload(readyMobileFile.blob, readyMobileFile.filename, {
+            skipAutoRevoke: true,
+          });
+        });
     } catch {
-      window.open(readyMobileFile.blobUrl, '_blank', 'noopener,noreferrer');
+      triggerBlobDownload(readyMobileFile.blob, readyMobileFile.filename, {
+        skipAutoRevoke: true,
+      });
     }
   };
 
@@ -516,6 +740,7 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
           {/* Mobile 1-Tap Save / Share Fallback Bar (shown only on mobile browsers after generating file) */}
           {readyMobileFile && (
             <div
+              ref={mobileFallbackRef}
               data-testid="mobile-download-fallback"
               className="mt-1 p-2.5 rounded-xl bg-slate-100 border border-slate-200 flex flex-col gap-2 text-center"
             >
@@ -527,9 +752,7 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
               <div className="flex items-center gap-2">
                 <a
                   href={readyMobileFile.blobUrl}
-                  download={readyMobileFile.filename}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  download={readyMobileFile.isInAppWebView ? undefined : readyMobileFile.filename}
                   className="flex-1 py-2 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs"
                 >
                   <Download className="w-3.5 h-3.5 text-[#0284C7]" />
