@@ -9,6 +9,7 @@ import {
   Lock,
   QrCode,
   Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import { Language, FeeSettings, GovernanceLoadStatus } from '../types';
 import { AboutContactContent } from '../types/aboutContact';
@@ -223,14 +224,17 @@ export const Footer: React.FC<FooterProps> = ({
               </li>
             </ul>
 
-            <div className="mt-4 p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
-              <span className="font-bold text-white block mb-1">
-                {language === 'bn' ? 'নিরাপত্তা বার্তা' : 'Security Notice'}
-              </span>
-              {language === 'bn'
-                ? 'অনুষ্ঠান প্রাঙ্গণে প্রবেশের জন্য কিউআর কোডযুক্ত পরিচয়পত্র ও ডিজিটাল টিকিট প্রদর্শন বাধ্যতামূলক।'
-                : 'QR code verification is strictly required at all entrance gates for physical access.'}
-            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('notices')}
+              className="mt-4 flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800/90 border border-amber-500/40 hover:border-amber-400 text-amber-100 w-full transition-all cursor-pointer group shadow-xs text-xs"
+            >
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-amber-400" />
+                <span className="font-bold">Souvenir</span>
+              </div>
+              <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+            </button>
           </div>
 
           {/* Col 4: Secretariat Contact */}
