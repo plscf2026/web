@@ -231,7 +231,7 @@ export const Footer: React.FC<FooterProps> = ({
             >
               <div className="flex items-center gap-2">
                 <BookOpen className="w-4 h-4 text-amber-400" />
-                <span className="font-bold">Souvenir</span>
+                <span className="font-bold">{language === 'bn' ? 'স্মারক' : 'Souvenir'}</span>
               </div>
               <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
             </button>
