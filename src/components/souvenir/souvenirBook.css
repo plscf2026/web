@@ -44,10 +44,6 @@
   font: inherit;
 }
 
-.souvenir-book-shell button:not([class*="text-"]) {
-  color: inherit;
-}
-
 .souvenir-book-shell button {
   cursor: pointer;
 }
