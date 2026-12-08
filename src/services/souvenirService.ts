@@ -1570,12 +1570,78 @@ export const SouvenirService = {
   },
 
   async adminPermanentDeleteSubmission(submissionId: string, reason: string, adminName: string): Promise<void> {
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      throw new Error('Permanent deletion reason is required.');
+    }
+
+    const [{ data: subRow }, { data: attRows }] = await Promise.all([
+      supabase
+        .from('souvenir_submissions')
+        .select('is_deleted')
+        .eq('id', submissionId)
+        .maybeSingle(),
+      supabase
+        .from('souvenir_attachments')
+        .select('bucket_name, storage_path, thumbnail_path, print_original_path')
+        .eq('submission_id', submissionId),
+    ]);
+
+    if (!subRow) {
+      throw new Error('Submission not found.');
+    }
+
+    // Ensure two-step audit integrity if purging directly from Rejected/Active views
+    if (!subRow.is_deleted) {
+      await this.adminModeratePublish(submissionId, 'soft_delete', {
+        reason: cleanReason,
+        adminName,
+      });
+    }
+
     const { error } = await supabase.rpc('rpc_souvenir_admin_permanent_delete', {
       p_submission_id: submissionId,
-      p_reason: reason,
+      p_reason: cleanReason,
       p_admin_name: adminName,
     });
     if (error) throw new Error(error.message);
+
+    // Best-effort cleanup of stored media files for this submission
+    const byBucket: Record<string, string[]> = {};
+    for (const a of attRows || []) {
+      if (a.bucket_name?.startsWith('souvenir-') && a.storage_path) {
+        (byBucket[a.bucket_name] ??= []).push(a.storage_path);
+      }
+      if (a.thumbnail_path) {
+        (byBucket['souvenir-thumbnails'] ??= []).push(a.thumbnail_path);
+      }
+      if (a.print_original_path) {
+        (byBucket['souvenir-images'] ??= []).push(a.print_original_path);
+      }
+    }
+    await Promise.allSettled(
+      Object.entries(byBucket).map(([bucket, paths]) =>
+        paths.length ? supabase.storage.from(bucket).remove(Array.from(new Set(paths))) : Promise.resolve()
+      )
+    );
+  },
+
+  async adminBulkPermanentDelete(
+    submissionIds: string[],
+    reason: string,
+    adminName: string
+  ): Promise<{ deleted: number; errors: string[] }> {
+    let deleted = 0;
+    const errors: string[] = [];
+    for (const id of submissionIds) {
+      try {
+        await this.adminPermanentDeleteSubmission(id, reason, adminName);
+        deleted++;
+      } catch (err: any) {
+        errors.push(`${id}: ${err?.message || 'Permanent delete failed'}`);
+      }
+    }
+    return { deleted, errors };
   },
 
   async listNotifications(limit = 40): Promise<{ unreadCount: number; items: SouvenirNotificationItem[] }> {

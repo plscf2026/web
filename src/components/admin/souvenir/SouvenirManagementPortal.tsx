@@ -315,6 +315,48 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
     }
   };
 
+  const handlePermanentDeleteSubmissions = async (ids: string[], itemTitle?: string) => {
+    if (!ids.length) return;
+    const label =
+      ids.length === 1 && itemTitle
+        ? `"${itemTitle}"`
+        : isBn
+          ? `${ids.length}টি স্মরণিকা`
+          : `${ids.length} selected submission(s)`;
+    const promptMsg = isBn
+      ? `⚠️ ${label} স্থায়ীভাবে মুছে ফেলতে চান? এটি আর পুনরুদ্ধার করা যাবে না এবং সংযুক্ত ফাইলও মুছে যাবে।\n\nবাধ্যতামূলক কারণ লিখুন:`
+      : `⚠️ PERMANENTLY DELETE ${label}? This cannot be undone and removes attached files.\n\nEnter mandatory deletion reason:`;
+    const defaultReason = section === 'rejected' ? 'Rejected entry cleanup' : '';
+    const reason = window.prompt(promptMsg, defaultReason);
+    if (reason === null) return;
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      setBanner({
+        type: 'err',
+        msg: isBn ? 'স্থায়ীভাবে মুছে ফেলার জন্য কারণ লেখা বাধ্যতামূলক।' : 'Permanent deletion reason is required.',
+      });
+      return;
+    }
+
+    try {
+      const res = await SouvenirService.adminBulkPermanentDelete(ids, cleanReason, adminName);
+      if (res.errors.length) {
+        setBanner({ type: 'err', msg: res.errors[0] });
+      } else {
+        setBanner({
+          type: 'ok',
+          msg: isBn
+            ? `${res.deleted}টি স্মরণিকা স্থায়ীভাবে মুছে ফেলা হয়েছে।`
+            : `Permanently deleted ${res.deleted} submission(s).`,
+        });
+      }
+      setSelectedIds((prev) => prev.filter((x) => !ids.includes(x)));
+      await Promise.all([loadBootstrapData(), loadSubmissionsList()]);
+    } catch (err: any) {
+      setBanner({ type: 'err', msg: err?.message || 'Permanent deletion failed' });
+    }
+  };
+
   const handleExport = async (kind: 'filtered_csv' | 'all_csv' | 'excel' | 'batch_report' | 'category_report' | 'pdf_book' | 'storage_csv') => {
     setBusyExport(kind);
     try {
@@ -1061,6 +1103,14 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
                 >
                   {isBn ? 'সবগুলো বাতিল' : 'Bulk Reject'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handlePermanentDeleteSubmissions(selectedIds)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 border border-red-400/50 text-xs font-black"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {isBn ? 'স্থায়ীভাবে মুছুন' : 'Permanently Delete'}
+                </button>
                 <div className="inline-flex items-center gap-1">
                   <select
                     value={bulkCategory}
@@ -1283,30 +1333,34 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    const reason = window.prompt(
-                                      isBn ? 'স্থায়ীভাবে মুছে ফেলার বাধ্যতামূলক কারণ লিখুন:' : 'Enter mandatory permanent deletion reason:'
-                                    );
-                                    if (!reason || !reason.trim()) return;
-                                    await SouvenirService.adminPermanentDeleteSubmission(r.id, reason.trim(), adminName);
-                                    setBanner({ type: 'ok', msg: 'Permanently deleted.' });
-                                    await Promise.all([loadBootstrapData(), loadSubmissionsList()]);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-bold"
+                                  onClick={() => handlePermanentDeleteSubmissions([r.id], r.title)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
-                                  {isBn ? 'স্থায়ীভাবে মুছুন' : 'Purge'}
+                                  {isBn ? 'স্থায়ীভাবে মুছুন' : 'Permanently Delete'}
                                 </button>
                               </>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => setActiveSubId(r.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                                {isBn ? 'দেখুন ও সম্পাদনা' : 'Review'}
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSubId(r.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  {isBn ? 'দেখুন ও সম্পাদনা' : 'Review'}
+                                </button>
+                                {(r.moderationStatus === 'rejected' || section === 'rejected') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePermanentDeleteSubmissions([r.id], r.title)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    {isBn ? 'স্থায়ীভাবে মুছুন' : 'Permanently Delete'}
+                                  </button>
+                                )}
+                              </>
                             )}
                           </td>
                         </tr>

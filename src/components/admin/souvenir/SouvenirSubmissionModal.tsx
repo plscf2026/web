@@ -258,6 +258,46 @@ export const SouvenirSubmissionModal: React.FC<SouvenirSubmissionModalProps> = (
     }
   };
 
+  const handlePermanentDelete = async () => {
+    if (!sub) return;
+    let finalReason = reasonText.trim();
+    if (!finalReason) {
+      const prompted = window.prompt(
+        isBn
+          ? `"${sub.title}" স্থায়ীভাবে মুছে ফেলার বাধ্যতামূলক কারণ লিখুন:`
+          : `Enter mandatory permanent deletion reason for "${sub.title}":`,
+        sub.moderationStatus === 'rejected' ? 'Rejected entry cleanup' : ''
+      );
+      if (prompted === null) return;
+      finalReason = prompted.trim();
+    }
+    if (!finalReason) {
+      setErrorMsg(isBn ? 'স্থায়ীভাবে মুছে ফেলার কারণ লিখুন।' : 'Permanent deletion reason is required.');
+      return;
+    }
+    if (
+      !window.confirm(
+        isBn
+          ? `⚠️ "${sub.title}" স্থায়ীভাবে মুছে ফেলতে নিশ্চিত? এটি আর ফেরত আনা যাবে না! কারণ: ${finalReason}`
+          : `⚠️ PERMANENTLY DELETE "${sub.title}"? This cannot be undone! Reason: ${finalReason}`
+      )
+    ) {
+      return;
+    }
+
+    setBusyAction('permanent_delete');
+    setErrorMsg(null);
+    try {
+      await SouvenirService.adminPermanentDeleteSubmission(sub.id, finalReason, adminName);
+      onChanged(isBn ? 'স্মরণিকা স্থায়ীভাবে মুছে ফেলা হয়েছে।' : 'Submission permanently deleted.');
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Permanent deletion failed');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleReplaceAttachmentFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -808,18 +848,18 @@ export const SouvenirSubmissionModal: React.FC<SouvenirSubmissionModalProps> = (
               </button>
             </div>
 
-            {!simpleMode && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {sub?.publicationStatus === 'published' && (
-                  <button
-                    type="button"
-                    disabled={busyAction !== null}
-                    onClick={() => handleModerate('unpublish')}
-                    className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    {isBn ? 'অপ্রকাশিত করুন' : 'Unpublish'}
-                  </button>
-                )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!simpleMode && sub?.publicationStatus === 'published' && (
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => handleModerate('unpublish')}
+                  className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {isBn ? 'অপ্রকাশিত করুন' : 'Unpublish'}
+                </button>
+              )}
+              {!simpleMode && (
                 <button
                   type="button"
                   disabled={busyAction !== null}
@@ -829,17 +869,19 @@ export const SouvenirSubmissionModal: React.FC<SouvenirSubmissionModalProps> = (
                   <Archive className="w-3.5 h-3.5" />
                   {isBn ? 'আর্কাইভ' : 'Archive'}
                 </button>
-                {sub?.isDeleted ? (
-                  <button
-                    type="button"
-                    disabled={busyAction !== null}
-                    onClick={() => handleModerate('restore')}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-bold"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    {isBn ? 'পুনরুদ্ধার' : 'Restore'}
-                  </button>
-                ) : (
+              )}
+              {sub?.isDeleted ? (
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => handleModerate('restore')}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-bold"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  {isBn ? 'পুনরুদ্ধার' : 'Restore'}
+                </button>
+              ) : (
+                !simpleMode && (
                   <button
                     type="button"
                     disabled={busyAction !== null}
@@ -849,9 +891,20 @@ export const SouvenirSubmissionModal: React.FC<SouvenirSubmissionModalProps> = (
                     <Trash2 className="w-3.5 h-3.5" />
                     {isBn ? 'ডিলিট' : 'Delete'}
                   </button>
-                )}
-              </div>
-            )}
+                )
+              )}
+              {sub && (sub.isDeleted || sub.moderationStatus === 'rejected' || !simpleMode) && (
+                <button
+                  type="button"
+                  disabled={busyAction !== null || loading}
+                  onClick={handlePermanentDelete}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-black shadow-sm disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {isBn ? 'স্থায়ীভাবে মুছুন' : 'Permanently Delete'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
