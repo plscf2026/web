@@ -14,6 +14,7 @@ export const VALID_VIEWS = [
   'ticket',
   'notices',
   'gallery',
+  'souvenir',
   'about',
   'scanner',
   'admin',
@@ -56,6 +57,7 @@ export const ROUTE_ALIASES: Record<string, AppView> = {
   'international': 'international-payment',
   'remittance': 'international-payment',
   'lookup': 'find-ticket',
+  'souvenir-book': 'souvenir',
   'dashboard': 'dashboard',
   'profile': 'profile',
 };

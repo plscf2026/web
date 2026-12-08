@@ -226,7 +226,7 @@ export const Footer: React.FC<FooterProps> = ({
 
             <button
               type="button"
-              onClick={() => onNavigate('notices')}
+              onClick={() => onNavigate('souvenir')}
               className="mt-4 flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800/90 border border-amber-500/40 hover:border-amber-400 text-amber-100 w-full transition-all cursor-pointer group shadow-xs text-xs"
             >
               <div className="flex items-center gap-2">

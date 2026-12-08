@@ -16,6 +16,7 @@ test('1. Navigation: getUrlForView formats URLs correctly', () => {
   assert.equal(getUrlForView('portal'), '/portal');
   assert.equal(getUrlForView('register'), '/register');
   assert.equal(getUrlForView('donate'), '/donate');
+  assert.equal(getUrlForView('souvenir'), '/souvenir');
   assert.equal(getUrlForView('dashboard'), '/dashboard');
   assert.equal(getUrlForView('profile'), '/profile');
   assert.equal(getUrlForView('admin', { tab: 'allBookings' }), '/admin?tab=allBookings');
@@ -64,6 +65,9 @@ test('2. Navigation: resolveRouteFromLocation resolves from standard pathnames',
 
     (globalThis as any).window.location.pathname = '/gallery';
     assert.equal(resolveRouteFromLocation().view, 'gallery');
+
+    (globalThis as any).window.location.pathname = '/souvenir';
+    assert.equal(resolveRouteFromLocation().view, 'souvenir');
 
     (globalThis as any).window.location.pathname = '/about';
     assert.equal(resolveRouteFromLocation().view, 'about');

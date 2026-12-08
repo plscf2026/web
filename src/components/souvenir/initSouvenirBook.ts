@@ -1,0 +1,2049 @@
+import { BOOK_DEMO } from './souvenirDemoData';
+
+export type BookLanguage = 'bn' | 'en';
+
+export interface SouvenirVoice {
+  src: string;
+  duration: number;
+}
+
+export interface SouvenirEntry {
+  id: string;
+  author: string;
+  role: 'teacher' | 'former' | 'current';
+  batch?: string;
+  classYear?: string;
+  title: string;
+  memory: string;
+  category?: string;
+  seal?: string;
+  photos: string[];
+  voice?: SouvenirVoice;
+}
+
+interface PageModel {
+  type: 'index' | 'memories';
+  items: SouvenirEntry[];
+  sampleHeading?: string;
+  reserved?: boolean;
+}
+
+interface VoiceCaptureState {
+  phase: 'requesting' | 'recording' | 'finishing';
+  chunks: Blob[];
+  stream?: MediaStream | null;
+  recorder?: MediaRecorder;
+  startedAt?: number;
+  elapsed?: number;
+  limit?: boolean;
+  ticker?: number;
+  deadline?: number;
+}
+
+interface PhotoDragState {
+  grip: HTMLButtonElement;
+  from: number;
+  source: HTMLElement;
+  pointerId: number;
+  x: number;
+  y: number;
+  ghost?: HTMLImageElement;
+  target?: HTMLElement | null;
+}
+
+export interface SouvenirBookController {
+  setLanguage: (lang: BookLanguage) => void;
+  destroy: () => void;
+}
+
+const I18N: Record<BookLanguage, Record<string, string>> = {
+  en: {
+    title: 'The Grand Souvenir Book',
+    subtitle: 'স্মরণিকা গ্রন্থ',
+    language: 'Book language',
+    open: 'Open the book',
+    unlock: 'Unlatch and open the book',
+    backCover: 'Cover',
+    close: 'Return to the cover',
+    bookNav: 'Book views',
+    write: 'Write a memory',
+    read: 'Read the book',
+    previous: 'Previous page',
+    next: 'Next page',
+    indexShort: 'Index',
+    index: 'Table of Memories',
+    leaves: 'Souvenirs',
+    sampleOpen: 'Preview 20 sample memories',
+    sampleEdition: 'Sample edition',
+    sampleCount: '20 fictional memories across four pages',
+    reservedNote: 'More memories will appear here as they are added.',
+    indexKicker: 'Ex Libris',
+    entryKicker: 'The Grand Souvenir Book',
+    none: 'The book is waiting for its first memory.',
+    preview: 'Live Inscription Preview',
+    author: 'Your name',
+    role: 'Your role',
+    choose: 'Choose an option',
+    teacher: 'Teacher',
+    former: 'Former student',
+    current: 'Current student',
+    batch: 'Batch year',
+    classLabel: 'Class',
+    className: 'Class {n}',
+    hsc1: 'HSC 1st Year',
+    hsc2: 'HSC 2nd Year',
+    memoryTitle: 'Memory title',
+    memory: 'Your memory',
+    photos: 'Photos',
+    addPhotos: 'Add photos',
+    photoHint: 'Add up to five photos at once. The first photo is the main photo.',
+    dropPhotos: 'or drop photos here',
+    photoOrderHint: 'Drag the handles or use the Left and Right arrow keys on a handle to reorder.',
+    reorderPhoto: 'Reorder image {n}',
+    photoMoved: 'Image {from} moved to position {to}.',
+    requiredFields: 'Complete the required fields to save your memory.',
+    category: 'Wax seal category',
+    rose: 'Rose',
+    compass: 'Compass',
+    voiceRecording: 'Voice recording',
+    voiceHint: 'Optional. Record up to 3 minutes.',
+    voiceStart: 'Record voice',
+    voiceStop: 'Stop recording',
+    voiceAgain: 'Record again',
+    voiceRemove: 'Remove recording',
+    voiceCancel: 'Cancel microphone request',
+    voiceRequest: 'Waiting for microphone access…',
+    voiceActive: 'Recording…',
+    voiceFinishing: 'Preparing your recording…',
+    voiceReady: 'Recording ready to play.',
+    voiceLimit: 'Recording stopped at the three-minute limit.',
+    voiceUnavailable: 'Open the book in a browser that allows microphone access to record.',
+    voicePermission: 'Allow microphone access in your browser to record.',
+    voiceError: 'The voice recording could not be completed. Try again.',
+    quill: 'Quill',
+    star: 'Star',
+    heart: 'Heart',
+    save: 'Seal and save',
+    untitled: 'Your memory title',
+    unsigned: 'Your name',
+    unwritten: 'Your inscription will appear here as you write.',
+    coverCount: '{n} saved memories',
+    photoCount: '{n} / {max} photos',
+    characterCount: '{n} / {max} characters',
+    image: 'Image {n}',
+    photoLabel: 'Photo {n}',
+    enlargePhoto: 'View full photo {n}',
+    mainPhoto: 'Make image {n} the main photo',
+    removePhoto: 'Remove image {n}',
+    fill: 'Enter your name, title and memory, then choose your role.',
+    pickBatch: 'Choose your batch year.',
+    pickClass: 'Choose your class.',
+    tooLong: 'Keep your memory to 400 characters or fewer.',
+    limitReached: 'The memory is limited to 400 characters.',
+    needPhoto: 'Add at least one photo.',
+    pickCategory: 'Choose a wax seal category.',
+    processing: 'Preparing your photos…',
+    photoError: 'One or more photos could not be opened.',
+    photoLimit: 'You can add up to five photos in total. Choose fewer photos or remove one to make room.',
+    storageError:
+      'The book could not save this entry on this device. Free some browser storage, use fewer photos, or record a shorter clip.',
+    mute: 'Mute page sounds',
+    unmute: 'Unmute page sounds',
+    closeDialog: 'Close',
+    folio: 'Folio {n}',
+    byBatch: 'Batch {n}',
+  },
+  bn: {
+    title: 'স্মরণিকা গ্রন্থ',
+    subtitle: 'The Grand Souvenir Book',
+    language: 'বইয়ের ভাষা',
+    open: 'বই খুলুন',
+    unlock: 'তালা খুলে বইটি খুলুন',
+    backCover: 'প্রচ্ছদ',
+    close: 'প্রচ্ছদে ফিরুন',
+    bookNav: 'বইয়ের বিভাগ',
+    write: 'স্মৃতি লিখুন',
+    read: 'বই পড়ুন',
+    previous: 'আগের পৃষ্ঠা',
+    next: 'পরের পৃষ্ঠা',
+    indexShort: 'সূচি',
+    index: 'স্মৃতির সূচি',
+    leaves: 'স্মৃতিলিপি',
+    sampleOpen: '২০টি নমুনা স্মৃতি দেখুন',
+    sampleEdition: 'নমুনা সংস্করণ',
+    sampleCount: 'চার পাতায় ২০টি কাল্পনিক স্মৃতি',
+    reservedNote: 'নতুন স্মৃতি যোগ হলে এখানে দেখা যাবে।',
+    indexKicker: 'স্মরণিকার সূচিপত্র',
+    entryKicker: 'স্মরণিকা গ্রন্থ',
+    none: 'বইটি প্রথম স্মৃতির অপেক্ষায় আছে।',
+    preview: 'লেখার পূর্বরূপ',
+    author: 'আপনার নাম',
+    role: 'আপনার পরিচয়',
+    choose: 'বেছে নিন',
+    teacher: 'শিক্ষক',
+    former: 'প্রাক্তন শিক্ষার্থী',
+    current: 'বর্তমান শিক্ষার্থী',
+    batch: 'ব্যাচের বছর',
+    classLabel: 'শ্রেণি',
+    className: 'শ্রেণি {n}',
+    hsc1: 'এইচএসসি ১ম বর্ষ',
+    hsc2: 'এইচএসসি ২য় বর্ষ',
+    memoryTitle: 'স্মৃতির শিরোনাম',
+    memory: 'আপনার স্মৃতি',
+    photos: 'ছবি',
+    addPhotos: 'ছবি যোগ করুন',
+    photoHint: 'একবারে সর্বোচ্চ পাঁচটি ছবি যোগ করুন। প্রথম ছবিটি প্রধান ছবি।',
+    dropPhotos: 'অথবা এখানে ছবি টেনে আনুন',
+    photoOrderHint: 'ক্রম বদলাতে হ্যান্ডেল টানুন অথবা হ্যান্ডেলে বাম ও ডান তীরের বোতাম ব্যবহার করুন।',
+    reorderPhoto: 'ছবি {n}-এর ক্রম বদলান',
+    photoMoved: 'ছবি {from} এখন {to} নম্বর স্থানে।',
+    requiredFields: 'স্মৃতি সংরক্ষণ করতে প্রয়োজনীয় তথ্য পূরণ করুন।',
+    category: 'মোমের সিলের বিভাগ',
+    rose: 'গোলাপ',
+    compass: 'কম্পাস',
+    voiceRecording: 'ভয়েস রেকর্ডিং',
+    voiceHint: 'ঐচ্ছিক। সর্বোচ্চ ৩ মিনিট রেকর্ড করুন।',
+    voiceStart: 'রেকর্ড করুন',
+    voiceStop: 'রেকর্ডিং থামান',
+    voiceAgain: 'আবার রেকর্ড করুন',
+    voiceRemove: 'রেকর্ডিং সরান',
+    voiceCancel: 'মাইক্রোফোনের অনুরোধ বাতিল করুন',
+    voiceRequest: 'মাইক্রোফোন ব্যবহারের অনুমতির অপেক্ষায়…',
+    voiceActive: 'রেকর্ড হচ্ছে…',
+    voiceFinishing: 'রেকর্ডিং প্রস্তুত হচ্ছে…',
+    voiceReady: 'রেকর্ডিংটি এখন শুনতে পারবেন।',
+    voiceLimit: 'তিন মিনিটের সীমায় রেকর্ডিং থেমে গেছে।',
+    voiceUnavailable: 'রেকর্ড করতে মাইক্রোফোন ব্যবহারের অনুমতি দেয় এমন ব্রাউজারে বইটি খুলুন।',
+    voicePermission: 'রেকর্ড করতে ব্রাউজারে মাইক্রোফোন ব্যবহারের অনুমতি দিন।',
+    voiceError: 'ভয়েস রেকর্ডিং সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
+    quill: 'পালকের কলম',
+    star: 'তারা',
+    heart: 'হৃদয়',
+    save: 'সিল দিয়ে সংরক্ষণ করুন',
+    untitled: 'স্মৃতির শিরোনাম',
+    unsigned: 'আপনার নাম',
+    unwritten: 'লিখতে শুরু করলে আপনার স্মৃতি এখানে দেখা যাবে।',
+    coverCount: '{n}টি স্মৃতি সংরক্ষিত',
+    photoCount: '{max}টির মধ্যে {n}টি ছবি',
+    characterCount: '{max}টির মধ্যে {n}টি অক্ষর',
+    image: 'ছবি {n}',
+    photoLabel: 'ছবি {n}',
+    enlargePhoto: 'ছবি {n} বড় করে দেখুন',
+    mainPhoto: 'ছবি {n} প্রধান করুন',
+    removePhoto: 'ছবি {n} সরান',
+    fill: 'নাম, শিরোনাম ও স্মৃতি লিখুন এবং আপনার পরিচয় বেছে নিন।',
+    pickBatch: 'আপনার ব্যাচের বছর বেছে নিন।',
+    pickClass: 'আপনার শ্রেণি বেছে নিন।',
+    tooLong: 'স্মৃতিটি ৪০০ অক্ষরের মধ্যে রাখুন।',
+    limitReached: 'স্মৃতির জন্য সর্বোচ্চ ৪০০ অক্ষর রাখা যাবে।',
+    needPhoto: 'অন্তত একটি ছবি যোগ করুন।',
+    pickCategory: 'মোমের সিলের একটি বিভাগ বেছে নিন।',
+    processing: 'ছবি প্রস্তুত করা হচ্ছে…',
+    photoError: 'এক বা একাধিক ছবি খোলা যায়নি।',
+    photoLimit: 'মোট পাঁচটি পর্যন্ত ছবি যোগ করা যায়। কম ছবি বেছে নিন বা জায়গা করতে একটি ছবি সরান।',
+    storageError:
+      'এই ডিভাইসে স্মৃতিটি সংরক্ষণ করা যায়নি। ব্রাউজারে জায়গা খালি করুন, ছবি কমান অথবা ছোট রেকর্ডিং দিন।',
+    mute: 'পাতা ওল্টানোর শব্দ বন্ধ করুন',
+    unmute: 'পাতা ওল্টানোর শব্দ চালু করুন',
+    closeDialog: 'বন্ধ করুন',
+    folio: 'পৃষ্ঠা {n}',
+    byBatch: 'ব্যাচ {n}',
+  },
+};
+
+const LEGACY_SEALS: Record<string, string> = {
+  rose: '❀',
+  compass: '✥',
+  quill: '❧',
+  star: '✦',
+  heart: '♥',
+};
+
+const CATEGORIES = new Map<string, { bn: string; en: string; seal: number }>(
+  (
+    [
+      ['golden-memories', { bn: 'স্কুলের সোনালি স্মৃতি', en: 'Golden School Memories' }],
+      ['personal-experience', { bn: 'ব্যক্তিগত অভিজ্ঞতা', en: 'Personal Experiences' }],
+      ['teachers', { bn: 'শিক্ষকদের কথা', en: 'About Teachers' }],
+      ['students', { bn: 'শিক্ষার্থীদের কথা', en: 'About Students' }],
+      ['friendship', { bn: 'বন্ধুত্ব ও আড্ডার গল্প', en: 'Friendship and Conversations' }],
+      ['classroom-mischief', { bn: 'ক্লাসরুম ও দুষ্টুমি', en: 'Classroom Mischief' }],
+      ['funny-events', { bn: 'মজার ও অদ্ভুত ঘটনা', en: 'Funny and Unusual Events' }],
+      ['farewell', { bn: 'বিদায় বেলার অনুভূতি', en: 'Farewell Reflections' }],
+    ] as const
+  ).map(([key, labels], index) => [key, { ...labels, seal: index + 1 }])
+);
+
+const STORAGE = {
+  entries: 'souvenir-book.entries.v1',
+  sound: 'souvenir-book.sound',
+};
+
+const MAX_PHOTOS = 5;
+const MAX_CHARACTERS = 400;
+const MAX_VOICE_SECONDS = 180;
+const MIN_FOLIOS = 10;
+const PAPER_SAMPLE_RATE = 24000;
+
+type PaperGrainTexture = 'tap' | 'scratch' | 'friction';
+type PaperGrain = [start: number, duration: number, amount: number, texture: PaperGrainTexture];
+type PaperSoundEffect = 'turn' | 'settle' | 'quick' | 'cover';
+
+const PAPER_SOUNDS: Record<PaperSoundEffect, { duration: number; peak: number; grains: PaperGrain[] }> = {
+  turn: {
+    duration: 0.62,
+    peak: 0.54,
+    grains: [
+      [0.012, 0.075, 0.52, 'scratch'],
+      [0.054, 0.17, 0.46, 'friction'],
+      [0.123, 0.035, 0.3, 'scratch'],
+      [0.168, 0.28, 0.67, 'friction'],
+      [0.245, 0.055, 0.34, 'scratch'],
+      [0.335, 0.062, 0.42, 'scratch'],
+      [0.403, 0.189, 0.39, 'friction'],
+      [0.493, 0.038, 0.26, 'scratch'],
+    ],
+  },
+  settle: {
+    duration: 0.16,
+    peak: 0.45,
+    grains: [
+      [0, 0.082, 0.55, 'tap'],
+      [0.006, 0.048, 0.3, 'scratch'],
+      [0.04, 0.089, 0.26, 'friction'],
+    ],
+  },
+  quick: {
+    duration: 0.3,
+    peak: 0.46,
+    grains: [
+      [0.01, 0.062, 0.38, 'scratch'],
+      [0.047, 0.158, 0.57, 'friction'],
+      [0.109, 0.053, 0.34, 'scratch'],
+      [0.197, 0.077, 0.38, 'tap'],
+    ],
+  },
+  cover: {
+    duration: 0.83,
+    peak: 0.51,
+    grains: [
+      [0.015, 0.105, 0.35, 'tap'],
+      [0.05, 0.135, 0.33, 'friction'],
+      [0.234, 0.27, 0.55, 'friction'],
+      [0.416, 0.09, 0.23, 'scratch'],
+      [0.52, 0.202, 0.39, 'friction'],
+      [0.704, 0.101, 0.44, 'tap'],
+    ],
+  },
+};
+
+let vendorLoadPromise: Promise<any> | null = null;
+
+function loadScript(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(`script[data-souvenir-vendor="${src}"]`);
+    if (existing?.dataset.loaded === 'true') {
+      resolve();
+      return;
+    }
+    const script = existing || document.createElement('script');
+    script.src = src;
+    script.async = false;
+    script.dataset.souvenirVendor = src;
+    script.addEventListener(
+      'load',
+      () => {
+        script.dataset.loaded = 'true';
+        resolve();
+      },
+      { once: true }
+    );
+    script.addEventListener('error', () => reject(new Error(`Failed to load ${src}`)), { once: true });
+    if (!existing) document.head.appendChild(script);
+  });
+}
+
+export async function ensureTurnJs(): Promise<any> {
+  const win = window as unknown as { jQuery?: any };
+  if (win.jQuery?.fn?.turn) return win.jQuery;
+  if (!vendorLoadPromise) {
+    vendorLoadPromise = (async () => {
+      if (!win.jQuery) {
+        await loadScript('/assets/souvenir/vendor/jquery.min.js');
+      }
+      if (!win.jQuery?.fn?.turn) {
+        await loadScript('/assets/souvenir/vendor/turn.js');
+      }
+      if (!win.jQuery?.fn?.turn) {
+        throw new Error('Turn.js failed to attach to jQuery');
+      }
+      return win.jQuery;
+    })().catch((error) => {
+      vendorLoadPromise = null;
+      throw error;
+    });
+  }
+  return vendorLoadPromise;
+}
+
+export function initSouvenirBook(
+  root: HTMLElement,
+  initialLanguage: BookLanguage
+): SouvenirBookController {
+  const abortController = new AbortController();
+  const { signal } = abortController;
+
+  const qs = <T extends HTMLElement = HTMLElement>(id: string): T => {
+    const node = root.querySelector<T>(`[data-sb-id="${id}"]`);
+    if (!node) throw new Error(`Missing souvenir node: ${id}`);
+    return node;
+  };
+
+  const cover = qs('cover');
+  const interior = qs('interior');
+  const reader = qs('reader');
+  const writer = qs('writer');
+  const stage = qs('reader-stage');
+  const measure = qs('page-measurer');
+  const form = qs<HTMLFormElement>('memory-form');
+  const photoInput = qs<HTMLInputElement>('photo-input');
+  const photoSlots = qs('photo-slots');
+  const dialog = qs<HTMLDialogElement>('entry-dialog');
+  const sampleIndex = qs<HTMLDialogElement>('sample-index-dialog');
+  const pageFlipAudio = qs<HTMLAudioElement>('page-flip-audio');
+  const coverOpenAudio = qs<HTMLAudioElement>('cover-open-audio');
+  const saveMemory = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  const voiceButton = qs<HTMLButtonElement>('voice-record');
+  const voicePreview = qs<HTMLAudioElement>('voice-preview');
+
+  const supportsVoice =
+    typeof window.MediaRecorder === 'function' && Boolean(navigator.mediaDevices?.getUserMedia);
+
+  const fields = {
+    author: form.elements.namedItem('author') as HTMLInputElement,
+    role: form.elements.namedItem('role') as HTMLSelectElement,
+    batch: form.elements.namedItem('batch') as HTMLSelectElement,
+    classYear: form.elements.namedItem('classYear') as HTMLSelectElement,
+    title: form.elements.namedItem('title') as HTMLInputElement,
+    memory: form.elements.namedItem('memory') as HTMLTextAreaElement,
+  };
+
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const classValues = [...Array.from({ length: 10 }, (_, index) => String(index + 1)), 'hsc1', 'hsc2'];
+
+  const IntlAny = Intl as unknown as {
+    Segmenter?: new (
+      locale: string,
+      options: { granularity: 'grapheme' }
+    ) => { segment: (input: string) => Iterable<{ segment: string }> };
+  };
+  const characterSegmenter =
+    typeof IntlAny.Segmenter === 'function'
+      ? new IntlAny.Segmenter('bn', { granularity: 'grapheme' })
+      : null;
+
+  let language: BookLanguage = initialLanguage;
+  let sound = getStored(STORAGE.sound) !== 'off';
+  let audioCtx: AudioContext | undefined;
+  let audioResume: Promise<void> | null | undefined;
+  let soundRevision = 0;
+  const paperBuffers = new Map<PaperSoundEffect, AudioBuffer>();
+  const activePaperSounds = new Set<AudioBufferSourceNode>();
+  let entries: SouvenirEntry[] = restoreEntries();
+  let photos: string[] = [];
+  let photoBusy = false;
+  let voiceDraft: SouvenirVoice | null = null;
+  let voiceCapture: VoiceCaptureState | null = null;
+  let voiceStatus = '';
+  let photoDrag: PhotoDragState | null = null;
+  let statusKey = '';
+  let mode: 'cover' | 'reader' | 'writer' = 'cover';
+  let isSample = false;
+  let liveFolio = 1;
+  let opening = false;
+  let currentFolio = 1;
+  let engine: any = null;
+  let pages: PageModel[] = [];
+  let entryFolios = new Map<string, number>();
+  let desktop = false;
+  let layoutSize = '';
+  let turning = false;
+  let navigationTimer: number | undefined;
+  let coverTimer: number | undefined;
+  let destroyed = false;
+  let resizeObserver: ResizeObserver | undefined;
+
+  function getStored(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function setPreference(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* Preference still persists for session. */
+    }
+  }
+
+  function restoreEntries(): SouvenirEntry[] {
+    try {
+      const saved = JSON.parse(getStored(STORAGE.entries) || '[]');
+      if (!Array.isArray(saved)) return [];
+      return saved.filter(
+        (entry: any): entry is SouvenirEntry =>
+          entry &&
+          typeof entry.id === 'string' &&
+          (['title', 'author', 'memory'] as const).every((key) => typeof entry[key] === 'string') &&
+          Array.isArray(entry.photos) &&
+          entry.photos.length > 0 &&
+          entry.photos.every(
+            (photo: unknown) =>
+              typeof photo === 'string' && /^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(photo)
+          )
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  function t(key: string, values: Record<string, string | number> = {}): string {
+    const raw = I18N[language][key] ?? key;
+    return raw.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ''));
+  }
+
+  function toBengaliDigits(value: string | number): string {
+    return String(value).replace(/\d/g, (digit) => '০১২৩৪৫৬৭৮৯'[Number(digit)]);
+  }
+
+  function num(value: string | number): string {
+    return language === 'bn' ? toBengaliDigits(value) : String(value);
+  }
+
+  function toRoman(value: number): string {
+    let remaining = value;
+    let label = '';
+    const pairs: [number, string][] = [
+      [1000, 'M'],
+      [900, 'CM'],
+      [500, 'D'],
+      [400, 'CD'],
+      [100, 'C'],
+      [90, 'XC'],
+      [50, 'L'],
+      [40, 'XL'],
+      [10, 'X'],
+      [9, 'IX'],
+      [5, 'V'],
+      [4, 'IV'],
+      [1, 'I'],
+    ];
+    for (const [amount, symbol] of pairs) {
+      label += symbol.repeat(Math.floor(remaining / amount));
+      remaining %= amount;
+    }
+    return label;
+  }
+
+  function element<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    className?: string,
+    text?: string
+  ): HTMLElementTagNameMap[K] {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function createButton(className: string, text?: string, label?: string): HTMLButtonElement {
+    const node = element('button', className, text);
+    node.type = 'button';
+    if (label) node.setAttribute('aria-label', label);
+    return node;
+  }
+
+  function classText(value: string): string {
+    return value.startsWith('hsc') ? t(value) : t('className', { n: num(value) });
+  }
+
+  function byline(entry: Pick<SouvenirEntry, 'author' | 'role' | 'batch' | 'classYear'>): string {
+    let detail = '';
+    if (entry.role === 'former' && entry.batch) detail = t('byBatch', { n: num(entry.batch) });
+    if (entry.role === 'current' && entry.classYear && classValues.includes(entry.classYear)) {
+      detail = classText(entry.classYear);
+    }
+    return [entry.author, detail || (entry.role === 'teacher' ? t('teacher') : '')]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  function renderLanguage(): void {
+    root.dataset.bookLang = language;
+    root.querySelectorAll<HTMLElement>('[data-t]').forEach((node) => {
+      const key = node.dataset.t;
+      if (key) node.textContent = t(key);
+    });
+    root.querySelectorAll<HTMLElement>('[data-label]').forEach((node) => {
+      const key = node.dataset.label;
+      if (key) node.setAttribute('aria-label', t(key));
+    });
+    root.querySelectorAll<HTMLElement>('[data-language]').forEach((node) => {
+      node.setAttribute('aria-pressed', String(node.dataset.language === language));
+    });
+    const batch = fields.batch.value;
+    const classYear = fields.classYear.value;
+    const years = Array.from({ length: 65 }, (_, index) => 1962 + index);
+    fields.batch.replaceChildren(
+      new Option(t('choose'), ''),
+      ...years.map((year) => new Option(num(year), String(year)))
+    );
+    fields.classYear.replaceChildren(
+      new Option(t('choose'), ''),
+      ...classValues.map((value) => new Option(classText(value), value))
+    );
+    fields.batch.value = batch;
+    fields.classYear.value = classYear;
+
+    const categoryField = form.elements.namedItem('category') as RadioNodeList | null;
+    const selected = categoryField?.value;
+    const choices = Array.from(CATEGORIES, ([value, category]) => {
+      const label = element('label', 'seal-choice');
+      const input = element('input');
+      Object.assign(input, {
+        type: 'radio',
+        name: 'category',
+        value,
+        required: true,
+        checked: value === selected,
+      });
+      const stamp = element('span', 'wax-seal', num(category.seal));
+      stamp.setAttribute('aria-hidden', 'true');
+      label.append(input, stamp, element('span', 'seal-label', category[language]));
+      return label;
+    });
+    qs('seal-options').replaceChildren(...choices);
+    renderCounter();
+    updateSoundButton();
+    updateForm();
+    renderVoiceControls();
+    renderPhotos();
+    renderStatus();
+  }
+
+  function renderCounter(): void {
+    qs('cover-entry-count').textContent = t('coverCount', { n: num(entries.length) });
+  }
+
+  function updateSoundButton(): void {
+    const toggle = qs('sound');
+    const label = t(sound ? 'mute' : 'unmute');
+    toggle.setAttribute('aria-label', label);
+    toggle.setAttribute('aria-pressed', String(sound));
+    toggle.title = label;
+  }
+
+  function unlockAudio(): Promise<void> | undefined {
+    if (!sound) return;
+    const AudioCtor =
+      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) return;
+    try {
+      audioCtx ??= new AudioCtor();
+      if (audioCtx.state !== 'running' && !audioResume) {
+        audioResume = audioCtx
+          .resume()
+          .catch(() => undefined)
+          .finally(() => {
+            audioResume = null;
+          });
+      }
+      return audioResume ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function addPaperGrain(
+    values: Float32Array,
+    start: number,
+    duration: number,
+    amount: number,
+    texture: PaperGrainTexture
+  ): void {
+    const first = Math.round(start * PAPER_SAMPLE_RATE);
+    const length = Math.min(values.length - first, Math.round(duration * PAPER_SAMPLE_RATE));
+    const attack = Math.min(length / 4, PAPER_SAMPLE_RATE * 0.004);
+    let bass = 0;
+    let body = 0;
+    let air = 0;
+    for (let index = 0; index < length; index++) {
+      const noise = 2 * Math.random() - 1;
+      bass += 0.04 * (noise - bass);
+      body += 0.27 * (noise - body);
+      air += 0.73 * (noise - air);
+      const paper = body - bass;
+      const edges = air - body;
+      const progress = index / length;
+      const swell =
+        texture === 'friction'
+          ? Math.sin(Math.PI * progress) ** 1.25
+          : Math.min(1, index / attack) * (1 - progress) ** 3;
+      const colour =
+        texture === 'tap'
+          ? 2.6 * bass + 0.5 * paper
+          : texture === 'scratch'
+            ? 0.37 * paper + 0.85 * edges
+            : 0.89 * paper + 0.42 * edges;
+      values[first + index] += amount * swell * colour;
+    }
+  }
+
+  function paperBuffer(effect: PaperSoundEffect): AudioBuffer {
+    const cached = paperBuffers.get(effect);
+    if (cached) return cached;
+    const { duration, peak, grains } = PAPER_SOUNDS[effect];
+    const buffer = audioCtx!.createBuffer(1, Math.round(PAPER_SAMPLE_RATE * duration), PAPER_SAMPLE_RATE);
+    const values = buffer.getChannelData(0);
+    for (const grain of grains) addPaperGrain(values, ...grain);
+    const loudest = values.reduce((maximum, value) => Math.max(maximum, Math.abs(value)), 0);
+    if (loudest > 0) {
+      const gain = peak / loudest;
+      for (let index = 0; index < values.length; index++) values[index] *= gain;
+    }
+    paperBuffers.set(effect, buffer);
+    return buffer;
+  }
+
+  function startPaperSound(effect: PaperSoundEffect, direction: number): void {
+    if (!audioCtx || audioCtx.state === 'closed') return;
+    const source = audioCtx.createBufferSource();
+    const volume = audioCtx.createGain();
+    source.buffer = paperBuffer(effect);
+    source.playbackRate.value = 0.96 + Math.random() * 0.08;
+    volume.gain.value = 0.4 + Math.random() * 0.04;
+    source.connect(volume);
+    if (direction && audioCtx.createStereoPanner) {
+      const pan = audioCtx.createStereoPanner();
+      const start = direction * (effect === 'settle' ? -0.15 : 0.19);
+      pan.pan.setValueAtTime(start, audioCtx.currentTime);
+      pan.pan.linearRampToValueAtTime(-direction * 0.15, audioCtx.currentTime + PAPER_SOUNDS[effect].duration);
+      volume.connect(pan).connect(audioCtx.destination);
+    } else {
+      volume.connect(audioCtx.destination);
+    }
+    activePaperSounds.add(source);
+    source.onended = () => activePaperSounds.delete(source);
+    source.start();
+  }
+
+  function playPaperSound(effect: PaperSoundEffect, direction = 0): void {
+    if (!sound || destroyed) return;
+    const resume = unlockAudio();
+    if (audioCtx?.state === 'running') {
+      startPaperSound(effect, direction);
+    } else if (resume) {
+      const revision = soundRevision;
+      const requestedAt = performance.now();
+      resume.then(() => {
+        if (
+          !destroyed &&
+          sound &&
+          audioCtx?.state === 'running' &&
+          revision === soundRevision &&
+          performance.now() - requestedAt < 300
+        ) {
+          startPaperSound(effect, direction);
+        }
+      });
+    }
+  }
+
+  function stopPaperSounds(): void {
+    soundRevision++;
+    for (const recording of [pageFlipAudio, coverOpenAudio]) {
+      recording.pause();
+      recording.currentTime = 0;
+    }
+    for (const source of activePaperSounds) {
+      try {
+        source.stop();
+      } catch {
+        /* Already stopped. */
+      }
+    }
+    activePaperSounds.clear();
+  }
+
+  function playBookRecording(
+    recording: HTMLAudioElement,
+    options: { offset?: number; rate: number; fallback: PaperSoundEffect; direction?: number }
+  ): void {
+    if (!sound || destroyed) return;
+    const { offset = 0, rate, fallback, direction = 0 } = options;
+    unlockAudio();
+    stopPaperSounds();
+    const revision = soundRevision;
+    recording.currentTime = offset;
+    recording.playbackRate = rate;
+    recording.play().catch((error) => {
+      if (!destroyed && sound && revision === soundRevision && error?.name !== 'AbortError') {
+        playPaperSound(fallback, direction);
+      }
+    });
+  }
+
+  function renderStatus(): void {
+    qs('form-status').textContent = statusKey ? t(statusKey) : '';
+  }
+
+  function setStatus(key: string): void {
+    statusKey = key;
+    renderStatus();
+  }
+
+  function memoryCharacters(value: string): string[] {
+    if (!characterSegmenter) return Array.from(value);
+    return Array.from(characterSegmenter.segment(value), (part) => part.segment);
+  }
+
+  function constrainMemory(): boolean {
+    const characters = memoryCharacters(fields.memory.value);
+    if (characters.length <= MAX_CHARACTERS) return false;
+    const end = characters.slice(0, MAX_CHARACTERS).join('').length;
+    fields.memory.setRangeText('', end, fields.memory.value.length, 'preserve');
+    return true;
+  }
+
+  function fitMemoryInsertion(event: Event, incoming?: string): void {
+    if (!event.cancelable || !incoming) return;
+    const memory = fields.memory;
+    const { value } = memory;
+    const selectionStart = memory.selectionStart ?? value.length;
+    const selectionEnd = memory.selectionEnd ?? value.length;
+    const before = value.slice(0, selectionStart);
+    const after = value.slice(selectionEnd);
+    if (memoryCharacters(before + incoming + after).length <= MAX_CHARACTERS) return;
+    event.preventDefault();
+    const room = Math.max(0, MAX_CHARACTERS - memoryCharacters(before + after).length);
+    const allowed = memoryCharacters(incoming).slice(0, room);
+    while (allowed.length && memoryCharacters(before + allowed.join('') + after).length > MAX_CHARACTERS) {
+      allowed.pop();
+    }
+    if (allowed.length) memory.setRangeText(allowed.join(''), selectionStart, selectionEnd, 'end');
+    if (!photoBusy) setStatus('limitReached');
+    updateForm();
+  }
+
+  function categoryStamp(value?: string): HTMLElement | null {
+    const retiredCategory =
+      value === 'favorite-teachers' ? { bn: 'প্রিয় শিক্ষকদের কথা', en: 'Favorite Teachers', seal: 0 } : null;
+    const category = (value ? CATEGORIES.get(value) : null) || retiredCategory;
+    if (!category) return null;
+    const stamp = element('span', 'wax-seal preview-seal', category.seal ? num(category.seal) : '✦');
+    stamp.setAttribute('aria-hidden', 'true');
+    const label = element('div', 'category-stamp');
+    label.append(stamp, element('span', '', category[language]));
+    return label;
+  }
+
+  function renderPreview(): void {
+    const preview = qs('inscription-preview');
+    const values = {
+      author: fields.author.value.trim(),
+      role: fields.role.value.trim() as 'teacher' | 'former' | 'current',
+      batch: fields.batch.value.trim(),
+      classYear: fields.classYear.value.trim(),
+      title: fields.title.value.trim(),
+      memory: fields.memory.value.trim(),
+    };
+    preview.replaceChildren(
+      element('h3', 'preview-title', values.title || t('untitled')),
+      element('p', 'preview-byline', byline(values) || t('unsigned'))
+    );
+    if (photos[0]) {
+      const image = element('img', 'preview-image');
+      image.src = photos[0];
+      image.alt = t('photoLabel', { n: num(1) });
+      preview.append(image);
+    }
+    preview.append(element('p', 'preview-memory', values.memory || t('unwritten')));
+    const categoryField = form.elements.namedItem('category') as RadioNodeList | null;
+    const category = categoryStamp(categoryField?.value);
+    if (category) preview.append(category);
+  }
+
+  function updateForm(): void {
+    const former = fields.role.value === 'former';
+    const current = fields.role.value === 'current';
+    qs('batch-field').hidden = !former;
+    qs('class-field').hidden = !current;
+    fields.batch.required = former;
+    fields.classYear.required = current;
+    fields.batch.disabled = !former;
+    fields.classYear.disabled = !current;
+    const count = memoryCharacters(fields.memory.value).length;
+    const countNode = qs('character-count');
+    countNode.textContent = t('characterCount', { n: num(count), max: num(MAX_CHARACTERS) });
+    countNode.classList.toggle('over-limit', count > MAX_CHARACTERS);
+    renderPreview();
+  }
+
+  function updateSaveButton(): void {
+    saveMemory.disabled = photoBusy || Boolean(voiceCapture);
+  }
+
+  function isVoiceRecording(voice?: SouvenirVoice | null): voice is SouvenirVoice {
+    return Boolean(
+      voice &&
+        Number.isFinite(voice.duration) &&
+        voice.duration > 0 &&
+        voice.duration <= MAX_VOICE_SECONDS &&
+        typeof voice.src === 'string' &&
+        /^data:audio\/(?:webm|ogg|mp4|aac|mpeg|wav|opus|x-m4a);base64,[a-z0-9+/=]+$/i.test(voice.src)
+    );
+  }
+
+  function updateVoiceTimer(): void {
+    const timestamp = (seconds: number) =>
+      `${num(Math.floor(seconds / 60))}:${num(String(seconds % 60).padStart(2, '0'))}`;
+    const elapsed =
+      voiceCapture?.phase === 'recording' && voiceCapture.startedAt !== undefined
+        ? (performance.now() - voiceCapture.startedAt) / 1000
+        : (voiceCapture?.elapsed ?? voiceDraft?.duration ?? 0);
+    const seconds = Math.min(MAX_VOICE_SECONDS, Math.floor(elapsed));
+    qs('voice-timer').textContent = `${timestamp(seconds)} / ${timestamp(MAX_VOICE_SECONDS)}`;
+  }
+
+  function renderVoiceControls(): void {
+    const phase = voiceCapture?.phase;
+    const isRecording = phase === 'recording';
+    const showPlayer = Boolean(voiceDraft && !phase);
+    let label = voiceDraft ? 'voiceAgain' : 'voiceStart';
+    if (isRecording) label = 'voiceStop';
+    if (phase === 'requesting') label = 'voiceCancel';
+    voiceButton.textContent = t(label);
+    voiceButton.disabled = !supportsVoice || phase === 'finishing';
+    voiceButton.setAttribute('aria-pressed', String(isRecording));
+    qs('voice-remove').hidden = !showPlayer;
+    if (showPlayer && voiceDraft && voicePreview.getAttribute('src') !== voiceDraft.src) {
+      voicePreview.src = voiceDraft.src;
+    }
+    if (!showPlayer && !voicePreview.hidden) voicePreview.pause();
+    if (!voiceDraft) voicePreview.removeAttribute('src');
+    voicePreview.hidden = !showPlayer;
+    const status = supportsVoice ? voiceStatus : 'voiceUnavailable';
+    qs('voice-status').textContent = status ? t(status) : '';
+    updateSaveButton();
+    updateVoiceTimer();
+  }
+
+  function releaseMicrophone(capture: VoiceCaptureState): void {
+    window.clearInterval(capture.ticker);
+    window.clearTimeout(capture.deadline);
+    capture.stream?.getTracks().forEach((track) => track.stop());
+  }
+
+  function endVoiceCapture(capture: VoiceCaptureState, status: string): void {
+    if (voiceCapture !== capture) return;
+    voiceCapture = null;
+    voiceStatus = status;
+    releaseMicrophone(capture);
+    if (!destroyed) renderVoiceControls();
+  }
+
+  function voiceDataUrl(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const fileReader = new FileReader();
+      fileReader.addEventListener('load', () => resolve(String(fileReader.result || '')), { once: true });
+      fileReader.addEventListener('error', () => reject(fileReader.error), { once: true });
+      fileReader.readAsDataURL(blob);
+    });
+  }
+
+  async function finishVoiceRecording(capture: VoiceCaptureState): Promise<void> {
+    if (voiceCapture !== capture) return;
+    if (capture.phase === 'recording' && capture.startedAt !== undefined) {
+      capture.elapsed = Math.max(0.001, (performance.now() - capture.startedAt) / 1000);
+      capture.phase = 'finishing';
+      voiceStatus = 'voiceFinishing';
+      renderVoiceControls();
+    }
+    releaseMicrophone(capture);
+    capture.stream = null;
+    try {
+      const type = (capture.chunks[0]?.type || capture.recorder?.mimeType || 'audio/webm')
+        .split(';')[0]
+        .replace(/^video\//, 'audio/');
+      const blob = new Blob(capture.chunks, { type });
+      if (!blob.size) throw new Error('Empty voice recording');
+      const voice: SouvenirVoice = {
+        src: await voiceDataUrl(blob),
+        duration: Math.min(capture.elapsed || 1, MAX_VOICE_SECONDS),
+      };
+      if (voiceCapture !== capture) return;
+      if (!isVoiceRecording(voice)) throw new Error('Unsupported voice format');
+      voiceDraft = voice;
+      endVoiceCapture(capture, capture.limit ? 'voiceLimit' : 'voiceReady');
+    } catch {
+      endVoiceCapture(capture, 'voiceError');
+    }
+  }
+
+  function stopVoiceRecording(atLimit = false): void {
+    const capture = voiceCapture;
+    if (!capture || capture.phase === 'finishing') return;
+    if (capture.phase === 'requesting') {
+      endVoiceCapture(capture, '');
+      return;
+    }
+    const elapsed = capture.startedAt !== undefined ? (performance.now() - capture.startedAt) / 1000 : 0;
+    capture.limit = atLimit || elapsed >= MAX_VOICE_SECONDS;
+    capture.elapsed = capture.limit ? MAX_VOICE_SECONDS : Math.max(0.001, elapsed);
+    capture.phase = 'finishing';
+    voiceStatus = 'voiceFinishing';
+    window.clearInterval(capture.ticker);
+    window.clearTimeout(capture.deadline);
+    renderVoiceControls();
+    try {
+      if (capture.recorder && capture.recorder.state !== 'inactive') capture.recorder.stop();
+    } catch {
+      endVoiceCapture(capture, 'voiceError');
+    }
+  }
+
+  async function startVoiceRecording(): Promise<void> {
+    if (!supportsVoice || voiceCapture || mode !== 'writer') return;
+    const capture: VoiceCaptureState = { phase: 'requesting', chunks: [] };
+    voiceCapture = capture;
+    voiceStatus = 'voiceRequest';
+    renderVoiceControls();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+      capture.stream = stream;
+      if (voiceCapture !== capture || destroyed) {
+        releaseMicrophone(capture);
+        return;
+      }
+
+      const formats = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'];
+      const mimeType = formats.find((type) => MediaRecorder.isTypeSupported?.(type));
+      const options: MediaRecorderOptions = { audioBitsPerSecond: 24000 };
+      if (mimeType) options.mimeType = mimeType;
+      const recorder = new MediaRecorder(stream, options);
+      capture.recorder = recorder;
+      recorder.addEventListener('dataavailable', (event) => {
+        if (event.data.size) capture.chunks.push(event.data);
+      });
+      recorder.addEventListener('stop', () => finishVoiceRecording(capture), { once: true });
+      recorder.addEventListener('error', () => endVoiceCapture(capture, 'voiceError'), { once: true });
+      capture.startedAt = performance.now();
+      recorder.start();
+      capture.phase = 'recording';
+      capture.ticker = window.setInterval(updateVoiceTimer, 250);
+      capture.deadline = window.setTimeout(() => stopVoiceRecording(true), MAX_VOICE_SECONDS * 1000);
+      voiceStatus = 'voiceActive';
+      renderVoiceControls();
+    } catch (error: any) {
+      const blocked = ['NotAllowedError', 'SecurityError'].includes(error?.name);
+      endVoiceCapture(capture, blocked ? 'voicePermission' : 'voiceError');
+    }
+  }
+
+  function updatePhotoPicker(): void {
+    const remaining = MAX_PHOTOS - photos.length;
+    photoInput.disabled = photoBusy || remaining <= 0;
+    photoInput.multiple = remaining > 1;
+  }
+
+  function renderPhotos(): void {
+    endPhotoDrag();
+    updatePhotoPicker();
+    photoSlots.replaceChildren();
+    for (let index = 0; index < MAX_PHOTOS; index++) {
+      const slot = element('div', 'photo-slot');
+      slot.dataset.slot = String(index);
+      const values = { n: num(index + 1) };
+      const label = t('image', values);
+      if (photos[index]) {
+        const promote = createButton(
+          'slot-photo' + (index === 0 ? ' is-main' : ''),
+          '',
+          t('mainPhoto', values)
+        );
+        promote.setAttribute('aria-pressed', String(index === 0));
+        promote.dataset.promote = String(index);
+        const image = element('img');
+        image.src = photos[index];
+        image.alt = '';
+        promote.append(image, element('span', '', label));
+        const remove = createButton('slot-remove', '×', t('removePhoto', values));
+        remove.dataset.remove = String(index);
+        const grip = createButton('slot-grip', '⠿', t('reorderPhoto', values));
+        grip.dataset.dragPhoto = String(index);
+        grip.disabled = photos.length < 2;
+        grip.setAttribute('aria-describedby', 'souvenir-photo-order-hint');
+        grip.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight');
+        slot.append(promote, grip, remove);
+      } else {
+        slot.append(element('span', 'slot-empty', label));
+      }
+      photoSlots.append(slot);
+    }
+    qs('photo-count').textContent = t('photoCount', { n: num(photos.length), max: num(MAX_PHOTOS) });
+    qs('photo-order-hint').hidden = photos.length < 2;
+  }
+
+  function movePhoto(from: number, to: number): boolean {
+    if (from === to || from < 0 || from >= photos.length || to < 0 || to >= photos.length) return false;
+    const [photo] = photos.splice(from, 1);
+    photos.splice(to, 0, photo);
+    renderPhotos();
+    renderPreview();
+    qs('photo-order-status').textContent = t('photoMoved', { from: num(from + 1), to: num(to + 1) });
+    return true;
+  }
+
+  function photoDropSlot(x: number, y: number): HTMLElement | null {
+    const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('.photo-slot');
+    if (target?.parentElement === photoSlots) return target;
+    const bounds = photoSlots.getBoundingClientRect();
+    if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return null;
+    return Array.from(photoSlots.children).reduce<HTMLElement | null>((nearest, node) => {
+      const slot = node as HTMLElement;
+      const distance = (el: HTMLElement) => {
+        const { left, width } = el.getBoundingClientRect();
+        return Math.abs(x - left - width / 2);
+      };
+      return !nearest || distance(slot) < distance(nearest) ? slot : nearest;
+    }, null);
+  }
+
+  function endPhotoDrag(): void {
+    if (!photoDrag) return;
+    const { grip, pointerId, source, target, ghost } = photoDrag;
+    photoDrag = null;
+    source.classList.remove('is-dragging');
+    target?.classList.remove('is-drop-target');
+    ghost?.remove();
+    if (grip.hasPointerCapture(pointerId)) grip.releasePointerCapture(pointerId);
+  }
+
+  function initPhotoSorting(): void {
+    photoSlots.addEventListener(
+      'pointerdown',
+      (event) => {
+        const grip = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-drag-photo]');
+        if (!grip || grip.disabled || !event.isPrimary || event.button !== 0) return;
+        const from = Number(grip.dataset.dragPhoto);
+        photoDrag = {
+          grip,
+          from,
+          source: grip.parentElement as HTMLElement,
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        };
+        grip.setPointerCapture(event.pointerId);
+      },
+      { signal }
+    );
+    photoSlots.addEventListener(
+      'pointermove',
+      (event) => {
+        if (photoDrag?.pointerId !== event.pointerId) return;
+        if (!photoDrag.ghost) {
+          if (Math.hypot(event.clientX - photoDrag.x, event.clientY - photoDrag.y) < 5) return;
+          const ghost = element('img', 'photo-drag-ghost');
+          ghost.src = photos[photoDrag.from];
+          ghost.alt = '';
+          ghost.setAttribute('aria-hidden', 'true');
+          root.append(ghost);
+          photoDrag.ghost = ghost;
+          photoDrag.source.classList.add('is-dragging');
+        }
+        photoDrag.ghost.style.left = `${event.clientX}px`;
+        photoDrag.ghost.style.top = `${event.clientY}px`;
+        const target = photoDropSlot(event.clientX, event.clientY);
+        if (target === photoDrag.target) return;
+        photoDrag.target?.classList.remove('is-drop-target');
+        target?.classList.add('is-drop-target');
+        photoDrag.target = target;
+      },
+      { signal }
+    );
+    photoSlots.addEventListener(
+      'pointerup',
+      (event) => {
+        if (photoDrag?.pointerId !== event.pointerId) return;
+        const { from, ghost } = photoDrag;
+        const slot = ghost ? photoDropSlot(event.clientX, event.clientY) : null;
+        const to = slot ? Math.min(Number(slot.dataset.slot), photos.length - 1) : from;
+        endPhotoDrag();
+        if (movePhoto(from, to)) {
+          photoSlots.querySelector<HTMLElement>(`[data-drag-photo="${to}"]`)?.focus();
+        }
+      },
+      { signal }
+    );
+    const cancelDrag = (event: PointerEvent) => {
+      if (photoDrag?.pointerId === event.pointerId) endPhotoDrag();
+    };
+    photoSlots.addEventListener('pointercancel', cancelDrag, { signal });
+    photoSlots.addEventListener('lostpointercapture', cancelDrag, { signal });
+    photoSlots.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Escape' && photoDrag) {
+          event.preventDefault();
+          endPhotoDrag();
+          return;
+        }
+        const grip = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-drag-photo]');
+        if (!grip || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        const from = Number(grip.dataset.dragPhoto);
+        const to = from + (event.key === 'ArrowLeft' ? -1 : 1);
+        if (movePhoto(from, to)) {
+          photoSlots.querySelector<HTMLElement>(`[data-drag-photo="${to}"]`)?.focus();
+        }
+      },
+      { signal }
+    );
+  }
+
+  function compressPhoto(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (!file.type.startsWith('image/')) {
+        reject(new Error('Invalid image'));
+        return;
+      }
+      const source = URL.createObjectURL(file);
+      const image = new Image();
+      image.onerror = () => {
+        URL.revokeObjectURL(source);
+        reject(new Error('Unreadable image'));
+      };
+      image.onload = () => {
+        try {
+          const ratio = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+          const context = canvas.getContext('2d')!;
+          context.fillStyle = '#fff';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        } catch (error) {
+          reject(error);
+        } finally {
+          URL.revokeObjectURL(source);
+        }
+      };
+      image.src = source;
+    });
+  }
+
+  async function addPhotos(files: File[]): Promise<void> {
+    if (!files.length || photoBusy) return;
+    if (files.length > MAX_PHOTOS - photos.length) {
+      setStatus('photoLimit');
+      return;
+    }
+    photoBusy = true;
+    updatePhotoPicker();
+    updateSaveButton();
+    setStatus('processing');
+    try {
+      const results = await Promise.allSettled(files.map(compressPhoto));
+      for (const result of results) {
+        if (result.status === 'fulfilled') photos.push(result.value);
+      }
+      setStatus(results.some((result) => result.status === 'rejected') ? 'photoError' : '');
+      renderPhotos();
+      renderPreview();
+    } finally {
+      photoBusy = false;
+      updatePhotoPicker();
+      updateSaveButton();
+    }
+  }
+
+  function saveEntry(event: SubmitEvent): void {
+    event.preventDefault();
+    if (photoBusy || voiceCapture) return;
+    const data = {
+      author: fields.author.value.trim(),
+      role: fields.role.value.trim() as 'teacher' | 'former' | 'current',
+      batch: fields.batch.value.trim(),
+      classYear: fields.classYear.value.trim(),
+      title: fields.title.value.trim(),
+      memory: fields.memory.value.trim(),
+    };
+    if (!data.author || !data.title || !data.memory || !['teacher', 'former', 'current'].includes(data.role)) {
+      setStatus('fill');
+      Object.values(fields)
+        .find((field) => field.required && !field.value.trim())
+        ?.focus();
+      return;
+    }
+    if (data.role === 'former' && !data.batch) {
+      setStatus('pickBatch');
+      fields.batch.focus();
+      return;
+    }
+    if (data.role === 'current' && !data.classYear) {
+      setStatus('pickClass');
+      fields.classYear.focus();
+      return;
+    }
+    if (memoryCharacters(fields.memory.value).length > MAX_CHARACTERS) {
+      setStatus('tooLong');
+      fields.memory.focus();
+      return;
+    }
+    if (!photos.length) {
+      setStatus('needPhoto');
+      photoInput.focus();
+      return;
+    }
+    const category = (form.elements.namedItem('category') as RadioNodeList | null)?.value;
+    if (!category || !CATEGORIES.has(category)) {
+      setStatus('pickCategory');
+      qs('seal-options').querySelector<HTMLElement>('input')?.focus();
+      return;
+    }
+    const entry: SouvenirEntry = {
+      ...data,
+      batch: data.role === 'former' ? data.batch : '',
+      classYear: data.role === 'current' ? data.classYear : '',
+      id: globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2),
+      category,
+      photos: [...photos],
+    };
+    if (voiceDraft) entry.voice = voiceDraft;
+    const updated = [...entries, entry];
+    try {
+      localStorage.setItem(STORAGE.entries, JSON.stringify(updated));
+    } catch {
+      setStatus('storageError');
+      return;
+    }
+    entries = updated;
+    photos = [];
+    voiceDraft = null;
+    voiceStatus = '';
+    form.reset();
+    setStatus('');
+    renderCounter();
+    updateForm();
+    renderVoiceControls();
+    renderPhotos();
+    showMode('reader');
+    navigateTo(entryFolios.get(entry.id));
+    qs('reader-tab').focus();
+  }
+
+  function gallery(entry: SouvenirEntry, full = false, initialPhoto = 0): HTMLElement {
+    const wrapper = element('div', full ? 'dialog-gallery' : 'card-gallery');
+    if (!entry.photos.length) {
+      if (!full) wrapper.append(element('span', 'sample-photo-placeholder', '❧'));
+      return wrapper;
+    }
+    const image = element('img', full ? 'dialog-image' : 'card-photo');
+    let selected = initialPhoto;
+    const enlarge = full ? null : createButton('card-photo-button', '');
+    if (enlarge) {
+      enlarge.setAttribute('aria-haspopup', 'dialog');
+      enlarge.addEventListener('click', () => openEntry(entry, selected));
+      enlarge.append(image);
+    }
+    wrapper.append(enlarge || image);
+
+    function showPhoto(index: number): void {
+      selected = index;
+      const values = { n: num(index + 1) };
+      image.src = entry.photos[index];
+      image.alt = t('photoLabel', values);
+      enlarge?.setAttribute('aria-label', t('enlargePhoto', values));
+    }
+
+    showPhoto(selected);
+    if (entry.photos.length > 1) {
+      const tabs = element('div', 'image-tabs');
+      entry.photos.forEach((_, index) => {
+        const control = createButton('', t('image', { n: num(index + 1) }));
+        control.setAttribute('aria-pressed', String(index === selected));
+        control.addEventListener('click', () => {
+          showPhoto(index);
+          Array.from(tabs.children).forEach((tab) => tab.setAttribute('aria-pressed', String(tab === control)));
+        });
+        tabs.append(control);
+      });
+      wrapper.append(tabs);
+    }
+    return wrapper;
+  }
+
+  function openEntry(entry: SouvenirEntry, initialPhoto = 0): void {
+    const article = qs('entry-full');
+    const title = element('h2', '', entry.title);
+    title.id = 'souvenir-detail-title';
+    article.replaceChildren(
+      title,
+      element('p', 'preview-byline', byline(entry)),
+      gallery(entry, true, initialPhoto),
+      element('p', 'full-memory', entry.memory)
+    );
+    if (isVoiceRecording(entry.voice)) {
+      const section = element('div', 'entry-voice');
+      const label = element('h3', '', t('voiceRecording'));
+      const player = element('audio', 'voice-player');
+      player.controls = true;
+      player.preload = 'metadata';
+      player.src = entry.voice.src;
+      player.setAttribute('aria-label', t('voiceRecording'));
+      section.append(label, player);
+      article.append(section);
+    }
+    const category = categoryStamp(entry.category);
+    if (category) {
+      article.append(category);
+    } else if (entry.seal && Object.prototype.hasOwnProperty.call(LEGACY_SEALS, entry.seal)) {
+      const stamp = element('span', 'wax-seal preview-seal', LEGACY_SEALS[entry.seal]);
+      stamp.setAttribute('aria-label', t(entry.seal));
+      article.append(stamp);
+    }
+    dialog.setAttribute('aria-labelledby', title.id);
+    dialog.showModal();
+  }
+
+  function memoryCard(entry: SouvenirEntry, position: number): HTMLElement {
+    const card = element('article', 'memory-card' + (position % 2 ? ' reverse' : ''));
+    const info = element('div', 'card-info');
+    const title = createButton('memory-title', entry.title, entry.title);
+    title.title = entry.title;
+    title.addEventListener('click', () => openEntry(entry));
+    info.append(
+      title,
+      element('p', 'memory-byline', byline(entry)),
+      element('p', 'memory-excerpt', entry.memory.replace(/\s+/gu, ' '))
+    );
+    card.append(gallery(entry), info);
+    return card;
+  }
+
+  function indexRow(entry: SouvenirEntry): HTMLButtonElement {
+    const row = createButton('index-row', '');
+    const info = element('span');
+    info.append(element('span', 'index-title', entry.title), element('span', 'index-byline', byline(entry)));
+    row.append(info, element('span', 'index-page-num', toRoman(entryFolios.get(entry.id) || 1)));
+    row.addEventListener('click', () => navigateTo(entryFolios.get(entry.id)));
+    return row;
+  }
+
+  function pageInner(type: 'index' | 'memories', folio: number, sampleHeading?: string) {
+    const inner = element('div', 'page-inner');
+    const header = element('header', 'page-heading');
+    const kicker = sampleHeading ? 'leaves' : type === 'index' ? 'indexKicker' : 'entryKicker';
+    const heading = sampleHeading || t(type === 'index' ? 'index' : 'leaves');
+    header.append(element('p', 'section-kicker', t(kicker)), element('h2', '', heading));
+    const content = element('div', 'page-content');
+    const footer = element('footer', 'page-num', toRoman(folio));
+    footer.setAttribute('aria-label', t('folio', { n: num(folio) }));
+    inner.append(header, content, footer);
+    return { inner, content };
+  }
+
+  function measurePages(type: 'index' | 'memories', width: number, height: number): SouvenirEntry[][] {
+    const rowFactory = type === 'index' ? indexRow : memoryCard;
+    const { inner, content } = pageInner(type, 1);
+    measure.style.width = `${width}px`;
+    measure.style.height = `${height}px`;
+    measure.replaceChildren(inner);
+    const available = content.clientHeight || height - 100;
+    const groups: SouvenirEntry[][] = [[]];
+    for (const entry of entries) {
+      let group = groups[groups.length - 1];
+      content.append(rowFactory(entry, group.length));
+      const fallbackHeight = content.childElementCount * (type === 'index' ? 45 : 58);
+      if (group.length && (content.scrollHeight || fallbackHeight) > available) {
+        group = [];
+        groups.push(group);
+        content.replaceChildren(rowFactory(entry, 0));
+      }
+      group.push(entry);
+    }
+    measure.replaceChildren();
+    return groups;
+  }
+
+  function renderPage(model: PageModel, index: number): HTMLElement {
+    const page = element('section', 'folio-page parchment');
+    const { inner, content } = pageInner(model.type, index + 1, model.sampleHeading);
+    if (model.sampleHeading) {
+      page.classList.add('sample-page');
+    } else if (model.type === 'memories' && model.items.length) {
+      page.classList.add('live-memory-page');
+      content.style.setProperty('--memory-count', String(model.items.length));
+    }
+    for (const [position, entry] of model.items.entries()) {
+      content.append(model.type === 'index' ? indexRow(entry) : memoryCard(entry, position));
+    }
+    if (!model.items.length && (model.type === 'memories' || !desktop)) {
+      const empty = element('div', 'empty-note');
+      const start = createButton('button parchment-button', t('write'));
+      start.addEventListener('click', () => showMode('writer'));
+      empty.append(element('p', '', t(model.reserved ? 'reservedNote' : 'none')), start);
+      content.append(empty);
+    }
+    page.append(inner);
+    return page;
+  }
+
+  function buildLivePages(width: number, height: number): PageModel[] {
+    return [
+      ...measurePages('index', width, height).map((items) => ({ type: 'index' as const, items })),
+      ...measurePages('memories', width, height).map((items) => ({ type: 'memories' as const, items })),
+    ];
+  }
+
+  function showingSampleMemories(): boolean {
+    return isSample || entries.length === 0;
+  }
+
+  function buildSamplePages(): PageModel[] {
+    let index = 0;
+    const bengali = language === 'bn';
+    return BOOK_DEMO.chapters.map((chapter) => ({
+      type: 'memories',
+      sampleHeading: chapter[language],
+      items: chapter.memories.map(
+        ([category, role, year, titleBn, titleEn, authorBn, authorEn, memoryBn, memoryEn]) => {
+          const image = BOOK_DEMO.photos[index];
+          return {
+            id: `sample-${index++}`,
+            category,
+            role,
+            batch: role === 'former' ? year : '',
+            classYear: role === 'current' ? year : '',
+            title: bengali ? titleBn : titleEn,
+            author: bengali ? authorBn : authorEn,
+            memory: bengali ? memoryBn : memoryEn,
+            photos: image ? [image] : [],
+          };
+        }
+      ),
+    }));
+  }
+
+  function toPhysical(folio: number): number {
+    return folio + Number(desktop);
+  }
+
+  function syncReader(): void {
+    if (!engine || destroyed) return;
+    const current = Number(engine.turn('page'));
+    if (!Number.isFinite(current)) return;
+    currentFolio = Math.max(1, current - Number(desktop));
+    const visible = (engine.turn('view') as number[])
+      .map((page) => page - Number(desktop))
+      .filter((page) => page >= 1 && page <= pages.length);
+    const first = visible[0] || currentFolio;
+    const last = visible[visible.length - 1] || currentFolio;
+    const folioNode = qs('folio');
+    folioNode.textContent = first === last ? toRoman(first) : `${toRoman(first)}–${toRoman(last)}`;
+    folioNode.setAttribute(
+      'aria-label',
+      t('folio', { n: first === last ? num(first) : `${num(first)}–${num(last)}` })
+    );
+    qs<HTMLButtonElement>('previous').disabled = first <= 1;
+    qs<HTMLButtonElement>('next').disabled = last >= pages.length;
+    qs('left-edge-stack').style.width = `${Math.min(13, 2 + (first - 1) * 1.5)}px`;
+    qs('right-edge-stack').style.width = `${Math.min(13, 2 + (pages.length - last) * 1.5)}px`;
+    for (const wrapper of qs('book').querySelectorAll<HTMLElement>('.page-wrapper')) {
+      const folio = Number(wrapper.getAttribute('page')) - Number(desktop);
+      (wrapper as HTMLElement & { inert: boolean }).inert = !visible.includes(folio);
+    }
+  }
+
+  function destroyTurnEngine(): void {
+    if (!engine) return;
+    try {
+      engine.turn('destroy');
+    } catch {
+      /* Turn instance may already be detached. */
+    }
+    engine = null;
+  }
+
+  function rebuildFixedPageLayout(dimensions = readerDimensions()): void {
+    if (destroyed) return;
+    const jQueryFn = (window as unknown as { jQuery?: any }).jQuery;
+    if (!jQueryFn?.fn?.turn) return;
+
+    const { width, height, doublePage } = dimensions;
+    window.clearTimeout(navigationTimer);
+    turning = false;
+    destroyTurnEngine();
+    const previousNode = qs('book');
+    const replacement = element('div');
+    replacement.setAttribute('data-sb-id', 'book');
+    replacement.setAttribute('data-souvenir-book', 'true');
+    previousNode.replaceWith(replacement);
+    desktop = doublePage;
+    const innerWidth = desktop ? width / 2 : width;
+    pages = showingSampleMemories() ? buildSamplePages() : buildLivePages(innerWidth, height);
+    while (!isSample && pages.length < MIN_FOLIOS) {
+      pages.push({ type: 'memories', items: [], reserved: true });
+    }
+    entryFolios = new Map();
+    pages.forEach((page, index) => {
+      if (page.type === 'memories') page.items.forEach((entry) => entryFolios.set(entry.id, index + 1));
+    });
+    if (desktop) replacement.append(element('div', 'parchment sheet-spacer'));
+    pages.forEach((page, index) => replacement.append(renderPage(page, index)));
+    currentFolio = Math.min(Math.max(currentFolio, 1), pages.length);
+    engine = jQueryFn(replacement);
+    const quickTurn = reducedMotion?.matches;
+    engine.turn({
+      width,
+      height,
+      display: desktop ? 'double' : 'single',
+      page: toPhysical(currentFolio),
+      duration: quickTurn ? 1 : 660,
+      gradients: true,
+      elevation: 68,
+      turnCorners: 'bl,br',
+      when: {
+        turning(event: any, physical: number) {
+          if (physical < toPhysical(1)) {
+            event.preventDefault();
+            return;
+          }
+          const direction = physical > toPhysical(currentFolio) ? 1 : -1;
+          turning = true;
+          window.clearTimeout(navigationTimer);
+          navigationTimer = window.setTimeout(() => {
+            turning = false;
+            syncReader();
+          }, 1100);
+          playBookRecording(pageFlipAudio, {
+            rate: quickTurn ? 1.35 : 1.16,
+            fallback: quickTurn ? 'quick' : 'turn',
+            direction,
+          });
+        },
+        turned() {
+          window.clearTimeout(navigationTimer);
+          turning = false;
+          syncReader();
+        },
+      },
+    });
+    syncReader();
+  }
+
+  function navigateTo(folio?: number): void {
+    if (!engine || !folio || turning) return;
+    engine.turn('page', toPhysical(folio));
+    syncReader();
+  }
+
+  function step(direction: 'previous' | 'next'): void {
+    const control = qs<HTMLButtonElement>(direction);
+    if (!engine || turning || control.disabled) return;
+    engine.turn(direction);
+  }
+
+  function readerDimensions() {
+    const width = Math.max(240, stage.clientWidth || Math.min(window.innerWidth - 32, 1450));
+    return {
+      width,
+      height: stage.clientHeight || Math.max(405, window.innerHeight - 190),
+      doublePage: window.innerWidth >= 720,
+    };
+  }
+
+  function showMode(target: 'cover' | 'reader' | 'writer' | 'sample'): void {
+    if (destroyed) return;
+    if (mode === 'writer' && target !== 'writer') {
+      stopVoiceRecording();
+      if (!voicePreview.hidden) voicePreview.pause();
+    }
+    const nextIsSample = target === 'sample';
+    if (nextIsSample && !isSample) {
+      liveFolio = currentFolio;
+      currentFolio = 1;
+    } else if (isSample && !nextIsSample) {
+      currentFolio = liveFolio;
+    }
+    isSample = nextIsSample;
+    mode = target === 'sample' ? 'reader' : target;
+    cover.hidden = mode !== 'cover';
+    interior.hidden = mode === 'cover';
+    reader.hidden = mode !== 'reader';
+    writer.hidden = mode !== 'writer';
+    qs('sample-notice').hidden = mode !== 'reader' || !showingSampleMemories();
+    qs('reader-tab').setAttribute('aria-pressed', String(mode === 'reader' && !isSample));
+    qs('writer-tab').setAttribute('aria-pressed', String(mode === 'writer'));
+    if (mode === 'reader') {
+      const dimensions = readerDimensions();
+      layoutSize = JSON.stringify(dimensions);
+      if ((window as unknown as { jQuery?: any }).jQuery?.fn?.turn) {
+        rebuildFixedPageLayout(dimensions);
+      } else {
+        void ensureTurnJs().then(() => {
+          if (!destroyed && mode === 'reader') {
+            const latestDimensions = readerDimensions();
+            layoutSize = JSON.stringify(latestDimensions);
+            rebuildFixedPageLayout(latestDimensions);
+          }
+        });
+      }
+    } else if (target === 'writer') {
+      updateForm();
+    }
+  }
+
+  function openCover(target: 'reader' | 'writer' | 'sample'): void {
+    if (opening || destroyed) return;
+    opening = true;
+    const vendorPromise = target === 'reader' || target === 'sample' ? ensureTurnJs().catch(() => null) : null;
+    playBookRecording(coverOpenAudio, {
+      offset: 0.62,
+      rate: 1.2,
+      fallback: reducedMotion?.matches ? 'quick' : 'cover',
+    });
+    cover.classList.add('is-opening');
+    const finish = () => {
+      if (destroyed) return;
+      cover.classList.remove('is-opening');
+      opening = false;
+      showMode(target);
+      const focusTarget = target === 'sample' ? qs('sample-notice') : qs(`${target}-tab`);
+      focusTarget.focus();
+    };
+    const delay = reducedMotion?.matches ? 0 : 825;
+    coverTimer = window.setTimeout(() => {
+      if (vendorPromise) {
+        void vendorPromise.then(finish);
+      } else {
+        finish();
+      }
+    }, delay);
+  }
+
+  function initPageCornerDragPhysics(): void {
+    let gesture: { id: number; x: number; y: number } | null = null;
+    stage.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (!event.isPrimary || event.button !== 0 || (event.target as HTMLElement | null)?.closest('button')) {
+          return;
+        }
+        const bounds = stage.getBoundingClientRect();
+        const x = event.clientX - bounds.left;
+        const y = event.clientY - bounds.top;
+        if (y > bounds.height - 105 && (x < 105 || x > bounds.width - 105)) return;
+        gesture = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      },
+      { signal }
+    );
+    window.addEventListener(
+      'pointerup',
+      (event) => {
+        if (gesture?.id !== event.pointerId) return;
+        const distance = event.clientX - gesture.x;
+        const rise = event.clientY - gesture.y;
+        gesture = null;
+        if (mode === 'reader' && Math.abs(distance) > 54 && Math.abs(distance) > Math.abs(rise) * 1.3) {
+          step(distance < 0 ? 'next' : 'previous');
+        }
+      },
+      { signal }
+    );
+    window.addEventListener(
+      'pointercancel',
+      () => {
+        gesture = null;
+      },
+      { signal }
+    );
+  }
+
+  root.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target as HTMLElement | null;
+      const languageButton = target?.closest<HTMLElement>('[data-language]');
+      if (languageButton?.dataset.language) {
+        const nextLang = languageButton.dataset.language === 'en' ? 'en' : 'bn';
+        language = nextLang;
+        renderLanguage();
+        if (mode === 'reader') rebuildFixedPageLayout();
+        return;
+      }
+      const openButton = target?.closest<HTMLElement>('[data-open]');
+      if (openButton?.dataset.open) {
+        const openTarget = openButton.dataset.open as 'reader' | 'writer' | 'sample';
+        openCover(openTarget);
+        return;
+      }
+      const viewButton = target?.closest<HTMLElement>('[data-tab]');
+      if (viewButton?.dataset.tab && (isSample || viewButton.dataset.tab !== mode)) {
+        showMode(viewButton.dataset.tab as 'reader' | 'writer');
+      }
+    },
+    { signal }
+  );
+
+  qs('close-book').addEventListener(
+    'click',
+    () => {
+      showMode('cover');
+      cover.querySelector<HTMLElement>('.cover-primary')?.focus();
+    },
+    { signal }
+  );
+
+  qs('index-button').addEventListener(
+    'click',
+    () => {
+      if (!showingSampleMemories()) {
+        navigateTo(1);
+        return;
+      }
+      qs('sample-index-list').replaceChildren(
+        ...pages.flatMap((page) => page.items.map((entry) => indexRow(entry)))
+      );
+      sampleIndex.showModal();
+    },
+    { signal }
+  );
+
+  sampleIndex.addEventListener(
+    'click',
+    (event) => {
+      if ((event.target as HTMLElement | null)?.closest('.index-row')) sampleIndex.close();
+    },
+    { signal }
+  );
+
+  qs('previous').addEventListener('click', () => step('previous'), { signal });
+  qs('next').addEventListener('click', () => step('next'), { signal });
+  qs('sound').addEventListener(
+    'click',
+    () => {
+      sound = !sound;
+      setPreference(STORAGE.sound, sound ? 'on' : 'off');
+      updateSoundButton();
+      if (sound) playPaperSound('settle');
+      else stopPaperSounds();
+    },
+    { signal }
+  );
+
+  form.addEventListener('submit', (e) => saveEntry(e as SubmitEvent), { signal });
+  voiceButton.addEventListener(
+    'click',
+    () => {
+      if (voiceCapture) stopVoiceRecording();
+      else void startVoiceRecording();
+    },
+    { signal }
+  );
+
+  qs('voice-remove').addEventListener(
+    'click',
+    () => {
+      voiceDraft = null;
+      voiceStatus = '';
+      renderVoiceControls();
+      voiceButton.focus();
+    },
+    { signal }
+  );
+
+  dialog.addEventListener(
+    'close',
+    () => {
+      dialog.querySelector<HTMLAudioElement>('.entry-voice audio')?.pause();
+    },
+    { signal }
+  );
+
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.hidden) stopVoiceRecording();
+    },
+    { signal }
+  );
+  window.addEventListener('pagehide', () => stopVoiceRecording(), { signal });
+
+  function updateMemoryInput(event: Event): void {
+    const inputEvent = event as InputEvent;
+    if (inputEvent.isComposing) return;
+    const clipped = event.target === fields.memory && constrainMemory();
+    if (!photoBusy) setStatus(clipped ? 'limitReached' : '');
+    updateForm();
+  }
+
+  form.addEventListener(
+    'input',
+    (event) => {
+      if (event.target !== photoInput) updateMemoryInput(event);
+    },
+    { signal }
+  );
+  fields.memory.addEventListener(
+    'beforeinput',
+    (event) => {
+      if (!event.isComposing && event.inputType.startsWith('insert') && event.data) {
+        fitMemoryInsertion(event, event.data);
+      }
+    },
+    { signal }
+  );
+  fields.memory.addEventListener(
+    'paste',
+    (event) => {
+      fitMemoryInsertion(event, event.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n'));
+    },
+    { signal }
+  );
+  fields.memory.addEventListener('compositionend', updateMemoryInput, { signal });
+  form.addEventListener(
+    'change',
+    (event) => {
+      if (event.target !== photoInput) updateForm();
+    },
+    { signal }
+  );
+  photoInput.addEventListener(
+    'change',
+    () => {
+      const files = Array.from(photoInput.files || []);
+      photoInput.value = '';
+      void addPhotos(files);
+    },
+    { signal }
+  );
+
+  const photoField = qs('photo-field');
+  photoField.addEventListener(
+    'dragover',
+    (event) => {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      const canAdd = !photoInput.disabled;
+      event.dataTransfer.dropEffect = canAdd ? 'copy' : 'none';
+      photoField.classList.toggle('accepting-drop', canAdd);
+    },
+    { signal }
+  );
+  photoField.addEventListener(
+    'dragleave',
+    (event) => {
+      if (!photoField.contains(event.relatedTarget as Node | null)) {
+        photoField.classList.remove('accepting-drop');
+      }
+    },
+    { signal }
+  );
+  photoField.addEventListener(
+    'drop',
+    (event) => {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      photoField.classList.remove('accepting-drop');
+      void addPhotos(Array.from(event.dataTransfer.files));
+    },
+    { signal }
+  );
+
+  photoSlots.addEventListener(
+    'click',
+    (event) => {
+      const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-remove], [data-promote]');
+      if (!target) return;
+      if (!photoBusy) setStatus('');
+      if (target.dataset.promote !== undefined) {
+        const from = Number(target.dataset.promote);
+        if (movePhoto(from, 0)) photoSlots.querySelector<HTMLElement>('[data-promote="0"]')?.focus();
+        return;
+      }
+      const index = Number(target.dataset.remove);
+      photos.splice(index, 1);
+      renderPhotos();
+      renderPreview();
+      const nextControl = photoSlots.querySelector<HTMLElement>(
+        `[data-remove="${Math.min(index, photos.length - 1)}"]`
+      );
+      (nextControl || photoInput).focus();
+    },
+    { signal }
+  );
+
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (mode !== 'reader' || dialog.open || sampleIndex.open || event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        step(event.key === 'ArrowLeft' ? 'previous' : 'next');
+      }
+    },
+    { signal }
+  );
+
+  if (window.ResizeObserver) {
+    resizeObserver = new ResizeObserver(() => {
+      if (mode !== 'reader' || destroyed) return;
+      const dimensions = readerDimensions();
+      const signature = JSON.stringify(dimensions);
+      if (signature === layoutSize) return;
+      layoutSize = signature;
+      rebuildFixedPageLayout(dimensions);
+    });
+    resizeObserver.observe(stage);
+  }
+
+  document.fonts?.ready.then(() => {
+    if (!destroyed && mode === 'reader') rebuildFixedPageLayout();
+  });
+
+  initPageCornerDragPhysics();
+  initPhotoSorting();
+  renderLanguage();
+
+  return {
+    setLanguage(nextLang: BookLanguage) {
+      if (destroyed || nextLang === language) return;
+      language = nextLang;
+      renderLanguage();
+      if (mode === 'reader') rebuildFixedPageLayout();
+    },
+    destroy() {
+      destroyed = true;
+      abortController.abort();
+      window.clearTimeout(navigationTimer);
+      window.clearTimeout(coverTimer);
+      stopVoiceRecording();
+      stopPaperSounds();
+      if (audioCtx && audioCtx.state !== 'closed') {
+        audioCtx.close().catch(() => undefined);
+      }
+      resizeObserver?.disconnect();
+      endPhotoDrag();
+      destroyTurnEngine();
+    },
+  };
+}

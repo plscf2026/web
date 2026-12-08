@@ -1,0 +1,512 @@
+import { useEffect, useRef } from 'react';
+import { Language } from '../types';
+import {
+  initSouvenirBook,
+  ensureTurnJs,
+  SouvenirBookController,
+} from './souvenir/initSouvenirBook';
+import './souvenir/souvenirBook.css';
+
+interface SouvenirPageProps {
+  language: Language;
+}
+
+export function SouvenirPage({ language }: SouvenirPageProps) {
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const controllerRef = useRef<SouvenirBookController | null>(null);
+  const initialLangRef = useRef<Language>(language);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+
+    // Preload Turn.js silently in the background so opening the book feels instant
+    void ensureTurnJs().catch(() => undefined);
+
+    const controller = initSouvenirBook(shell, initialLangRef.current);
+    controllerRef.current = controller;
+
+    return () => {
+      controller.destroy();
+      controllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    controllerRef.current?.setLanguage(language);
+  }, [language]);
+
+  return (
+    <div
+      ref={shellRef}
+      className="souvenir-book-shell"
+      data-book-lang={language}
+    >
+      <div className="souvenir-stage-wrap">
+        <section
+          data-sb-id="cover"
+          className="cover"
+          aria-labelledby="souvenir-cover-title"
+        >
+          <div className="cover-board" aria-hidden="true" />
+          <div className="cover-frame" aria-hidden="true" />
+          <div className="spine" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+          </div>
+          <div className="hinges" aria-hidden="true">
+            <i />
+            <i />
+          </div>
+          <div className="corner-guards" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+          </div>
+
+          <div className="cover-content">
+            <div
+              className="language cover-language"
+              role="group"
+              data-label="language"
+              aria-label="Book language"
+            >
+              <button type="button" data-language="bn" aria-pressed={language === 'bn'}>
+                বাংলা
+              </button>
+              <button type="button" data-language="en" aria-pressed={language === 'en'}>
+                English
+              </button>
+            </div>
+
+            <div className="cover-ornament" aria-hidden="true">
+              <span />❦<span />
+            </div>
+            <h1 id="souvenir-cover-title" data-t="title">
+              স্মরণিকা গ্রন্থ
+            </h1>
+            <p className="cover-subtitle" data-t="subtitle">
+              The Grand Souvenir Book
+            </p>
+            <div className="wax-seal cover-seal" aria-hidden="true">
+              ❦
+            </div>
+            <p
+              data-sb-id="cover-entry-count"
+              className="cover-count"
+              aria-live="polite"
+            />
+            <div className="cover-actions">
+              <button
+                type="button"
+                className="button cover-primary"
+                data-open="reader"
+                data-t="open"
+              >
+                Open the book
+              </button>
+              <button
+                type="button"
+                className="button cover-secondary"
+                data-open="writer"
+                data-t="write"
+              >
+                Write a memory
+              </button>
+            </div>
+            <button
+              type="button"
+              className="sample-link"
+              data-open="sample"
+              data-t="sampleOpen"
+            >
+              Preview 20 sample memories
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="clasp"
+            data-open="reader"
+            data-label="unlock"
+            aria-label="Unlatch and open the book"
+          >
+            <span />
+          </button>
+        </section>
+
+        <div data-sb-id="interior" className="interior" hidden>
+          <header className="toolbar">
+            <button
+              type="button"
+              data-sb-id="close-book"
+              className="button bar-button"
+              data-label="close"
+              aria-label="Return to the cover"
+            >
+              <span aria-hidden="true">←</span>
+              <span data-t="backCover">Cover</span>
+            </button>
+
+            <nav className="view-nav" data-label="bookNav" aria-label="Book views">
+              <button
+                type="button"
+                data-sb-id="reader-tab"
+                className="button bar-button"
+                data-tab="reader"
+                aria-pressed="true"
+                data-t="read"
+              >
+                Read the book
+              </button>
+              <button
+                type="button"
+                data-sb-id="writer-tab"
+                className="button bar-button"
+                data-tab="writer"
+                aria-pressed="false"
+                data-t="write"
+              >
+                Write a memory
+              </button>
+            </nav>
+
+            <div className="toolbar-right">
+              <button
+                type="button"
+                data-sb-id="sound"
+                className="button bar-button icon-button"
+                aria-pressed="true"
+                data-label="mute"
+                aria-label="Mute page sounds"
+              >
+                ♪
+              </button>
+              <div
+                className="language inner-language"
+                role="group"
+                data-label="language"
+                aria-label="Book language"
+              >
+                <button type="button" data-language="bn" aria-pressed={language === 'bn'}>
+                  বাংলা
+                </button>
+                <button type="button" data-language="en" aria-pressed={language === 'en'}>
+                  English
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <section data-sb-id="reader" className="reader-el">
+            <div
+              data-sb-id="sample-notice"
+              className="sample-notice"
+              tabIndex={-1}
+              hidden
+            >
+              <strong data-t="sampleEdition">Sample edition</strong>
+              <span data-t="sampleCount">20 fictional memories across four pages</span>
+            </div>
+
+            <div data-sb-id="reader-stage" className="reader-stage">
+              <div
+                data-sb-id="left-edge-stack"
+                className="edge-stack left-edge"
+                aria-hidden="true"
+              />
+              <div data-sb-id="book" data-souvenir-book="true" />
+              <div
+                data-sb-id="right-edge-stack"
+                className="edge-stack right-edge"
+                aria-hidden="true"
+              />
+              <div
+                data-sb-id="page-measurer"
+                className="page-measurer"
+                aria-hidden="true"
+              />
+            </div>
+
+            <footer className="reader-footer">
+              <button
+                type="button"
+                data-sb-id="index-button"
+                className="button parchment-button"
+                data-t="indexShort"
+              >
+                Index
+              </button>
+              <nav className="page-nav">
+                <button
+                  type="button"
+                  data-sb-id="previous"
+                  className="button parchment-button turn-button"
+                  data-label="previous"
+                  aria-label="Previous page"
+                >
+                  <span aria-hidden="true">‹</span>
+                  <span className="turn-label" data-t="previous">
+                    Previous page
+                  </span>
+                </button>
+                <output data-sb-id="folio" aria-live="polite" />
+                <button
+                  type="button"
+                  data-sb-id="next"
+                  className="button parchment-button turn-button"
+                  data-label="next"
+                  aria-label="Next page"
+                >
+                  <span className="turn-label" data-t="next">
+                    Next page
+                  </span>
+                  <span aria-hidden="true">›</span>
+                </button>
+              </nav>
+            </footer>
+          </section>
+
+          <section data-sb-id="writer" hidden>
+            <div className="writer-spread">
+              <section className="writer-page parchment preview-page">
+                <div className="section-mark" aria-hidden="true">
+                  ❦
+                </div>
+                <h2 data-t="preview">Live Inscription Preview</h2>
+                <article
+                  data-sb-id="inscription-preview"
+                  aria-live="polite"
+                />
+              </section>
+
+              <section className="writer-page parchment form-page">
+                <div className="section-mark" aria-hidden="true">
+                  ❦
+                </div>
+                <h2 data-t="write">Write a memory</h2>
+                <form
+                  data-sb-id="memory-form"
+                  className="memory-form-el"
+                  noValidate
+                >
+                  <div className="field-grid">
+                    <label>
+                      <span data-t="author">Your name</span>
+                      <input
+                        name="author"
+                        type="text"
+                        maxLength={90}
+                        required
+                      />
+                    </label>
+                    <label>
+                      <span data-t="role">Your role</span>
+                      <select name="role" required defaultValue="">
+                        <option value="" data-t="choose">
+                          Choose an option
+                        </option>
+                        <option value="teacher" data-t="teacher">
+                          Teacher
+                        </option>
+                        <option value="former" data-t="former">
+                          Former student
+                        </option>
+                        <option value="current" data-t="current">
+                          Current student
+                        </option>
+                      </select>
+                    </label>
+                    <label data-sb-id="batch-field" hidden>
+                      <span data-t="batch">Batch year</span>
+                      <select name="batch" />
+                    </label>
+                    <label data-sb-id="class-field" hidden>
+                      <span data-t="classLabel">Class</span>
+                      <select name="classYear" />
+                    </label>
+                  </div>
+
+                  <label>
+                    <span data-t="memoryTitle">Memory title</span>
+                    <input
+                      name="title"
+                      type="text"
+                      maxLength={120}
+                      required
+                    />
+                  </label>
+
+                  <label>
+                    <span data-t="memory">Your memory</span>
+                    <textarea name="memory" rows={5} required />
+                    <span
+                      data-sb-id="character-count"
+                      className="form-note"
+                    />
+                  </label>
+
+                  <fieldset className="voice-field">
+                    <legend data-t="voiceRecording">Voice recording</legend>
+                    <div className="voice-actions">
+                      <button
+                        type="button"
+                        data-sb-id="voice-record"
+                        className="button parchment-button"
+                        aria-pressed="false"
+                        data-t="voiceStart"
+                      >
+                        Record voice
+                      </button>
+                      <button
+                        type="button"
+                        data-sb-id="voice-remove"
+                        className="button parchment-button"
+                        data-t="voiceRemove"
+                        hidden
+                      >
+                        Remove recording
+                      </button>
+                      <span
+                        data-sb-id="voice-timer"
+                        className="voice-timer"
+                      />
+                    </div>
+                    <audio
+                      data-sb-id="voice-preview"
+                      className="voice-player"
+                      controls
+                      preload="metadata"
+                      hidden
+                    />
+                    <p
+                      data-sb-id="voice-status"
+                      className="form-note voice-status"
+                      aria-live="polite"
+                    />
+                    <p className="form-note" data-t="voiceHint">
+                      Optional. Record up to 3 minutes.
+                    </p>
+                  </fieldset>
+
+                  <fieldset data-sb-id="photo-field" className="photo-field">
+                    <legend data-t="photos">Photos</legend>
+                    <div className="photo-actions">
+                      <label className="button parchment-button upload-button">
+                        <span data-t="addPhotos">Add photos</span>
+                        <input
+                          data-sb-id="photo-input"
+                          type="file"
+                          accept="image/*"
+                          multiple
+                        />
+                      </label>
+                      <span className="form-note" data-t="dropPhotos">
+                        or drop photos here
+                      </span>
+                      <span
+                        data-sb-id="photo-count"
+                        className="form-note"
+                      />
+                    </div>
+                    <div data-sb-id="photo-slots" className="photo-slots" />
+                    <p
+                      data-sb-id="photo-order-status"
+                      className="visually-hidden"
+                      aria-live="polite"
+                    />
+                    <p className="form-note" data-t="photoHint">
+                      Add up to five photos at once. The first photo is the main photo.
+                    </p>
+                    <p
+                      id="souvenir-photo-order-hint"
+                      data-sb-id="photo-order-hint"
+                      className="form-note"
+                      data-t="photoOrderHint"
+                      hidden
+                    >
+                      Drag the handles or use the Left and Right arrow keys on a handle to reorder.
+                    </p>
+                  </fieldset>
+
+                  <fieldset>
+                    <legend data-t="category">Wax seal category</legend>
+                    <div
+                      data-sb-id="seal-options"
+                      className="seal-options"
+                    />
+                  </fieldset>
+
+                  <p
+                    data-sb-id="form-status"
+                    className="form-status"
+                    aria-live="polite"
+                  />
+                  <button
+                    type="submit"
+                    className="button submit-button"
+                    data-t="save"
+                  >
+                    Seal and save
+                  </button>
+                </form>
+              </section>
+            </div>
+          </section>
+        </div>
+
+        <dialog data-sb-id="entry-dialog" className="entry-dialog parchment">
+          <form method="dialog">
+            <button
+              type="submit"
+              className="button parchment-button dialog-close"
+              data-label="closeDialog"
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </form>
+          <article data-sb-id="entry-full" />
+        </dialog>
+
+        <dialog
+          data-sb-id="sample-index-dialog"
+          className="entry-dialog sample-index-dialog parchment"
+          aria-labelledby="souvenir-sample-index-title"
+        >
+          <form method="dialog">
+            <button
+              type="submit"
+              className="button parchment-button dialog-close"
+              data-label="closeDialog"
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </form>
+          <h2 id="souvenir-sample-index-title" data-t="index">
+            Table of Memories
+          </h2>
+          <div data-sb-id="sample-index-list" />
+        </dialog>
+
+        <audio
+          data-sb-id="page-flip-audio"
+          src="/assets/souvenir/audio/page-flip.mp3"
+          preload="auto"
+          aria-hidden="true"
+        />
+        <audio
+          data-sb-id="cover-open-audio"
+          src="/assets/souvenir/audio/cover-open.mp3"
+          preload="auto"
+          aria-hidden="true"
+        />
+      </div>
+    </div>
+  );
+}

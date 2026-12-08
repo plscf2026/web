@@ -14,7 +14,7 @@ import { VALID_VIEWS } from './navigation';
 const ROOT = process.cwd();
 
 test('1. SEO Utility: All public indexable routes have unique titles, descriptions, and www.plscf65.online canonicals', () => {
-  const publicViews = ['home', 'register', 'donate', 'international-payment', 'notices', 'gallery', 'about', 'find-ticket'];
+  const publicViews = ['home', 'register', 'donate', 'international-payment', 'notices', 'gallery', 'souvenir', 'about', 'find-ticket'];
   const titles = new Set<string>();
   const descriptions = new Set<string>();
   const canonicals = new Set<string>();

@@ -43,6 +43,7 @@ const TicketLookupModal = lazy(() => import('./components/TicketLookupModal').th
 const DonationPage = lazy(() => import('./components/DonationPage').then((m) => ({ default: m.DonationPage })));
 const NoticeBoardPage = lazy(() => import('./components/NoticeBoardPage').then((m) => ({ default: m.NoticeBoardPage })));
 const GalleryPage = lazy(() => import('./components/GalleryPage').then((m) => ({ default: m.GalleryPage })));
+const SouvenirPage = lazy(() => import('./components/SouvenirPage').then((m) => ({ default: m.SouvenirPage })));
 const AboutContactPage = lazy(() => import('./components/AboutContactPage').then((m) => ({ default: m.AboutContactPage })));
 const InternationalPaymentPage = lazy(() =>
   import('./components/InternationalPaymentPage').then((m) => ({ default: m.InternationalPaymentPage }))
@@ -693,6 +694,8 @@ export default function App() {
             {activeView === 'gallery' && (
               <GalleryPage language={language} onNavigate={handleNavigate} />
             )}
+
+            {activeView === 'souvenir' && <SouvenirPage language={language} />}
 
             {activeView === 'about' && <AboutContactPage language={language} />}
 

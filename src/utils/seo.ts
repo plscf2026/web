@@ -82,6 +82,15 @@ const PUBLIC_ROUTE_METADATA: Record<string, RouteSeoMetadata> = {
     indexable: true,
     breadcrumbLabel: 'Gallery',
   },
+  souvenir: {
+    view: 'souvenir',
+    title: 'The Grand Souvenir Book | Police Lines 65 Years Reunion',
+    description:
+      'Interactive 65 Years Grand Souvenir Book of Police Lines School and College, Faridpur. Read alumni memories and inscribe your own campus story.',
+    canonicalPath: '/souvenir',
+    indexable: true,
+    breadcrumbLabel: 'Souvenir Book',
+  },
   about: {
     view: 'about',
     title: 'About & Contact | Police Lines School & College Faridpur Reunion',
