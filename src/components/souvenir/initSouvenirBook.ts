@@ -152,6 +152,24 @@ const I18N: Record<BookLanguage, Record<string, string>> = {
     closeDialog: 'Close',
     folio: 'Folio {n}',
     byBatch: 'Batch {n}',
+    filterMemories: 'Filter Table of Memories',
+    searchPlaceholder: 'Search by title, name, batch (e.g. 2004), class or keyword…',
+    clearSearch: 'Clear search',
+    allRoles: 'All',
+    allCategories: 'All themes & seals',
+    allPeriods: 'All batches & classes',
+    decadeLabel: '{n}s Batches',
+    sortFolio: 'Sort: Book pages',
+    sortNewest: 'Sort: Newest batch',
+    sortOldest: 'Sort: Oldest batch',
+    sortTitle: 'Sort: Title A–Z',
+    voiceOnly: 'Has voice recording',
+    resetFilters: 'Reset filters',
+    resultsCount: 'Showing {shown} of {total} memories',
+    noFilterMatch: 'No memories match your active search or filters.',
+    readFull: 'Read',
+    readFullAria: 'Read full memory: {title}',
+    jumpIndexPage: 'Book Index (I)',
   },
   bn: {
     title: 'স্মরণিকা গ্রন্থ',
@@ -248,6 +266,24 @@ const I18N: Record<BookLanguage, Record<string, string>> = {
     closeDialog: 'বন্ধ করুন',
     folio: 'পৃষ্ঠা {n}',
     byBatch: 'ব্যাচ {n}',
+    filterMemories: 'স্মৃতির সূচি ফিল্টার করুন',
+    searchPlaceholder: 'শিরোনাম, নাম, ব্যাচ (যেমন ২০০৪), শ্রেণি বা শব্দ দিয়ে খুঁজুন…',
+    clearSearch: 'খোঁজা মুছুন',
+    allRoles: 'সকল',
+    allCategories: 'সব বিষয় ও সিল',
+    allPeriods: 'সব ব্যাচ ও শ্রেণি',
+    decadeLabel: '{n}-এর দশকের ব্যাচ',
+    sortFolio: 'ক্রম: বইয়ের পাতা',
+    sortNewest: 'ক্রম: নতুন ব্যাচ',
+    sortOldest: 'ক্রম: পুরোনো ব্যাচ',
+    sortTitle: 'ক্রম: শিরোনাম',
+    voiceOnly: 'ভয়েস রেকর্ডিং আছে',
+    resetFilters: 'ফিল্টার রিসেট',
+    resultsCount: '{total}টি স্মৃতির মধ্যে {shown}টি দেখাচ্ছে',
+    noFilterMatch: 'আপনার খোঁজ বা ফিল্টারের সাথে কোনো স্মৃতি মেলেনি।',
+    readFull: 'পড়ুন',
+    readFullAria: 'সম্পূর্ণ স্মৃতি পড়ুন: {title}',
+    jumpIndexPage: 'বইয়ের সূচি (I)',
   },
 };
 
@@ -473,6 +509,34 @@ export function initSouvenirBook(
   let destroyed = false;
   let resizeObserver: ResizeObserver | undefined;
 
+  const indexFilter: {
+    query: string;
+    role: 'all' | 'former' | 'current' | 'teacher';
+    category: string;
+    period: string;
+    voiceOnly: boolean;
+    sort: 'folio' | 'newest' | 'oldest' | 'title';
+  } = {
+    query: '',
+    role: 'all',
+    category: 'all',
+    period: 'all',
+    voiceOnly: false,
+    sort: 'folio',
+  };
+
+  const indexSearchInput = qs<HTMLInputElement>('index-search');
+  const indexSearchClear = qs<HTMLButtonElement>('index-search-clear');
+  const indexRolePills = qs('index-role-pills');
+  const indexCategorySelect = qs<HTMLSelectElement>('index-category-select');
+  const indexPeriodSelect = qs<HTMLSelectElement>('index-period-select');
+  const indexSortSelect = qs<HTMLSelectElement>('index-sort-select');
+  const indexVoiceToggle = qs<HTMLButtonElement>('index-voice-toggle');
+  const indexResultsMeta = qs('index-results-meta');
+  const indexResetBtn = qs<HTMLButtonElement>('index-reset-filters');
+  const indexEmptyState = qs('index-empty-state');
+  const indexJumpFolio1 = qs<HTMLButtonElement>('index-jump-folio1');
+
   function getStored(key: string): string | null {
     try {
       return localStorage.getItem(key);
@@ -632,6 +696,7 @@ export function initSouvenirBook(
     renderVoiceControls();
     renderPhotos();
     renderStatus();
+    if (sampleIndex.open) renderIndexFilterDialog();
   }
 
   function renderCounter(): void {
@@ -1437,6 +1502,99 @@ export function initSouvenirBook(
     return card;
   }
 
+  function normalizeSearchText(value: string): string {
+    return value
+      .replace(/[০-৯]/g, (digit) => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)))
+      .toLowerCase()
+      .trim();
+  }
+
+  function highlightMatchNodes(text: string, query: string): Node[] {
+    const cleanQuery = query.trim();
+    if (!cleanQuery) return [document.createTextNode(text)];
+    const tokens = Array.from(
+      new Set(cleanQuery.split(/\s+/).filter((token) => token.length > 0))
+    ).sort((a, b) => b.length - a.length);
+    if (!tokens.length) return [document.createTextNode(text)];
+    const escaped = tokens.map((token) =>
+      token
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/[0-9০-৯]/g, (ch) => {
+          const bn = '০১২৩৪৫৬৭৮৯';
+          const d = bn.includes(ch) ? String(bn.indexOf(ch)) : ch;
+          return `[${d}${bn[Number(d)]}]`;
+        })
+    );
+    const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+    const parts = text.split(regex);
+    return parts
+      .filter((part) => part.length > 0)
+      .map((part, index) => {
+        if (index % 2 === 1) {
+          const mark = element('mark', 'index-highlight', part);
+          return mark;
+        }
+        return document.createTextNode(part);
+      });
+  }
+
+  function getAllIndexableEntries(): SouvenirEntry[] {
+    return pages.flatMap((page) => (page.type === 'memories' ? page.items : []));
+  }
+
+  function getEntryCategoryLabel(entry: SouvenirEntry): string | null {
+    if (!entry.category) return null;
+    const cat = CATEGORIES.get(entry.category);
+    if (cat) return cat[language];
+    if (entry.category === 'favorite-teachers') {
+      return language === 'bn' ? 'প্রিয় শিক্ষকদের কথা' : 'Favorite Teachers';
+    }
+    return null;
+  }
+
+  function entrySearchHaystack(entry: SouvenirEntry): string {
+    const cat = entry.category ? CATEGORIES.get(entry.category) : null;
+    const roleTerms =
+      entry.role === 'former'
+        ? `${I18N.en.former} ${I18N.bn.former} alumni batch ব্যাচ ${entry.batch || ''}`
+        : entry.role === 'current'
+          ? `${I18N.en.current} ${I18N.bn.current} class শ্রেণি ${entry.classYear || ''}`
+          : `${I18N.en.teacher} ${I18N.bn.teacher}`;
+    return normalizeSearchText(
+      [
+        entry.title,
+        entry.author,
+        entry.memory,
+        roleTerms,
+        cat?.bn || '',
+        cat?.en || '',
+      ].join(' ')
+    );
+  }
+
+  function matchesNonRoleFilters(entry: SouvenirEntry, tokens: string[]): boolean {
+    if (tokens.length) {
+      const haystack = entrySearchHaystack(entry);
+      if (!tokens.every((token) => haystack.includes(token))) return false;
+    }
+    if (indexFilter.category !== 'all' && entry.category !== indexFilter.category) return false;
+    if (indexFilter.voiceOnly && !isVoiceRecording(entry.voice)) return false;
+    if (indexFilter.period !== 'all') {
+      const [kind, val] = indexFilter.period.split(':');
+      if (kind === 'decade') {
+        if (entry.role !== 'former' || !entry.batch) return false;
+        const yr = Number(entry.batch);
+        const start = Number(val);
+        if (!Number.isFinite(yr) || yr < start || yr >= start + 10) return false;
+      } else if (kind === 'batch') {
+        if (entry.role !== 'former' || entry.batch !== val) return false;
+      } else if (kind === 'class') {
+        if (entry.role !== 'current' || entry.classYear !== val) return false;
+      }
+    }
+    return true;
+  }
+
   function indexRow(entry: SouvenirEntry): HTMLButtonElement {
     const row = createButton('index-row', '');
     const info = element('span');
@@ -1444,6 +1602,228 @@ export function initSouvenirBook(
     row.append(info, element('span', 'index-page-num', toRoman(entryFolios.get(entry.id) || 1)));
     row.addEventListener('click', () => navigateTo(entryFolios.get(entry.id)));
     return row;
+  }
+
+  function filteredIndexRow(entry: SouvenirEntry, searchTokens: string[] = []): HTMLElement {
+    const row = element('div', 'index-row-wrap');
+    const folio = entryFolios.get(entry.id) || 1;
+    const mainBtn = createButton('index-row', '');
+    if (entry.photos[0]) {
+      const thumb = element('img', 'index-thumb');
+      thumb.src = entry.photos[0];
+      thumb.alt = '';
+      thumb.loading = 'lazy';
+      mainBtn.append(thumb);
+    } else {
+      mainBtn.append(element('span', 'index-thumb index-thumb-empty', '❧'));
+    }
+
+    const info = element('span', 'index-row-info');
+    const titleSpan = element('span', 'index-title');
+    titleSpan.replaceChildren(...highlightMatchNodes(entry.title, indexFilter.query));
+
+    const bylineSpan = element('span', 'index-byline');
+    bylineSpan.replaceChildren(...highlightMatchNodes(byline(entry), indexFilter.query));
+
+    const metaLine = element('span', 'index-row-tags');
+    const catLabel = getEntryCategoryLabel(entry);
+    if (catLabel) {
+      metaLine.append(element('span', 'index-cat-badge', catLabel));
+    }
+    if (isVoiceRecording(entry.voice)) {
+      metaLine.append(element('span', 'index-voice-badge', '♪'));
+    }
+
+    info.append(titleSpan, bylineSpan);
+    if (metaLine.childElementCount > 0) info.append(metaLine);
+
+    mainBtn.append(info, element('span', 'index-page-num', toRoman(folio)));
+    mainBtn.addEventListener('click', () => {
+      sampleIndex.close();
+      navigateTo(folio);
+    });
+
+    const readBtn = createButton(
+      'button parchment-button index-read-btn',
+      t('readFull'),
+      t('readFullAria', { title: entry.title })
+    );
+    readBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      sampleIndex.close();
+      openEntry(entry);
+    });
+
+    if (searchTokens.length && indexFilter.query.trim()) {
+      row.dataset.matched = 'true';
+    }
+    row.append(mainBtn, readBtn);
+    return row;
+  }
+
+  function renderIndexFilterDialog(): void {
+    const allEntries = getAllIndexableEntries();
+    const cleanQuery = normalizeSearchText(indexFilter.query);
+    const searchTokens = cleanQuery ? cleanQuery.split(/\s+/).filter(Boolean) : [];
+
+    indexSearchInput.placeholder = t('searchPlaceholder');
+    indexSearchInput.setAttribute('aria-label', t('filterMemories'));
+    if (indexSearchInput.value !== indexFilter.query) {
+      indexSearchInput.value = indexFilter.query;
+    }
+    indexSearchClear.hidden = !indexFilter.query;
+
+    indexJumpFolio1.hidden = showingSampleMemories();
+
+    // Role pills with live counts matching active search/category/period/voice filters
+    const roleMatchedPool = allEntries.filter((entry) => matchesNonRoleFilters(entry, searchTokens));
+    const roleDefs: { id: 'all' | 'former' | 'current' | 'teacher'; label: string; count: number }[] = [
+      { id: 'all', label: t('allRoles'), count: roleMatchedPool.length },
+      {
+        id: 'former',
+        label: t('former'),
+        count: roleMatchedPool.filter((e) => e.role === 'former').length,
+      },
+      {
+        id: 'current',
+        label: t('current'),
+        count: roleMatchedPool.filter((e) => e.role === 'current').length,
+      },
+      {
+        id: 'teacher',
+        label: t('teacher'),
+        count: roleMatchedPool.filter((e) => e.role === 'teacher').length,
+      },
+    ];
+    indexRolePills.replaceChildren(
+      ...roleDefs.map((roleDef) => {
+        const pill = createButton('index-role-pill', `${roleDef.label} (${num(roleDef.count)})`);
+        pill.dataset.filterRole = roleDef.id;
+        pill.setAttribute('aria-pressed', String(indexFilter.role === roleDef.id));
+        return pill;
+      })
+    );
+
+    // Populate Category selector from categories present (or full list)
+    const presentCategories = new Set(allEntries.map((e) => e.category).filter(Boolean));
+    const catOptions: HTMLOptionElement[] = [new Option(t('allCategories'), 'all')];
+    for (const [key, cat] of CATEGORIES.entries()) {
+      if (presentCategories.size === 0 || presentCategories.has(key) || indexFilter.category === key) {
+        const count = allEntries.filter((e) => e.category === key).length;
+        catOptions.push(new Option(`${num(cat.seal)}. ${cat[language]} (${num(count)})`, key));
+      }
+    }
+    indexCategorySelect.replaceChildren(...catOptions);
+    indexCategorySelect.value = catOptions.some((opt) => opt.value === indexFilter.category)
+      ? indexFilter.category
+      : 'all';
+    indexCategorySelect.setAttribute('aria-label', t('category'));
+
+    // Populate Batch / Decade / Class selector dynamically from entries
+    const decades = new Set<number>();
+    const batches = new Set<string>();
+    const classes = new Set<string>();
+    for (const entry of allEntries) {
+      if (entry.role === 'former' && entry.batch) {
+        batches.add(entry.batch);
+        const yr = Number(entry.batch);
+        if (Number.isFinite(yr)) decades.add(Math.floor(yr / 10) * 10);
+      }
+      if (entry.role === 'current' && entry.classYear) {
+        classes.add(entry.classYear);
+      }
+    }
+    const periodOptions: HTMLOptionElement[] = [new Option(t('allPeriods'), 'all')];
+    Array.from(decades)
+      .sort((a, b) => b - a)
+      .forEach((dec) => {
+        periodOptions.push(new Option(t('decadeLabel', { n: num(dec) }), `decade:${dec}`));
+      });
+    Array.from(batches)
+      .sort((a, b) => Number(b) - Number(a))
+      .forEach((yr) => {
+        periodOptions.push(new Option(t('byBatch', { n: num(yr) }), `batch:${yr}`));
+      });
+    Array.from(classes)
+      .sort((a, b) => classValues.indexOf(a) - classValues.indexOf(b))
+      .forEach((cls) => {
+        periodOptions.push(new Option(classText(cls), `class:${cls}`));
+      });
+    indexPeriodSelect.replaceChildren(...periodOptions);
+    indexPeriodSelect.value = periodOptions.some((opt) => opt.value === indexFilter.period)
+      ? indexFilter.period
+      : 'all';
+    indexPeriodSelect.setAttribute('aria-label', t('allPeriods'));
+
+    // Sort selector
+    indexSortSelect.replaceChildren(
+      new Option(t('sortFolio'), 'folio'),
+      new Option(t('sortNewest'), 'newest'),
+      new Option(t('sortOldest'), 'oldest'),
+      new Option(t('sortTitle'), 'title')
+    );
+    indexSortSelect.value = indexFilter.sort;
+    indexSortSelect.setAttribute('aria-label', t('sortFolio'));
+
+    // Optional voice toggle pill if any memory has voice audio
+    const hasVoiceEntries = allEntries.some((entry) => isVoiceRecording(entry.voice));
+    indexVoiceToggle.hidden = !hasVoiceEntries && !indexFilter.voiceOnly;
+    indexVoiceToggle.textContent = `♪ ${t('voiceOnly')}`;
+    indexVoiceToggle.setAttribute('aria-pressed', String(indexFilter.voiceOnly));
+
+    // Apply role + non-role filters
+    const filtered = roleMatchedPool.filter(
+      (entry) => indexFilter.role === 'all' || entry.role === indexFilter.role
+    );
+
+    // Apply sorting
+    const batchSortScore = (entry: SouvenirEntry): number => {
+      if (entry.role === 'former' && entry.batch) return Number(entry.batch) || 0;
+      if (entry.role === 'current') return 2027;
+      return 0;
+    };
+    const sorted = [...filtered].sort((a, b) => {
+      if (indexFilter.sort === 'newest') return batchSortScore(b) - batchSortScore(a);
+      if (indexFilter.sort === 'oldest') {
+        const aScore = batchSortScore(a) || 9999;
+        const bScore = batchSortScore(b) || 9999;
+        return aScore - bScore;
+      }
+      if (indexFilter.sort === 'title') {
+        return a.title.localeCompare(b.title, language === 'bn' ? 'bn' : 'en');
+      }
+      return (entryFolios.get(a.id) || 1) - (entryFolios.get(b.id) || 1);
+    });
+
+    const hasActiveFilters =
+      Boolean(cleanQuery) ||
+      indexFilter.role !== 'all' ||
+      indexFilter.category !== 'all' ||
+      indexFilter.period !== 'all' ||
+      indexFilter.voiceOnly ||
+      indexFilter.sort !== 'folio';
+
+    indexResetBtn.hidden = !hasActiveFilters;
+    indexResultsMeta.textContent = t('resultsCount', {
+      shown: num(sorted.length),
+      total: num(allEntries.length),
+    });
+
+    qs('sample-index-list').replaceChildren(
+      ...sorted.map((entry) => filteredIndexRow(entry, searchTokens))
+    );
+    indexEmptyState.hidden = sorted.length > 0;
+  }
+
+  function resetIndexFilters(): void {
+    indexFilter.query = '';
+    indexFilter.role = 'all';
+    indexFilter.category = 'all';
+    indexFilter.period = 'all';
+    indexFilter.voiceOnly = false;
+    indexFilter.sort = 'folio';
+    renderIndexFilterDialog();
+    indexSearchInput.focus();
   }
 
   function pageInner(type: 'index' | 'memories', folio: number, sampleHeading?: string) {
@@ -1814,14 +2194,87 @@ export function initSouvenirBook(
   qs('index-button').addEventListener(
     'click',
     () => {
-      if (!showingSampleMemories()) {
-        navigateTo(1);
-        return;
-      }
-      qs('sample-index-list').replaceChildren(
-        ...pages.flatMap((page) => page.items.map((entry) => indexRow(entry)))
-      );
+      renderIndexFilterDialog();
       sampleIndex.showModal();
+      indexSearchInput.focus();
+    },
+    { signal }
+  );
+
+  indexSearchInput.addEventListener(
+    'input',
+    () => {
+      indexFilter.query = indexSearchInput.value;
+      renderIndexFilterDialog();
+    },
+    { signal }
+  );
+
+  indexSearchClear.addEventListener(
+    'click',
+    () => {
+      indexFilter.query = '';
+      renderIndexFilterDialog();
+      indexSearchInput.focus();
+    },
+    { signal }
+  );
+
+  indexRolePills.addEventListener(
+    'click',
+    (event) => {
+      const pill = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-filter-role]');
+      if (!pill?.dataset.filterRole) return;
+      indexFilter.role = pill.dataset.filterRole as 'all' | 'former' | 'current' | 'teacher';
+      renderIndexFilterDialog();
+    },
+    { signal }
+  );
+
+  indexCategorySelect.addEventListener(
+    'change',
+    () => {
+      indexFilter.category = indexCategorySelect.value;
+      renderIndexFilterDialog();
+    },
+    { signal }
+  );
+
+  indexPeriodSelect.addEventListener(
+    'change',
+    () => {
+      indexFilter.period = indexPeriodSelect.value;
+      renderIndexFilterDialog();
+    },
+    { signal }
+  );
+
+  indexSortSelect.addEventListener(
+    'change',
+    () => {
+      indexFilter.sort = indexSortSelect.value as 'folio' | 'newest' | 'oldest' | 'title';
+      renderIndexFilterDialog();
+    },
+    { signal }
+  );
+
+  indexVoiceToggle.addEventListener(
+    'click',
+    () => {
+      indexFilter.voiceOnly = !indexFilter.voiceOnly;
+      renderIndexFilterDialog();
+    },
+    { signal }
+  );
+
+  indexResetBtn.addEventListener('click', resetIndexFilters, { signal });
+  qs('index-empty-reset').addEventListener('click', resetIndexFilters, { signal });
+
+  indexJumpFolio1.addEventListener(
+    'click',
+    () => {
+      sampleIndex.close();
+      navigateTo(1);
     },
     { signal }
   );
@@ -1829,7 +2282,15 @@ export function initSouvenirBook(
   sampleIndex.addEventListener(
     'click',
     (event) => {
-      if ((event.target as HTMLElement | null)?.closest('.index-row')) sampleIndex.close();
+      if (event.target === sampleIndex) sampleIndex.close();
+    },
+    { signal }
+  );
+
+  dialog.addEventListener(
+    'click',
+    (event) => {
+      if (event.target === dialog) dialog.close();
     },
     { signal }
   );

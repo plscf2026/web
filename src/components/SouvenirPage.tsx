@@ -478,20 +478,132 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
           className="entry-dialog sample-index-dialog parchment"
           aria-labelledby="souvenir-sample-index-title"
         >
-          <form method="dialog">
-            <button
-              type="submit"
-              className="button parchment-button dialog-close"
-              data-label="closeDialog"
-              aria-label="Close"
+          <div className="index-dialog-head">
+            <div>
+              <p className="section-kicker" data-t="indexKicker">
+                Ex Libris
+              </p>
+              <h2 id="souvenir-sample-index-title" data-t="index">
+                Table of Memories
+              </h2>
+            </div>
+            <div className="index-dialog-head-actions">
+              <button
+                type="button"
+                data-sb-id="index-jump-folio1"
+                className="button parchment-button index-folio1-btn"
+                data-t="jumpIndexPage"
+                hidden
+              >
+                Book Index (I)
+              </button>
+              <form method="dialog">
+                <button
+                  type="submit"
+                  className="button parchment-button dialog-close"
+                  data-label="closeDialog"
+                  aria-label="Close"
+                >
+                  ×
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <section
+            data-sb-id="index-filter-bar"
+            className="index-filter-bar"
+            data-label="filterMemories"
+            aria-label="Filter Table of Memories"
+          >
+            <div className="index-search-wrap">
+              <span className="index-search-icon" aria-hidden="true">
+                ⌕
+              </span>
+              <input
+                type="search"
+                data-sb-id="index-search"
+                className="index-search-input"
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                data-sb-id="index-search-clear"
+                className="index-search-clear"
+                data-label="clearSearch"
+                aria-label="Clear search"
+                hidden
+              >
+                ×
+              </button>
+            </div>
+
+            <div
+              data-sb-id="index-role-pills"
+              className="index-role-pills"
+              role="group"
+            />
+
+            <div className="index-select-row">
+              <select
+                data-sb-id="index-category-select"
+                className="index-filter-select"
+              />
+              <select
+                data-sb-id="index-period-select"
+                className="index-filter-select"
+              />
+              <select
+                data-sb-id="index-sort-select"
+                className="index-filter-select"
+              />
+              <button
+                type="button"
+                data-sb-id="index-voice-toggle"
+                className="button parchment-button index-voice-pill"
+                aria-pressed="false"
+                hidden
+              />
+            </div>
+
+            <div className="index-status-bar">
+              <p
+                data-sb-id="index-results-meta"
+                className="index-results-meta"
+                aria-live="polite"
+              />
+              <button
+                type="button"
+                data-sb-id="index-reset-filters"
+                className="index-reset-btn"
+                data-t="resetFilters"
+                hidden
+              >
+                Reset filters
+              </button>
+            </div>
+          </section>
+
+          <div className="index-dialog-body">
+            <div data-sb-id="sample-index-list" className="sample-index-list" />
+            <div
+              data-sb-id="index-empty-state"
+              className="index-empty-state"
+              hidden
             >
-              ×
-            </button>
-          </form>
-          <h2 id="souvenir-sample-index-title" data-t="index">
-            Table of Memories
-          </h2>
-          <div data-sb-id="sample-index-list" />
+              <p data-t="noFilterMatch">
+                No memories match your current filters.
+              </p>
+              <button
+                type="button"
+                data-sb-id="index-empty-reset"
+                className="button parchment-button"
+                data-t="resetFilters"
+              >
+                Reset filters
+              </button>
+            </div>
+          </div>
         </dialog>
 
         <audio
