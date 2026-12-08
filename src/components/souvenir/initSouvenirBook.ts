@@ -203,6 +203,7 @@ const I18N: Record<BookLanguage, Record<string, string>> = {
     attachmentsHeading: 'Attached Documents',
     featuredBadge: 'Featured',
     jumpToPage: 'Jump to page',
+    viewOnPage: 'View on Book Page',
   },
   bn: {
     title: 'স্মরণিকা গ্রন্থ',
@@ -324,6 +325,7 @@ const I18N: Record<BookLanguage, Record<string, string>> = {
     attachmentsHeading: 'সংযুক্ত ডকুমেন্টসমূহ',
     featuredBadge: 'বিশেষ নির্বাচিত',
     jumpToPage: 'পৃষ্ঠায় যান',
+    viewOnPage: 'বইয়ের পৃষ্ঠায় দেখুন',
   },
 };
 
@@ -547,6 +549,8 @@ export function initSouvenirBook(
   let engine: any = null;
   let pages: PageModel[] = [];
   let entryFolios = new Map<string, number>();
+  let pendingFocusEntryId: string | null = null;
+  let pendingOpenTrackingId: string | null = null;
   let desktop = false;
   let layoutSize = '';
   let turning = false;
@@ -1545,18 +1549,72 @@ export function initSouvenirBook(
       bylineRow.append(element('span', 'entry-featured-pill', `★ ${t('featuredBadge')}`));
     }
     if (entry.trackingId) {
+      if (typeof window !== 'undefined') {
+        const targetSearch = `?read=${encodeURIComponent(entry.trackingId)}`;
+        if (window.location.search !== targetSearch) {
+          window.history.replaceState({}, '', `${window.location.pathname}${targetSearch}`);
+        }
+      }
+
+      const assignedPage = entry.assignedPageId
+        ? publishedPageModels.find((p) => p.id === entry.assignedPageId)
+        : undefined;
+      if (assignedPage) {
+        const pageTitle = language === 'bn' ? assignedPage.titleBn : assignedPage.titleEn;
+        bylineRow.append(
+          element(
+            'span',
+            'entry-page-pill',
+            `📖 ${t('folio', { n: num(assignedPage.pageNumber) })}${pageTitle ? ` — ${pageTitle}` : ''}`
+          )
+        );
+      }
+
+      const viewPageBtn = createButton('button parchment-button entry-share-btn', `📖 ${t('viewOnPage')}`);
+      viewPageBtn.addEventListener('click', () => {
+        openEntryPageInBook(entry);
+        if (dialog.open) dialog.close();
+      });
+      bylineRow.append(viewPageBtn);
+
       const shareBtn = createButton('button parchment-button entry-share-btn', `↗ ${t('shareEntry')}`);
-      shareBtn.addEventListener('click', () => {
+      shareBtn.addEventListener('click', async () => {
         const shareUrl = `${window.location.origin}/souvenir?read=${encodeURIComponent(entry.trackingId!)}`;
-        if (navigator.share) {
+        let copied = false;
+        if (navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(shareUrl);
+            copied = true;
+          } catch {
+            copied = false;
+          }
+        }
+        if (!copied) {
+          const ta = document.createElement('textarea');
+          ta.value = shareUrl;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            copied = document.execCommand('copy');
+          } catch {
+            copied = false;
+          }
+          ta.remove();
+        }
+        if (copied) {
+          shareBtn.textContent = `✓ ${t('shareCopied')}`;
+          setTimeout(() => {
+            shareBtn.textContent = `↗ ${t('shareEntry')}`;
+          }, 2200);
+        }
+        if (
+          typeof navigator.share === 'function' &&
+          window.matchMedia?.('(pointer: coarse)').matches
+        ) {
           navigator.share({ title: entry.title, url: shareUrl }).catch(() => undefined);
-        } else {
-          navigator.clipboard?.writeText(shareUrl).then(() => {
-            shareBtn.textContent = `✓ ${t('shareCopied')}`;
-            setTimeout(() => {
-              shareBtn.textContent = `↗ ${t('shareEntry')}`;
-            }, 2000);
-          });
         }
       });
       bylineRow.append(shareBtn);
@@ -2157,6 +2215,11 @@ export function initSouvenirBook(
     pages.forEach((page, index) => {
       if (page.type === 'memories') page.items.forEach((entry) => entryFolios.set(entry.id, index + 1));
     });
+    if (pendingFocusEntryId) {
+      const focusFolio = entryFolios.get(pendingFocusEntryId);
+      if (focusFolio) currentFolio = focusFolio;
+      pendingFocusEntryId = null;
+    }
     if (desktop) replacement.append(element('div', 'parchment sheet-spacer'));
     pages.forEach((page, index) => replacement.append(renderPage(page, index)));
     currentFolio = Math.min(Math.max(currentFolio, 1), pages.length);
@@ -2198,6 +2261,21 @@ export function initSouvenirBook(
       },
     });
     syncReader();
+  }
+
+  function openEntryPageInBook(entry: SouvenirEntry): void {
+    pendingFocusEntryId = entry.id;
+    if (mode !== 'reader' || isSample) {
+      showMode('reader');
+      return;
+    }
+    const targetFolio = entryFolios.get(entry.id);
+    if (targetFolio) {
+      pendingFocusEntryId = null;
+      navigateTo(targetFolio);
+    } else {
+      rebuildFixedPageLayout();
+    }
   }
 
   function navigateTo(folio?: number): void {
@@ -2534,6 +2612,16 @@ export function initSouvenirBook(
     'close',
     () => {
       dialog.querySelector<HTMLAudioElement>('.entry-voice audio')?.pause();
+      if (typeof window !== 'undefined' && window.location.search.includes('read=')) {
+        const sp = new URLSearchParams(window.location.search);
+        sp.delete('read');
+        const nextSearch = sp.toString();
+        window.history.replaceState(
+          {},
+          '',
+          `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+        );
+      }
     },
     { signal }
   );
@@ -2710,11 +2798,27 @@ export function initSouvenirBook(
       entries = (catalog.items || []).map(mapBackendSubmissionToEntry);
       renderCounter();
       if (mode === 'reader') rebuildFixedPageLayout();
+      if (pendingOpenTrackingId) {
+        const idToOpen = pendingOpenTrackingId;
+        pendingOpenTrackingId = null;
+        this.openEntryByTrackingId(idToOpen);
+      }
     },
     openEntryByTrackingId(trackingId: string) {
       if (destroyed || !trackingId) return;
-      const match = entries.find((e) => e.trackingId === trackingId.toUpperCase());
-      if (match) openEntry(match);
+      const cleanId = trackingId.trim();
+      const upper = cleanId.toUpperCase();
+      if (entries.length === 0) {
+        pendingOpenTrackingId = cleanId;
+        return;
+      }
+      const match = entries.find(
+        (e) => (e.trackingId && e.trackingId.toUpperCase() === upper) || e.id === cleanId
+      );
+      if (match) {
+        openEntryPageInBook(match);
+        openEntry(match);
+      }
     },
     destroy() {
       destroyed = true;

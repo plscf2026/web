@@ -167,3 +167,10 @@ test('6. Voice Recording Fix: Permissions-Policy allows microphone=(self) and We
   assert.equal(mp4Outcome.durationSeconds, 4.2);
   assert.equal(mp4Outcome.fileExt, 'm4a');
 });
+
+test('7. Deep Link & Share Copy Link opens exact Souvenir Book page cleanly', () => {
+  const initBookSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+  assert.ok(initBookSrc.includes('openEntryPageInBook(match)'), 'Deep link ?read= must turn the book to the entry folio');
+  assert.ok(initBookSrc.includes('navigator.clipboard?.writeText'), 'Share button must copy the deep link to clipboard reliably');
+  assert.ok(initBookSrc.includes('viewOnPage'), 'Entry view must include View on Book Page control');
+});

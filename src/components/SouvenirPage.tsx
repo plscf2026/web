@@ -60,6 +60,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
         const sp = new URLSearchParams(window.location.search);
         const readId = sp.get('read');
         if (readId) {
+          setActiveSection('read');
           controllerRef.current?.openEntryByTrackingId(readId);
         }
       }
