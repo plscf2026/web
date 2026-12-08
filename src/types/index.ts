@@ -471,6 +471,7 @@ export const PORTAL_ROLE_CONFIGS: Record<PortalRole, PortalRoleConfig> = {
       'finances',
       'notices',
       'galleryManagement',
+      'souvenirManagement',
       'committeeManagement',
       'aboutContactManagement',
       'internationalPaymentManagement',

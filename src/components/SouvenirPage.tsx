@@ -1,10 +1,20 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen, PenSquare, SearchCheck } from 'lucide-react';
 import { Language } from '../types';
+import {
+  DEFAULT_SOUVENIR_FEATURE_FLAGS,
+  DEFAULT_SOUVENIR_MEDIA_POLICY,
+  SouvenirCategory,
+  SouvenirFeatureFlags,
+  SouvenirMediaPolicy,
+} from '../types/souvenir';
+import { SouvenirService } from '../services/souvenirService';
 import {
   initSouvenirBook,
   ensureTurnJs,
   SouvenirBookController,
 } from './souvenir/initSouvenirBook';
+import { SouvenirSubmitAndTrack } from './souvenir/SouvenirSubmitAndTrack';
 import './souvenir/souvenirBook.css';
 
 interface SouvenirPageProps {
@@ -12,9 +22,51 @@ interface SouvenirPageProps {
 }
 
 export function SouvenirPage({ language }: SouvenirPageProps) {
+  const isBn = language === 'bn';
   const shellRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<SouvenirBookController | null>(null);
   const initialLangRef = useRef<Language>(language);
+
+  const [activeSection, setActiveSection] = useState<'read' | 'submit' | 'track'>('read');
+  const [featureFlags, setFeatureFlags] = useState<SouvenirFeatureFlags>(DEFAULT_SOUVENIR_FEATURE_FLAGS);
+  const [mediaPolicy, setMediaPolicy] = useState<SouvenirMediaPolicy>(DEFAULT_SOUVENIR_MEDIA_POLICY);
+  const [categories, setCategories] = useState<SouvenirCategory[]>([]);
+  const [captcha, setCaptcha] = useState<{ question: string; token: string }>({
+    question: '2 + 3 = ?',
+    token: '',
+  });
+  const [publishedCount, setPublishedCount] = useState<number>(0);
+
+  const refreshConfigAndCatalog = async () => {
+    try {
+      const [cfg, catalog] = await Promise.all([
+        SouvenirService.getPublicConfig(),
+        SouvenirService.getPublicCatalog({ page: 1, pageSize: 150 }),
+      ]);
+      setFeatureFlags(cfg.featureFlags);
+      setMediaPolicy(cfg.mediaPolicy);
+      setCategories(cfg.categories);
+      setCaptcha(cfg.captcha);
+      setPublishedCount(catalog.items.length);
+
+      controllerRef.current?.setPublishedCatalog(
+        catalog,
+        cfg.categories,
+        cfg.featureFlags.show_sample_demo_when_empty
+      );
+
+      // Deep link support for sharing or audio QR codes: ?read=SUV-2027-XXXXXX
+      if (typeof window !== 'undefined') {
+        const sp = new URLSearchParams(window.location.search);
+        const readId = sp.get('read');
+        if (readId) {
+          controllerRef.current?.openEntryByTrackingId(readId);
+        }
+      }
+    } catch {
+      // Fallback safely without blocking reader showcase
+    }
+  };
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -23,8 +75,12 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     // Preload Turn.js silently in the background so opening the book feels instant
     void ensureTurnJs().catch(() => undefined);
 
-    const controller = initSouvenirBook(shell, initialLangRef.current);
+    const controller = initSouvenirBook(shell, initialLangRef.current, {
+      onRequestSubmitMode: () => setActiveSection('submit'),
+    });
     controllerRef.current = controller;
+
+    void refreshConfigAndCatalog();
 
     return () => {
       controller.destroy();
@@ -42,7 +98,98 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
       className="souvenir-book-shell"
       data-book-lang={language}
     >
-      <div className="souvenir-stage-wrap">
+      {/* Top 3-Section Souvenir Portal Bar */}
+      <div className="souvenir-portal-nav">
+        <div className="souvenir-portal-nav-inner">
+          <div className="souvenir-portal-brand">
+            <span className="souvenir-portal-badge">
+              {isBn ? '৬৫ বছর পূর্তি স্মরণিকা' : '65 Years Souvenir'}
+            </span>
+            {publishedCount > 0 && (
+              <span className="souvenir-portal-live-count">
+                {isBn ? `${publishedCount}টি প্রকাশিত লেখা` : `${publishedCount} published`}
+              </span>
+            )}
+          </div>
+
+          <nav className="souvenir-section-tabs" aria-label={isBn ? 'স্মরণিকা বিভাগসমূহ' : 'Souvenir Sections'}>
+            <button
+              type="button"
+              onClick={() => setActiveSection('submit')}
+              aria-pressed={activeSection === 'submit'}
+              className="souvenir-section-pill"
+            >
+              <PenSquare className="w-4 h-4" />
+              <span>{isBn ? 'স্মরণিকা জমা দিন' : 'Submit Souvenir'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('read')}
+              aria-pressed={activeSection === 'read'}
+              className="souvenir-section-pill"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>{isBn ? 'প্রকাশিত স্মরণিকা পড়ুন' : 'Read Souvenir'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveSection('track')}
+              aria-pressed={activeSection === 'track'}
+              className="souvenir-section-pill"
+            >
+              <SearchCheck className="w-4 h-4" />
+              <span>{isBn ? 'অবস্থা দেখুন ও সম্পাদনা' : 'Track & Edit'}</span>
+            </button>
+          </nav>
+        </div>
+      </div>
+
+      {!featureFlags.souvenir_enabled ? (
+        <div className="max-w-2xl mx-auto my-12 p-8 bg-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl text-center text-[#352116]">
+          <h2 className="text-xl font-black mb-2">
+            {isBn ? 'স্মরণিকা বিভাগ সাময়িকভাবে রক্ষণাবেক্ষণে রয়েছে' : 'Souvenir Portal Temporarily Paused'}
+          </h2>
+          <p className="text-sm text-[#69523f]">
+            {isBn
+              ? 'শীঘ্রই প্রকাশিত স্মরণিকা ও জমা কার্যক্রম পুনরায় চালু হবে। ধন্যবাদ।'
+              : 'Public Souvenir access has been temporarily paused by the committee.'}
+          </p>
+        </div>
+      ) : (
+        <>
+          {activeSection === 'submit' && (
+            <div className="px-3 sm:px-6 pb-20">
+              <SouvenirSubmitAndTrack
+                mode="submit"
+                language={language}
+                categories={categories}
+                mediaPolicy={mediaPolicy}
+                featureFlags={featureFlags}
+                initialCaptcha={captcha}
+                onRefreshConfig={refreshConfigAndCatalog}
+                onSwitchToRead={() => setActiveSection('read')}
+              />
+            </div>
+          )}
+
+          {activeSection === 'track' && (
+            <div className="px-3 sm:px-6 pb-20">
+              <SouvenirSubmitAndTrack
+                mode="track"
+                language={language}
+                categories={categories}
+                mediaPolicy={mediaPolicy}
+                featureFlags={featureFlags}
+                initialCaptcha={captcha}
+                onRefreshConfig={refreshConfigAndCatalog}
+                onSwitchToRead={() => setActiveSection('read')}
+              />
+            </div>
+          )}
+
+          <div className="souvenir-stage-wrap" hidden={activeSection !== 'read'}>
         <section
           data-sb-id="cover"
           className="cover"
@@ -178,6 +325,15 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             <div className="toolbar-right">
               <button
                 type="button"
+                data-sb-id="fullscreen-btn"
+                className="button bar-button"
+                data-t="fullscreenEnter"
+                aria-label="Fullscreen"
+              >
+                Fullscreen
+              </button>
+              <button
+                type="button"
                 data-sb-id="sound"
                 className="button bar-button icon-button"
                 aria-pressed="true"
@@ -233,14 +389,22 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             </div>
 
             <footer className="reader-footer">
-              <button
-                type="button"
-                data-sb-id="index-button"
-                className="button parchment-button"
-                data-t="indexShort"
-              >
-                Index
-              </button>
+              <div className="reader-footer-left">
+                <button
+                  type="button"
+                  data-sb-id="index-button"
+                  className="button parchment-button"
+                  data-t="indexShort"
+                >
+                  Index
+                </button>
+                <select
+                  data-sb-id="jump-to-page"
+                  className="parchment-button jump-page-select"
+                  data-label="jumpToPage"
+                  aria-label="Jump to page"
+                />
+              </div>
               <nav className="page-nav">
                 <button
                   type="button"
@@ -619,6 +783,8 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
           aria-hidden="true"
         />
       </div>
+        </>
+      )}
     </div>
   );
 }

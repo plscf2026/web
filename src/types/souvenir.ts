@@ -1,0 +1,280 @@
+export type SouvenirContributorType =
+  | 'current_student'
+  | 'alumni'
+  | 'current_teacher'
+  | 'former_teacher'
+  | 'guardian'
+  | 'other';
+
+export type SouvenirModerationStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'correction_requested'
+  | 'archived';
+
+export type SouvenirPublicationStatus = 'unpublished' | 'draft' | 'published';
+
+export type SouvenirAttachmentRole =
+  | 'author_photo'
+  | 'supporting_image'
+  | 'inline_image'
+  | 'audio'
+  | 'document'
+  | 'print_original';
+
+export type SouvenirCompressionStatus =
+  | 'pending'
+  | 'compressed'
+  | 'already_optimized'
+  | 'original_retained'
+  | 'failed';
+
+export type SouvenirPageTemplate =
+  | 'classic_list'
+  | 'featured_spread'
+  | 'photo_showcase'
+  | 'poem_columns'
+  | 'single_article';
+
+export interface SouvenirCategory {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  descriptionBn: string;
+  descriptionEn: string;
+  sealNumber: number;
+  iconGlyph: string;
+  sortOrder: number;
+  isEnabled: boolean;
+}
+
+export interface SouvenirAttachment {
+  id: string;
+  submissionId?: string;
+  revisionNumber?: number;
+  attachmentRole: SouvenirAttachmentRole;
+  bucketName: string;
+  storagePath: string;
+  thumbnailPath?: string | null;
+  printOriginalPath?: string | null;
+  fileName: string;
+  fileExt?: string;
+  mimeType: string;
+  originalSizeBytes: number;
+  compressedSizeBytes: number;
+  compressionStatus: SouvenirCompressionStatus;
+  width?: number | null;
+  height?: number | null;
+  audioDurationSeconds?: number | null;
+  displayOrder: number;
+  isApproved?: boolean;
+  signedUrl?: string | null;
+  signedThumbnailUrl?: string | null;
+}
+
+export interface SouvenirRevision {
+  id: string;
+  submissionId: string;
+  revisionNumber: number;
+  editorRole: 'contributor' | 'super_admin' | 'system';
+  editorName: string;
+  title: string;
+  categoryId: string;
+  contributorName: string;
+  contributorType: SouvenirContributorType;
+  sscBatch: string;
+  contentHtml: string;
+  contentPlain: string;
+  revisionStatus: 'pending' | 'approved' | 'rejected' | 'published' | 'superseded';
+  changeSummary: string;
+  createdAt: string;
+}
+
+export interface SouvenirSubmission {
+  id: string;
+  trackingId: string;
+  contributorName: string;
+  contributorType: SouvenirContributorType;
+  sscBatch: string;
+  mobileNumber?: string;
+  email?: string;
+  title: string;
+  categoryId: string;
+  contentHtml: string;
+  contentPlain: string;
+  excerpt: string;
+  language: 'bn' | 'en';
+  publicationConsent: boolean;
+  moderationStatus: SouvenirModerationStatus;
+  publicationStatus: SouvenirPublicationStatus;
+  currentRevisionNumber: number;
+  publishedRevisionNumber?: number | null;
+  approvedContentSnapshot?: Record<string, any> | null;
+  assignedPageId?: string | null;
+  displayPosition: number;
+  isFeatured: boolean;
+  isDeleted?: boolean;
+  adminNotes?: string;
+  rejectionReason?: string;
+  correctionMessage?: string;
+  reviewedByName?: string | null;
+  approvedAt?: string | null;
+  publishedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  attachments?: SouvenirAttachment[];
+  revisions?: SouvenirRevision[];
+  attachmentStats?: {
+    count?: number;
+    hasAudio?: boolean;
+    hasDocument?: boolean;
+    hasImage?: boolean;
+    totalCompressedBytes?: number;
+    totalOriginalBytes?: number;
+  };
+}
+
+export interface SouvenirEdition {
+  id: string;
+  slug: string;
+  titleBn: string;
+  titleEn: string;
+  subtitleBn: string;
+  subtitleEn: string;
+  editionStatus: 'draft' | 'published' | 'archived';
+  versionNumber: number;
+  publishedAt?: string | null;
+}
+
+export interface SouvenirPageModel {
+  id: string;
+  editionId: string;
+  pageNumber: number;
+  titleBn: string;
+  titleEn: string;
+  subtitleBn: string;
+  subtitleEn: string;
+  layoutTemplate: SouvenirPageTemplate;
+  isVisible: boolean;
+  isPublished: boolean;
+  displayRank: number;
+}
+
+export interface SouvenirPublicationVersion {
+  id: string;
+  editionId: string;
+  versionNumber: number;
+  versionLabel: string;
+  isActivePublic: boolean;
+  publishedByName: string;
+  createdAt: string;
+}
+
+export interface SouvenirFeatureFlags {
+  souvenir_enabled: boolean;
+  public_submissions_enabled: boolean;
+  public_reading_enabled: boolean;
+  contributor_editing_enabled: boolean;
+  show_sample_demo_when_empty: boolean;
+  require_captcha_challenge: boolean;
+  default_page_number: number;
+}
+
+export interface SouvenirMediaPolicy {
+  image_max_dimension: number;
+  image_webp_quality: number;
+  thumbnail_dimension: number;
+  retain_print_quality_originals: boolean;
+  retain_raw_originals: boolean;
+  max_image_size_mb: number;
+  max_supporting_images: number;
+  audio_speech_bitrate_kbps: number;
+  audio_general_bitrate_kbps: number;
+  max_audio_duration_seconds: number;
+  max_audio_size_mb: number;
+  max_document_size_mb: number;
+  storage_budget_mb: number;
+}
+
+export interface SouvenirDashboardStats {
+  totalSubmissions: number;
+  newSubmissions: number;
+  pendingSubmissions: number;
+  approvedSubmissions: number;
+  publishedSubmissions: number;
+  rejectedSubmissions: number;
+  correctionRequested: number;
+  archivedSubmissions: number;
+  deletedSubmissions: number;
+  todaySubmissions: number;
+  unassignedSubmissions: number;
+  totalPages: number;
+  totalFiles: number;
+  originalBytes: number;
+  compressedBytes: number;
+  savedBytes: number;
+  failedAttachments: number;
+  failedJobs: number;
+}
+
+export interface SouvenirAuditLog {
+  id: string;
+  actorType: 'super_admin' | 'contributor' | 'system';
+  actorId?: string | null;
+  actorName: string;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  previousState?: Record<string, any> | null;
+  newState?: Record<string, any> | null;
+  reason?: string;
+  createdAt: string;
+}
+
+export interface SouvenirStorageAudit {
+  totalFiles: number;
+  totalBytes: number;
+  originalBytes: number;
+  compressedBytes: number;
+  savedBytes: number;
+  bucketBreakdown: Record<string, { files: number; bytes: number }>;
+  largestFiles: Array<{
+    id: string;
+    file_name: string;
+    bucket_name: string;
+    storage_path: string;
+    original_size_bytes: number;
+    compressed_size_bytes: number;
+    compression_status: string;
+  }>;
+  orphans: Array<{ bucket: string; path: string; sizeBytes: number; createdAt: string }>;
+  failedJobs: any[];
+  recentJobs: any[];
+}
+
+export const DEFAULT_SOUVENIR_FEATURE_FLAGS: SouvenirFeatureFlags = {
+  souvenir_enabled: true,
+  public_submissions_enabled: true,
+  public_reading_enabled: true,
+  contributor_editing_enabled: true,
+  show_sample_demo_when_empty: true,
+  require_captcha_challenge: true,
+  default_page_number: 2,
+};
+
+export const DEFAULT_SOUVENIR_MEDIA_POLICY: SouvenirMediaPolicy = {
+  image_max_dimension: 1920,
+  image_webp_quality: 82,
+  thumbnail_dimension: 400,
+  retain_print_quality_originals: false,
+  retain_raw_originals: false,
+  max_image_size_mb: 15,
+  max_supporting_images: 5,
+  audio_speech_bitrate_kbps: 64,
+  audio_general_bitrate_kbps: 128,
+  max_audio_duration_seconds: 180,
+  max_audio_size_mb: 25,
+  max_document_size_mb: 20,
+  storage_budget_mb: 400,
+};

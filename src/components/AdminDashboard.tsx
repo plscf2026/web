@@ -145,6 +145,9 @@ const GateScannerModule = lazy(() =>
 const GalleryManagementTab = lazy(() =>
   import('./admin/GalleryManagementTab').then((m) => ({ default: m.GalleryManagementTab }))
 );
+const SouvenirManagementPortal = lazy(() =>
+  import('./admin/souvenir/SouvenirManagementPortal').then((m) => ({ default: m.SouvenirManagementPortal }))
+);
 const CommitteeManagementTab = lazy(() =>
   import('./admin/CommitteeManagementTab').then((m) => ({ default: m.CommitteeManagementTab }))
 );
@@ -389,6 +392,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'finances'
     | 'notices'
     | 'galleryManagement'
+    | 'souvenirManagement'
     | 'committeeManagement'
     | 'aboutContactManagement'
     | 'internationalPaymentManagement'
@@ -1951,6 +1955,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     },
 
     // 5. Media & Content
+    ...(isSuperAdminAccount || currentPortalConfig.allowedTabs.includes('souvenirManagement' as any)
+      ? [
+        {
+          id: 'souvenirManagement' as const,
+          label: language === 'bn' ? 'স্মরণিকা ব্যবস্থাপনা' : 'Souvenir Management',
+          icon: FileText,
+          category: 'media' as const,
+          highlight: true,
+          badge: 'Book',
+          badgeColor: 'amber' as const,
+        },
+      ]
+      : []),
     {
       id: 'galleryManagement',
       label: language === 'bn' ? 'ফটো ও ভিডিও গ্যালারি' : 'Photo & Video Gallery',
@@ -5758,6 +5775,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
             </div>
+          )}
+
+          {/* TAB 12.9: DIGITAL SOUVENIR MANAGEMENT PORTAL (SUPER ADMIN ONLY) */}
+          {activeTab === 'souvenirManagement' && isSuperAdminAccount && (
+            <Suspense fallback={<AdminTabFallback />}>
+              <SouvenirManagementPortal language={language} adminAccount={effectiveAdmin} />
+            </Suspense>
           )}
 
           {/* TAB 13: PHOTO GALLERY & VIDEO MEMORIES MANAGEMENT */}

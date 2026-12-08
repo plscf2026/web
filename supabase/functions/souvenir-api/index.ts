@@ -1,0 +1,1172 @@
+// @ts-nocheck
+/// <reference path="../deno-ambient.d.ts" />
+import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const envAllowedOrigins = (Deno.env.get('APP_ALLOWED_ORIGINS') ?? '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+function isOriginAllowed(origin: string | null): boolean {
+  if (!origin) return true;
+  if (envAllowedOrigins.length > 0 && envAllowedOrigins.includes(origin)) return true;
+  if (/^https:\/\/(www\.)?plscf65\.online$/i.test(origin)) return true;
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+  return false;
+}
+
+function jsonResponse(
+  body: Record<string, unknown>,
+  status: number,
+  headers: Record<string, string>
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...headers, 'Content-Type': 'application/json' },
+  });
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function hmacHex(secret: string, input: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function randomCode(len: number): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint8Array(len);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => chars[b % chars.length]).join('');
+}
+
+function sanitizePlainText(val: unknown, maxLen = 5000): string {
+  return String(val ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function stripDangerousHtml(rawHtml: string): string {
+  // Server-side defense-in-depth strip (client already sanitizes via DOMPurify)
+  return String(rawHtml ?? '')
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, '')
+    .replace(/<(iframe|object|embed|svg|math|form|input|button|textarea|select|meta|link|base)[^>]*>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript\s*:/gi, 'blocked:')
+    .replace(/vbscript\s*:/gi, 'blocked:')
+    .replace(/data\s*:\s*text\/html/gi, 'blocked:')
+    .trim();
+}
+
+function htmlToPlain(html: string): string {
+  return String(html ?? '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h2|h3|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeMobile(raw: string): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (digits.startsWith('880') && digits.length === 13) return `0${digits.slice(3)}`;
+  return digits;
+}
+
+const BUCKET_ALLOWED_MIME: Record<string, string[]> = {
+  'souvenir-images': ['image/webp', 'image/jpeg', 'image/png'],
+  'souvenir-thumbnails': ['image/webp', 'image/jpeg', 'image/png'],
+  'souvenir-audio': [
+    'audio/webm',
+    'audio/ogg',
+    'audio/mpeg',
+    'audio/mp4',
+    'audio/wav',
+    'audio/aac',
+    'video/webm',
+  ],
+  'souvenir-documents': [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/msword',
+  ],
+  'souvenir-exports': [
+    'application/pdf',
+    'text/csv',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ],
+};
+
+async function verifySuperAdmin(supabase: any, authHeader: string | null) {
+  const match = (authHeader ?? '').match(/^Bearer\s+(\S+)$/i);
+  if (!match) return { ok: false, error: 'Missing authentication bearer token' };
+  const { data: userRes, error: authErr } = await supabase.auth.getUser(match[1]);
+  if (authErr || !userRes?.user) {
+    return { ok: false, error: 'Invalid or expired authentication session' };
+  }
+  const { data: adminRow } = await supabase
+    .from('admin_accounts')
+    .select('id, role, full_name, username, status, is_locked')
+    .eq('auth_user_id', userRes.user.id)
+    .maybeSingle();
+
+  if (
+    !adminRow ||
+    adminRow.role !== 'super_admin' ||
+    (adminRow.status && adminRow.status !== 'ACTIVE') ||
+    adminRow.is_locked === true
+  ) {
+    return { ok: false, error: 'Super Admin authority required' };
+  }
+  return { ok: true, user: userRes.user, admin: adminRow };
+}
+
+async function getAuthenticatedUser(supabase: any, authHeader: string | null) {
+  const match = (authHeader ?? '').match(/^Bearer\s+(\S+)$/i);
+  if (!match) return null;
+  const { data } = await supabase.auth.getUser(match[1]);
+  return data?.user || null;
+}
+
+async function checkRateLimit(supabase: any, key: string, maxHits: number, windowSeconds: number): Promise<boolean> {
+  const now = new Date();
+  const { data: existing } = await supabase
+    .from('souvenir_rate_limits')
+    .select('*')
+    .eq('rate_key', key)
+    .maybeSingle();
+
+  if (!existing) {
+    await supabase.from('souvenir_rate_limits').upsert({
+      rate_key: key,
+      hits: 1,
+      window_start: now.toISOString(),
+    });
+    return true;
+  }
+
+  const elapsed = (now.getTime() - new Date(existing.window_start).getTime()) / 1000;
+  if (elapsed > windowSeconds) {
+    await supabase
+      .from('souvenir_rate_limits')
+      .update({ hits: 1, window_start: now.toISOString() })
+      .eq('rate_key', key);
+    return true;
+  }
+
+  if (existing.hits >= maxHits) {
+    return false;
+  }
+
+  await supabase
+    .from('souvenir_rate_limits')
+    .update({ hits: existing.hits + 1 })
+    .eq('rate_key', key);
+  return true;
+}
+
+async function buildSignedAttachmentMap(supabase: any, attachments: any[], expiresInSec = 300) {
+  const signedMap: Record<string, { url?: string; thumbUrl?: string }> = {};
+  for (const att of attachments) {
+    const entry: { url?: string; thumbUrl?: string } = {};
+    if (att.storagePath && att.bucketName) {
+      const { data } = await supabase.storage
+        .from(att.bucketName)
+        .createSignedUrl(att.storagePath, expiresInSec);
+      if (data?.signedUrl) entry.url = data.signedUrl;
+    }
+    if (att.thumbnailPath) {
+      const { data } = await supabase.storage
+        .from('souvenir-thumbnails')
+        .createSignedUrl(att.thumbnailPath, expiresInSec);
+      if (data?.signedUrl) entry.thumbUrl = data.signedUrl;
+    }
+    signedMap[att.id] = entry;
+  }
+  return signedMap;
+}
+
+serve(async (req) => {
+  const origin = req.headers.get('origin');
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  };
+
+  if (origin) {
+    if (isOriginAllowed(origin)) {
+      headers['Access-Control-Allow-Origin'] = origin;
+    } else {
+      return jsonResponse({ error: 'Origin not allowed' }, 403, headers);
+    }
+  }
+
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers });
+  }
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed' }, 405, headers);
+  }
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceRoleKey) {
+    return jsonResponse({ error: 'Souvenir service is not configured.' }, 503, headers);
+  }
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  try {
+    const payload = await req.json();
+    const action = String(payload?.action ?? '');
+    const clientIp =
+      req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      req.headers.get('x-real-ip') ||
+      'unknown';
+    const ipHash = await sha256Hex(`ip:${clientIp}`);
+    const authHeader = req.headers.get('authorization');
+
+    // 1. Public Config & Captcha Challenge
+    if (action === 'get_public_config') {
+      const [{ data: settingsRows }, { data: cats }] = await Promise.all([
+        supabase
+          .from('souvenir_settings')
+          .select('key, value')
+          .in('key', ['souvenir_feature_flags', 'souvenir_media_policy']),
+        supabase
+          .from('souvenir_categories')
+          .select('*')
+          .eq('is_enabled', true)
+          .order('sort_order', { ascending: true }),
+      ]);
+
+      const settingsMap = Object.fromEntries((settingsRows || []).map((r: any) => [r.key, r.value]));
+      const a = 2 + Math.floor(Math.random() * 8);
+      const b = 1 + Math.floor(Math.random() * 9);
+      const issuedAt = Date.now();
+      const signature = await hmacHex(serviceRoleKey, `${a + b}:${issuedAt}`);
+
+      return jsonResponse(
+        {
+          success: true,
+          featureFlags: settingsMap.souvenir_feature_flags || {},
+          mediaPolicy: settingsMap.souvenir_media_policy || {},
+          categories: cats || [],
+          captcha: {
+            question: `${a} + ${b} = ?`,
+            token: `${issuedAt}.${signature}`,
+          },
+        },
+        200,
+        headers
+      );
+    }
+
+    // 2. Public Approved & Published Catalog with Short-Lived Signed URLs
+    if (action === 'get_public_catalog') {
+      const { data: catalog, error } = await supabase.rpc('rpc_souvenir_public_catalog', {
+        p_page: Number(payload.page || 1),
+        p_page_size: Number(payload.pageSize || 100),
+        p_category_id: payload.categoryId || null,
+        p_batch: payload.batch || null,
+        p_search: payload.search || null,
+        p_page_id: payload.pageId || null,
+      });
+
+      if (error) {
+        return jsonResponse({ error: error.message }, 400, headers);
+      }
+
+      const items = Array.isArray(catalog?.items) ? catalog.items : [];
+      const allAtts = items.flatMap((it: any) => it.attachments || []);
+      const signedMap = await buildSignedAttachmentMap(supabase, allAtts, 600);
+
+      const enrichedItems = items.map((it: any) => ({
+        ...it,
+        attachments: (it.attachments || []).map((a: any) => ({
+          ...a,
+          signedUrl: signedMap[a.id]?.url || null,
+          signedThumbnailUrl: signedMap[a.id]?.thumbUrl || null,
+        })),
+      }));
+
+      return jsonResponse(
+        {
+          success: true,
+          ...catalog,
+          items: enrichedItems,
+        },
+        200,
+        headers
+      );
+    }
+
+    // 3. Create Signed Upload URL for Private Souvenir Buckets
+    if (action === 'create_signed_upload') {
+      const allowed = await checkRateLimit(supabase, `upload:${ipHash}`, 40, 3600);
+      if (!allowed) {
+        return jsonResponse({ error: 'Upload rate limit exceeded. Please try again later.' }, 429, headers);
+      }
+
+      const bucket = String(payload.bucket || '');
+      const mimeType = String(payload.mimeType || '').toLowerCase();
+      const fileName = sanitizePlainText(payload.fileName || 'file', 140).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const allowedMimes = BUCKET_ALLOWED_MIME[bucket];
+      if (!allowedMimes || bucket === 'souvenir-exports' || !allowedMimes.includes(mimeType)) {
+        return jsonResponse({ error: 'Unsupported bucket or MIME type for upload.' }, 400, headers);
+      }
+
+      const { data: flagsRow } = await supabase
+        .from('souvenir_settings')
+        .select('value')
+        .eq('key', 'souvenir_feature_flags')
+        .maybeSingle();
+
+      if (flagsRow?.value?.souvenir_enabled === false || flagsRow?.value?.public_submissions_enabled === false) {
+        return jsonResponse({ error: 'Souvenir submissions are currently disabled.' }, 403, headers);
+      }
+
+      const now = new Date();
+      const folder = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+      const objectPath = `${folder}/${crypto.randomUUID()}-${fileName}`;
+      const { data, error } = await supabase.storage.from(bucket).createSignedUploadUrl(objectPath);
+      if (error || !data) {
+        return jsonResponse({ error: error?.message || 'Could not issue upload URL' }, 400, headers);
+      }
+
+      return jsonResponse(
+        {
+          success: true,
+          bucket,
+          storagePath: objectPath,
+          signedUrl: data.signedUrl,
+          token: data.token,
+        },
+        200,
+        headers
+      );
+    }
+
+    // 4. Public Contribution Submission (Global PostgreSQL + Token Credential + Duplicate Protection)
+    if (action === 'submit_contribution') {
+      const allowed = await checkRateLimit(supabase, `submit:${ipHash}`, 12, 3600);
+      if (!allowed) {
+        return jsonResponse(
+          { error: 'Too many submissions from this network recently. Please wait before trying again.' },
+          429,
+          headers
+        );
+      }
+
+      const { data: flagsRow } = await supabase
+        .from('souvenir_settings')
+        .select('value')
+        .eq('key', 'souvenir_feature_flags')
+        .maybeSingle();
+      const flags = flagsRow?.value || {};
+      if (flags.souvenir_enabled === false || flags.public_submissions_enabled === false) {
+        return jsonResponse({ error: 'Souvenir submissions are currently closed.' }, 403, headers);
+      }
+
+      // Lightweight spam honeypot & math captcha verification
+      if (sanitizePlainText(payload.honeypot, 50) !== '') {
+        return jsonResponse({ error: 'Invalid submission detected.' }, 400, headers);
+      }
+      if (flags.require_captcha_challenge !== false) {
+        const answer = sanitizePlainText(payload.captchaAnswer, 12);
+        const tokenParts = String(payload.captchaToken || '').split('.');
+        const issuedAt = Number(tokenParts[0] || 0);
+        const sig = tokenParts[1] || '';
+        const expectedSig = await hmacHex(serviceRoleKey, `${answer}:${issuedAt}`);
+        if (!answer || !sig || Date.now() - issuedAt > 20 * 60 * 1000 || sig !== expectedSig) {
+          return jsonResponse({ error: 'Verification answer is incorrect or expired.' }, 400, headers);
+        }
+      }
+
+      const contributorName = sanitizePlainText(payload.contributorName, 120);
+      const contributorType = sanitizePlainText(payload.contributorType, 40);
+      const sscBatch = sanitizePlainText(payload.sscBatch, 40);
+      const mobileNumber = normalizeMobile(payload.mobileNumber || '');
+      const email = sanitizePlainText(payload.email, 140);
+      const title = sanitizePlainText(payload.title, 200);
+      const categoryId = sanitizePlainText(payload.categoryId, 60);
+      const language = payload.language === 'en' ? 'en' : 'bn';
+      const consent = payload.publicationConsent === true;
+      const contentHtml = stripDangerousHtml(String(payload.contentHtml || ''));
+      const contentPlain = htmlToPlain(contentHtml).slice(0, 25000);
+      const excerpt = contentPlain.slice(0, 220);
+
+      if (!contributorName || !title || !contentPlain || !mobileNumber || !consent) {
+        return jsonResponse({ error: 'Required contributor fields or consent missing.' }, 400, headers);
+      }
+      if (!['current_student', 'alumni', 'current_teacher', 'former_teacher', 'guardian', 'other'].includes(contributorType)) {
+        return jsonResponse({ error: 'Invalid contributor type.' }, 400, headers);
+      }
+
+      // Verify category exists & enabled
+      const { data: catRow } = await supabase
+        .from('souvenir_categories')
+        .select('id, is_enabled')
+        .eq('id', categoryId)
+        .maybeSingle();
+      if (!catRow || !catRow.is_enabled) {
+        return jsonResponse({ error: 'Selected souvenir category is invalid or disabled.' }, 400, headers);
+      }
+
+      // Prevent duplicate submissions within 24 hours
+      const fingerprint = await sha256Hex(
+        `${contributorName.toLowerCase()}|${mobileNumber}|${title.toLowerCase()}|${contentPlain.slice(0, 300).toLowerCase()}`
+      );
+      const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const { data: dupRow } = await supabase
+        .from('souvenir_submissions')
+        .select('id, tracking_id')
+        .eq('submission_fingerprint', fingerprint)
+        .eq('is_deleted', false)
+        .gte('created_at', dayAgo)
+        .maybeSingle();
+
+      if (dupRow) {
+        return jsonResponse(
+          {
+            error: `Duplicate submission detected. Your existing tracking ID is ${dupRow.tracking_id}.`,
+            duplicateTrackingId: dupRow.tracking_id,
+          },
+          409,
+          headers
+        );
+      }
+
+      const authUser = await getAuthenticatedUser(supabase, authHeader);
+      const trackingId = `SUV-2027-${randomCode(6)}`;
+      const editToken = `SUV-EDIT-${randomCode(4)}-${randomCode(4)}-${randomCode(4)}`;
+      const tokenHash = await sha256Hex(editToken);
+
+      const { data: inserted, error: insErr } = await supabase
+        .from('souvenir_submissions')
+        .insert({
+          tracking_id: trackingId,
+          contributor_name: contributorName,
+          contributor_type: contributorType,
+          ssc_batch: sscBatch,
+          mobile_number: mobileNumber,
+          email,
+          auth_user_id: authUser?.id || null,
+          title,
+          category_id: categoryId,
+          content_html: contentHtml,
+          content_plain: contentPlain,
+          excerpt,
+          language,
+          publication_consent: true,
+          moderation_status: 'pending',
+          publication_status: 'unpublished',
+          current_revision_number: 1,
+          submission_fingerprint: fingerprint,
+          created_by_ip_hash: ipHash,
+        })
+        .select('*')
+        .single();
+
+      if (insErr || !inserted) {
+        return jsonResponse({ error: insErr?.message || 'Could not save souvenir submission.' }, 500, headers);
+      }
+
+      // Insert initial attachments (marked is_approved = false until Super Admin approves)
+      const incomingAtts = Array.isArray(payload.attachments) ? payload.attachments : [];
+      const insertedAttIds: string[] = [];
+      if (incomingAtts.length > 0) {
+        const attRows = incomingAtts.map((a: any, idx: number) => ({
+          submission_id: inserted.id,
+          revision_number: 1,
+          attachment_role: sanitizePlainText(a.attachmentRole, 32),
+          bucket_name: sanitizePlainText(a.bucketName, 40),
+          storage_path: sanitizePlainText(a.storagePath, 300),
+          thumbnail_path: a.thumbnailPath ? sanitizePlainText(a.thumbnailPath, 300) : null,
+          print_original_path: a.printOriginalPath ? sanitizePlainText(a.printOriginalPath, 300) : null,
+          file_name: sanitizePlainText(a.fileName || 'attachment', 180),
+          file_ext: sanitizePlainText(a.fileExt || '', 16),
+          mime_type: sanitizePlainText(a.mimeType || 'application/octet-stream', 120),
+          original_size_bytes: Math.max(0, Number(a.originalSizeBytes || 0)),
+          compressed_size_bytes: Math.max(0, Number(a.compressedSizeBytes || 0)),
+          compression_status: ['pending', 'compressed', 'already_optimized', 'original_retained', 'failed'].includes(a.compressionStatus)
+            ? a.compressionStatus
+            : 'compressed',
+          width: a.width ? Number(a.width) : null,
+          height: a.height ? Number(a.height) : null,
+          audio_duration_seconds: a.audioDurationSeconds ? Number(a.audioDurationSeconds) : null,
+          checksum_sha256: a.checksumSha256 ? sanitizePlainText(a.checksumSha256, 80) : null,
+          display_order: idx,
+          is_approved: false,
+        }));
+
+        const { data: savedAtts, error: attErr } = await supabase
+          .from('souvenir_attachments')
+          .insert(attRows)
+          .select('id');
+        if (attErr) {
+          // Clean up orphan submission row if attachment persistence failed
+          await supabase.from('souvenir_submissions').delete().eq('id', inserted.id);
+          return jsonResponse({ error: `Attachment registration failed: ${attErr.message}` }, 500, headers);
+        }
+        for (const row of savedAtts || []) insertedAttIds.push(row.id);
+      }
+
+      // Insert revision 1, edit credential hash, and audit log
+      await Promise.all([
+        supabase.from('souvenir_revisions').insert({
+          submission_id: inserted.id,
+          revision_number: 1,
+          editor_role: 'contributor',
+          editor_name: contributorName,
+          editor_id: authUser?.id || null,
+          title,
+          category_id: categoryId,
+          contributor_name: contributorName,
+          contributor_type: contributorType,
+          ssc_batch: sscBatch,
+          content_html: contentHtml,
+          content_plain: contentPlain,
+          attachment_ids: insertedAttIds,
+          revision_status: 'pending',
+          change_summary: 'Initial public submission',
+        }),
+        supabase.from('souvenir_edit_tokens').insert({
+          submission_id: inserted.id,
+          token_hash: tokenHash,
+          mobile_last4: mobileNumber.slice(-4),
+          expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+        }),
+        supabase.from('souvenir_audit_logs').insert({
+          actor_type: 'contributor',
+          actor_id: authUser?.id || trackingId,
+          actor_name: contributorName,
+          action: 'SUBMISSION_CREATED',
+          resource_type: 'souvenir_submission',
+          resource_id: inserted.id,
+          new_state: { trackingId, categoryId, attachmentCount: insertedAttIds.length },
+        }),
+      ]);
+
+      return jsonResponse(
+        {
+          success: true,
+          id: inserted.id,
+          trackingId,
+          editToken,
+          createdAt: inserted.created_at,
+          moderationStatus: inserted.moderation_status,
+        },
+        201,
+        headers
+      );
+    }
+
+    // 5. Status Check by Tracking ID ONLY (Read-Only, Zero Private Data / Zero Edit Access)
+    if (action === 'track_status') {
+      const allowed = await checkRateLimit(supabase, `track:${ipHash}`, 60, 3600);
+      if (!allowed) {
+        return jsonResponse({ error: 'Too many lookup requests. Please wait a moment.' }, 429, headers);
+      }
+      const trackingId = sanitizePlainText(payload.trackingId, 40).toUpperCase();
+      if (!trackingId) {
+        return jsonResponse({ error: 'Tracking ID is required.' }, 400, headers);
+      }
+
+      const { data: row } = await supabase
+        .from('souvenir_submissions')
+        .select('id, tracking_id, title, category_id, moderation_status, publication_status, correction_message, rejection_reason, current_revision_number, created_at, updated_at, approved_at, published_at')
+        .eq('tracking_id', trackingId)
+        .eq('is_deleted', false)
+        .maybeSingle();
+
+      if (!row) {
+        return jsonResponse({ error: 'No submission found for this tracking ID.' }, 404, headers);
+      }
+
+      return jsonResponse({ success: true, statusRecord: row }, 200, headers);
+    }
+
+    // 6. Verify Ownership & Load Full Submission for Contributor Editing
+    if (action === 'verify_edit_access' || action === 'contributor_update') {
+      const trackingId = sanitizePlainText(payload.trackingId, 40).toUpperCase();
+      const rawToken = sanitizePlainText(payload.editToken, 80).toUpperCase();
+      const authUser = await getAuthenticatedUser(supabase, authHeader);
+
+      if (!trackingId) {
+        return jsonResponse({ error: 'Tracking ID is required.' }, 400, headers);
+      }
+
+      const { data: sub } = await supabase
+        .from('souvenir_submissions')
+        .select('*')
+        .eq('tracking_id', trackingId)
+        .eq('is_deleted', false)
+        .maybeSingle();
+
+      if (!sub) {
+        return jsonResponse({ error: 'Submission not found.' }, 404, headers);
+      }
+
+      let authorized = false;
+      if (authUser?.id && sub.auth_user_id && sub.auth_user_id === authUser.id) {
+        authorized = true;
+      } else if (rawToken) {
+        const tokenHash = await sha256Hex(rawToken);
+        const { data: tokenRow } = await supabase
+          .from('souvenir_edit_tokens')
+          .select('*')
+          .eq('submission_id', sub.id)
+          .eq('is_revoked', false)
+          .maybeSingle();
+
+        if (tokenRow) {
+          if (tokenRow.locked_until && new Date(tokenRow.locked_until) > new Date()) {
+            return jsonResponse({ error: 'Too many incorrect tokens. Please try again later.' }, 429, headers);
+          }
+          if (tokenRow.expires_at && new Date(tokenRow.expires_at) < new Date()) {
+            return jsonResponse({ error: 'Edit credential has expired.' }, 403, headers);
+          }
+          if (tokenRow.token_hash === tokenHash) {
+            authorized = true;
+            await supabase
+              .from('souvenir_edit_tokens')
+              .update({ failed_attempts: 0, locked_until: null, last_used_at: new Date().toISOString() })
+              .eq('id', tokenRow.id);
+          } else {
+            const nextFails = (tokenRow.failed_attempts || 0) + 1;
+            const lockUntil = nextFails >= 8 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
+            await supabase
+              .from('souvenir_edit_tokens')
+              .update({ failed_attempts: nextFails, locked_until: lockUntil })
+              .eq('id', tokenRow.id);
+          }
+        }
+      }
+
+      if (!authorized) {
+        return jsonResponse(
+          { error: 'Valid private editing credential or signed-in owner account is required.' },
+          403,
+          headers
+        );
+      }
+
+      if (action === 'verify_edit_access') {
+        const [{ data: atts }, { data: revs }] = await Promise.all([
+          supabase
+            .from('souvenir_attachments')
+            .select('*')
+            .eq('submission_id', sub.id)
+            .eq('is_deleted', false)
+            .order('display_order', { ascending: true }),
+          supabase
+            .from('souvenir_revisions')
+            .select('*')
+            .eq('submission_id', sub.id)
+            .order('revision_number', { ascending: false }),
+        ]);
+
+        const mappedAtts = (atts || []).map((a: any) => ({
+          id: a.id,
+          attachmentRole: a.attachment_role,
+          bucketName: a.bucket_name,
+          storagePath: a.storage_path,
+          thumbnailPath: a.thumbnail_path,
+          fileName: a.file_name,
+          mimeType: a.mime_type,
+          originalSizeBytes: a.original_size_bytes,
+          compressedSizeBytes: a.compressed_size_bytes,
+          compressionStatus: a.compression_status,
+          audioDurationSeconds: a.audio_duration_seconds,
+        }));
+        const signedMap = await buildSignedAttachmentMap(supabase, mappedAtts, 600);
+
+        return jsonResponse(
+          {
+            success: true,
+            submission: {
+              ...sub,
+              attachments: mappedAtts.map((a: any) => ({
+                ...a,
+                signedUrl: signedMap[a.id]?.url || null,
+                signedThumbnailUrl: signedMap[a.id]?.thumbUrl || null,
+              })),
+              revisions: revs || [],
+            },
+          },
+          200,
+          headers
+        );
+      }
+
+      // action === 'contributor_update'
+      const contributorName = sanitizePlainText(payload.contributorName ?? sub.contributor_name, 120);
+      const contributorType = sanitizePlainText(payload.contributorType ?? sub.contributor_type, 40);
+      const sscBatch = sanitizePlainText(payload.sscBatch ?? sub.ssc_batch, 40);
+      const mobileNumber = normalizeMobile(payload.mobileNumber ?? sub.mobile_number);
+      const email = sanitizePlainText(payload.email ?? sub.email, 140);
+      const title = sanitizePlainText(payload.title ?? sub.title, 200);
+      const categoryId = sanitizePlainText(payload.categoryId ?? sub.category_id, 60);
+      const contentHtml = stripDangerousHtml(String(payload.contentHtml ?? sub.content_html));
+      const contentPlain = htmlToPlain(contentHtml).slice(0, 25000);
+      const excerpt = contentPlain.slice(0, 220);
+
+      if (!contributorName || !title || !contentPlain || !mobileNumber) {
+        return jsonResponse({ error: 'Contributor name, title, content, and mobile are required.' }, 400, headers);
+      }
+
+      const nextRevision = (sub.current_revision_number || 1) + 1;
+
+      // Mark removed attachments as soft-deleted if removeAttachmentIds provided
+      const removeIds: string[] = Array.isArray(payload.removeAttachmentIds) ? payload.removeAttachmentIds : [];
+      if (removeIds.length > 0) {
+        await supabase
+          .from('souvenir_attachments')
+          .update({ is_deleted: true })
+          .eq('submission_id', sub.id)
+          .in('id', removeIds);
+      }
+
+      // Insert newly added attachments (unapproved until admin approves)
+      const newAtts = Array.isArray(payload.newAttachments) ? payload.newAttachments : [];
+      if (newAtts.length > 0) {
+        await supabase.from('souvenir_attachments').insert(
+          newAtts.map((a: any, idx: number) => ({
+            submission_id: sub.id,
+            revision_number: nextRevision,
+            attachment_role: sanitizePlainText(a.attachmentRole, 32),
+            bucket_name: sanitizePlainText(a.bucketName, 40),
+            storage_path: sanitizePlainText(a.storagePath, 300),
+            thumbnail_path: a.thumbnailPath ? sanitizePlainText(a.thumbnailPath, 300) : null,
+            file_name: sanitizePlainText(a.fileName || 'attachment', 180),
+            file_ext: sanitizePlainText(a.fileExt || '', 16),
+            mime_type: sanitizePlainText(a.mimeType || 'application/octet-stream', 120),
+            original_size_bytes: Math.max(0, Number(a.originalSizeBytes || 0)),
+            compressed_size_bytes: Math.max(0, Number(a.compressedSizeBytes || 0)),
+            compression_status: a.compressionStatus || 'compressed',
+            width: a.width ? Number(a.width) : null,
+            height: a.height ? Number(a.height) : null,
+            audio_duration_seconds: a.audioDurationSeconds ? Number(a.audioDurationSeconds) : null,
+            display_order: 100 + idx,
+            is_approved: false,
+          }))
+        );
+      }
+
+      const { data: activeAtts } = await supabase
+        .from('souvenir_attachments')
+        .select('id')
+        .eq('submission_id', sub.id)
+        .eq('is_deleted', false);
+
+      const wasPublishedOrApproved = sub.moderation_status === 'approved' || sub.publication_status === 'published';
+
+      // IMPORTANT RULE: Existing published snapshot stays intact if already published until admin re-approves!
+      await supabase
+        .from('souvenir_submissions')
+        .update({
+          contributor_name: contributorName,
+          contributor_type: contributorType,
+          ssc_batch: sscBatch,
+          mobile_number: mobileNumber,
+          email,
+          title,
+          category_id: categoryId,
+          content_html: contentHtml,
+          content_plain: contentPlain,
+          excerpt,
+          current_revision_number: nextRevision,
+          moderation_status: 'pending',
+          // Keep publication_status untouched if already published (live uses approved_content_snapshot!)
+          publication_status: wasPublishedOrApproved ? sub.publication_status : 'unpublished',
+        })
+        .eq('id', sub.id);
+
+      await Promise.all([
+        supabase.from('souvenir_revisions').insert({
+          submission_id: sub.id,
+          revision_number: nextRevision,
+          editor_role: 'contributor',
+          editor_name: contributorName,
+          editor_id: authUser?.id || null,
+          title,
+          category_id: categoryId,
+          contributor_name: contributorName,
+          contributor_type: contributorType,
+          ssc_batch: sscBatch,
+          content_html: contentHtml,
+          content_plain: contentPlain,
+          attachment_ids: (activeAtts || []).map((r: any) => r.id),
+          revision_status: 'pending',
+          change_summary: sanitizePlainText(payload.changeSummary || 'Contributor revision submitted', 240),
+        }),
+        supabase.from('souvenir_audit_logs').insert({
+          actor_type: 'contributor',
+          actor_id: authUser?.id || trackingId,
+          actor_name: contributorName,
+          action: wasPublishedOrApproved ? 'CONTRIBUTOR_REVISION_QUEUED' : 'CONTRIBUTOR_PENDING_UPDATED',
+          resource_type: 'souvenir_submission',
+          resource_id: sub.id,
+          new_state: { revisionNumber: nextRevision, keptLivePublished: wasPublishedOrApproved },
+        }),
+      ]);
+
+      return jsonResponse(
+        {
+          success: true,
+          revisionNumber: nextRevision,
+          keptLivePublished: wasPublishedOrApproved,
+        },
+        200,
+        headers
+      );
+    }
+
+    // 7. Public Signed Read URL (STRICTLY fails closed unless approved + published + approved attachment)
+    if (action === 'sign_public_attachment') {
+      const attachmentId = sanitizePlainText(payload.attachmentId, 60);
+      if (!attachmentId) return jsonResponse({ error: 'Attachment ID required' }, 400, headers);
+
+      const { data: att } = await supabase
+        .from('souvenir_attachments')
+        .select('*, souvenir_submissions!inner(moderation_status, publication_status, is_deleted)')
+        .eq('id', attachmentId)
+        .eq('is_deleted', false)
+        .eq('is_approved', true)
+        .neq('attachment_role', 'print_original')
+        .maybeSingle();
+
+      if (
+        !att ||
+        att.souvenir_submissions?.moderation_status !== 'approved' ||
+        att.souvenir_submissions?.publication_status !== 'published' ||
+        att.souvenir_submissions?.is_deleted === true
+      ) {
+        return jsonResponse({ error: 'Attachment is not publicly published.' }, 403, headers);
+      }
+
+      const { data: signed } = await supabase.storage
+        .from(att.bucket_name)
+        .createSignedUrl(att.storage_path, 300);
+
+      let signedThumbUrl = null;
+      if (att.thumbnail_path) {
+        const { data: thumbSigned } = await supabase.storage
+          .from('souvenir-thumbnails')
+          .createSignedUrl(att.thumbnail_path, 300);
+        signedThumbUrl = thumbSigned?.signedUrl || null;
+      }
+
+      return jsonResponse(
+        {
+          success: true,
+          signedUrl: signed?.signedUrl || null,
+          signedThumbnailUrl: signedThumbUrl,
+        },
+        200,
+        headers
+      );
+    }
+
+    // ── STRICT SUPER ADMIN ONLY ENDPOINTS ───────────────────────────────────────
+    const adminCheck = await verifySuperAdmin(supabase, authHeader);
+    if (!adminCheck.ok) {
+      return jsonResponse({ error: adminCheck.error || 'Super Admin authorization required' }, 403, headers);
+    }
+    const adminName = adminCheck.admin.full_name || adminCheck.admin.username || 'Super Admin';
+
+    if (action === 'admin_get_submission_detail') {
+      const subId = sanitizePlainText(payload.submissionId, 60);
+      const [{ data: sub }, { data: atts }, { data: revs }] = await Promise.all([
+        supabase.from('souvenir_submissions').select('*').eq('id', subId).maybeSingle(),
+        supabase.from('souvenir_attachments').select('*').eq('submission_id', subId).eq('is_deleted', false).order('display_order'),
+        supabase.from('souvenir_revisions').select('*').eq('submission_id', subId).order('revision_number', { ascending: false }),
+      ]);
+
+      if (!sub) return jsonResponse({ error: 'Submission not found' }, 404, headers);
+
+      const mappedAtts = (atts || []).map((a: any) => ({
+        ...a,
+        attachmentRole: a.attachment_role,
+        bucketName: a.bucket_name,
+        storagePath: a.storage_path,
+        thumbnailPath: a.thumbnail_path,
+        printOriginalPath: a.print_original_path,
+      }));
+      const signedMap = await buildSignedAttachmentMap(supabase, mappedAtts, 600);
+
+      return jsonResponse(
+        {
+          success: true,
+          submission: sub,
+          attachments: mappedAtts.map((a: any) => ({
+            ...a,
+            signedUrl: signedMap[a.id]?.url || null,
+            signedThumbnailUrl: signedMap[a.id]?.thumbUrl || null,
+          })),
+          revisions: revs || [],
+        },
+        200,
+        headers
+      );
+    }
+
+    if (action === 'admin_update_submission') {
+      const subId = sanitizePlainText(payload.submissionId, 60);
+      const { data: sub } = await supabase.from('souvenir_submissions').select('*').eq('id', subId).maybeSingle();
+      if (!sub) return jsonResponse({ error: 'Submission not found' }, 404, headers);
+
+      const nextRev = (sub.current_revision_number || 1) + 1;
+      const contentHtml = stripDangerousHtml(String(payload.contentHtml ?? sub.content_html));
+      const contentPlain = htmlToPlain(contentHtml).slice(0, 25000);
+      const excerpt = contentPlain.slice(0, 220);
+
+      const updates = {
+        contributor_name: sanitizePlainText(payload.contributorName ?? sub.contributor_name, 120),
+        contributor_type: sanitizePlainText(payload.contributorType ?? sub.contributor_type, 40),
+        ssc_batch: sanitizePlainText(payload.sscBatch ?? sub.ssc_batch, 40),
+        mobile_number: normalizeMobile(payload.mobileNumber ?? sub.mobile_number),
+        email: sanitizePlainText(payload.email ?? sub.email, 140),
+        title: sanitizePlainText(payload.title ?? sub.title, 200),
+        category_id: sanitizePlainText(payload.categoryId ?? sub.category_id, 60),
+        content_html: contentHtml,
+        content_plain: contentPlain,
+        excerpt,
+        is_featured: typeof payload.isFeatured === 'boolean' ? payload.isFeatured : sub.is_featured,
+        admin_notes: sanitizePlainText(payload.adminNotes ?? sub.admin_notes, 2000),
+        current_revision_number: nextRev,
+      };
+
+      await supabase.from('souvenir_submissions').update(updates).eq('id', subId);
+      await Promise.all([
+        supabase.from('souvenir_revisions').insert({
+          submission_id: subId,
+          revision_number: nextRev,
+          editor_role: 'super_admin',
+          editor_name: adminName,
+          editor_id: adminCheck.user.id,
+          title: updates.title,
+          category_id: updates.category_id,
+          contributor_name: updates.contributor_name,
+          contributor_type: updates.contributor_type,
+          ssc_batch: updates.ssc_batch,
+          content_html: updates.content_html,
+          content_plain: updates.content_plain,
+          revision_status: 'pending',
+          change_summary: sanitizePlainText(payload.changeSummary || 'Editorial edit by Super Admin', 240),
+        }),
+        supabase.from('souvenir_audit_logs').insert({
+          actor_type: 'super_admin',
+          actor_id: adminCheck.user.id,
+          actor_name: adminName,
+          action: 'ADMIN_EDITED_SUBMISSION',
+          resource_type: 'souvenir_submission',
+          resource_id: subId,
+          previous_state: { title: sub.title, categoryId: sub.category_id },
+          new_state: { title: updates.title, categoryId: updates.category_id, revisionNumber: nextRev },
+        }),
+      ]);
+
+      return jsonResponse({ success: true, revisionNumber: nextRev }, 200, headers);
+    }
+
+    if (action === 'admin_bulk_action') {
+      const ids: string[] = Array.isArray(payload.submissionIds) ? payload.submissionIds.slice(0, 200) : [];
+      const bulkAction = String(payload.bulkAction || '');
+      if (!ids.length) return jsonResponse({ error: 'No submissions selected.' }, 400, headers);
+
+      let processed = 0;
+      const errors: string[] = [];
+
+      if (bulkAction === 'change_category' && payload.categoryId) {
+        const { error } = await supabase
+          .from('souvenir_submissions')
+          .update({ category_id: sanitizePlainText(payload.categoryId, 60) })
+          .in('id', ids);
+        if (error) errors.push(error.message);
+        else processed = ids.length;
+      } else {
+        for (const id of ids) {
+          const res = await supabase.rpc('rpc_souvenir_admin_moderate_publish', {
+            p_submission_id: id,
+            p_action: bulkAction,
+            p_page_id: payload.pageId || null,
+            p_reason: sanitizePlainText(payload.reason || '', 500),
+            p_admin_notes: null,
+            p_admin_name: adminName,
+          });
+          if (res.error) errors.push(`${id}: ${res.error.message}`);
+          else processed++;
+        }
+      }
+
+      return jsonResponse({ success: errors.length === 0, processed, errors }, 200, headers);
+    }
+
+    if (action === 'admin_storage_audit') {
+      const buckets = [
+        'souvenir-images',
+        'souvenir-audio',
+        'souvenir-documents',
+        'souvenir-thumbnails',
+        'souvenir-exports',
+      ];
+      const [{ data: activeAtts }, { data: jobs }] = await Promise.all([
+        supabase
+          .from('souvenir_attachments')
+          .select('id, submission_id, bucket_name, storage_path, thumbnail_path, print_original_path, original_size_bytes, compressed_size_bytes, compression_status, file_name')
+          .eq('is_deleted', false),
+        supabase
+          .from('souvenir_processing_jobs')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(30),
+      ]);
+
+      const referencedSet = new Set<string>();
+      for (const a of activeAtts || []) {
+        if (a.bucket_name && a.storage_path) referencedSet.add(`${a.bucket_name}:${a.storage_path}`);
+        if (a.thumbnail_path) referencedSet.add(`souvenir-thumbnails:${a.thumbnail_path}`);
+        if (a.print_original_path) referencedSet.add(`souvenir-images:${a.print_original_path}`);
+      }
+
+      const bucketBreakdown: Record<string, { files: number; bytes: number }> = {};
+      const orphans: { bucket: string; path: string; sizeBytes: number; createdAt: string }[] = [];
+      let totalFiles = 0;
+      let totalBytes = 0;
+      const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+
+      const listRecursive = async (bucket: string, prefix = '') => {
+        const { data: items } = await supabase.storage.from(bucket).list(prefix, { limit: 500 });
+        for (const item of items || []) {
+          const fullPath = prefix ? `${prefix}/${item.name}` : item.name;
+          if (!item.id) {
+            await listRecursive(bucket, fullPath);
+          } else {
+            const size = Number(item.metadata?.size || 0);
+            bucketBreakdown[bucket].files += 1;
+            bucketBreakdown[bucket].bytes += size;
+            totalFiles += 1;
+            totalBytes += size;
+            const createdMs = item.created_at ? new Date(item.created_at).getTime() : Date.now();
+            if (bucket !== 'souvenir-exports' && !referencedSet.has(`${bucket}:${fullPath}`) && createdMs < cutoffMs) {
+              orphans.push({ bucket, path: fullPath, sizeBytes: size, createdAt: item.created_at });
+            }
+          }
+        }
+      };
+
+      for (const b of buckets) {
+        bucketBreakdown[b] = { files: 0, bytes: 0 };
+        await listRecursive(b);
+      }
+
+      const originalBytes = (activeAtts || []).reduce((acc: number, a: any) => acc + Number(a.original_size_bytes || 0), 0);
+      const compressedBytes = (activeAtts || []).reduce((acc: number, a: any) => acc + Number(a.compressed_size_bytes || 0), 0);
+      const largestFiles = [...(activeAtts || [])]
+        .sort((a: any, b: any) => Number(b.compressed_size_bytes || 0) - Number(a.compressed_size_bytes || 0))
+        .slice(0, 12);
+
+      await supabase.from('souvenir_storage_metrics').insert({
+        total_files: totalFiles,
+        total_bytes: totalBytes,
+        original_bytes: originalBytes,
+        compressed_bytes: compressedBytes,
+        bucket_breakdown: bucketBreakdown,
+      });
+
+      return jsonResponse(
+        {
+          success: true,
+          totalFiles,
+          totalBytes,
+          originalBytes,
+          compressedBytes,
+          savedBytes: Math.max(0, originalBytes - compressedBytes),
+          bucketBreakdown,
+          largestFiles,
+          orphans,
+          failedJobs: (jobs || []).filter((j: any) => j.status === 'failed'),
+          recentJobs: jobs || [],
+        },
+        200,
+        headers
+      );
+    }
+
+    if (action === 'admin_cleanup_orphans') {
+      const requested: { bucket: string; path: string }[] = Array.isArray(payload.orphans) ? payload.orphans.slice(0, 200) : [];
+      const { data: activeAtts } = await supabase
+        .from('souvenir_attachments')
+        .select('bucket_name, storage_path, thumbnail_path, print_original_path')
+        .eq('is_deleted', false);
+
+      const referencedSet = new Set<string>();
+      for (const a of activeAtts || []) {
+        if (a.bucket_name && a.storage_path) referencedSet.add(`${a.bucket_name}:${a.storage_path}`);
+        if (a.thumbnail_path) referencedSet.add(`souvenir-thumbnails:${a.thumbnail_path}`);
+        if (a.print_original_path) referencedSet.add(`souvenir-images:${a.print_original_path}`);
+      }
+
+      let removed = 0;
+      const byBucket: Record<string, string[]> = {};
+      for (const item of requested) {
+        if (!item?.bucket?.startsWith('souvenir-')) continue;
+        if (referencedSet.has(`${item.bucket}:${item.path}`)) continue; // Double-guard: NEVER delete referenced file!
+        byBucket[item.bucket] ??= [];
+        byBucket[item.bucket].push(item.path);
+      }
+
+      for (const [b, paths] of Object.entries(byBucket)) {
+        if (paths.length) {
+          await supabase.storage.from(b).remove(paths);
+          removed += paths.length;
+        }
+      }
+
+      await supabase.from('souvenir_audit_logs').insert({
+        actor_type: 'super_admin',
+        actor_id: adminCheck.user.id,
+        actor_name: adminName,
+        action: 'STORAGE_ORPHAN_CLEANUP',
+        resource_type: 'souvenir_storage',
+        resource_id: 'souvenir-buckets',
+        new_state: { removedCount: removed },
+      });
+
+      return jsonResponse({ success: true, removed }, 200, headers);
+    }
+
+    return jsonResponse({ error: `Unknown action: ${action}` }, 400, headers);
+  } catch (err: any) {
+    console.error('[souvenir-api] unhandled error:', err);
+    return jsonResponse({ error: err?.message || 'Unexpected error in souvenir-api' }, 500, headers);
+  }
+});

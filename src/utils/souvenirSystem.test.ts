@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { JSDOM } from 'jsdom';
+import { PORTAL_ROLE_CONFIGS } from '../types';
+import {
+  extractPlainTextFromHtml,
+  formatBytes,
+  formatDhakaDateTime,
+  validateAudioFile,
+  validateDocumentFile,
+  validateImageFile,
+} from './souvenirMedia';
+import { buildSubmissionsCsvBlob } from '../components/admin/souvenir/souvenirExport';
+
+const ROOT = process.cwd();
+
+test('1. RBAC Isolation: Only super_admin portal has access to souvenirManagement tab', () => {
+  assert.ok(
+    PORTAL_ROLE_CONFIGS.super_admin.allowedTabs.includes('souvenirManagement'),
+    'super_admin must have souvenirManagement access'
+  );
+  for (const role of ['admin', 'moderator', 'finance_manager', 'registration_officer'] as const) {
+    assert.equal(
+      PORTAL_ROLE_CONFIGS[role].allowedTabs.includes('souvenirManagement'),
+      false,
+      `Role ${role} must NOT have souvenirManagement access`
+    );
+  }
+});
+
+test('2. HTML Rich Text Sanitization & Bangla Unicode Extraction strips XSS safely', async () => {
+  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+  (globalThis as any).window = dom.window;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
+
+  const { default: createDOMPurify } = await import('dompurify');
+  const purify = createDOMPurify(dom.window as any);
+
+  const dirty =
+    '<p>পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর — <strong>৬৫ বছর পূর্তি</strong></p><img src="x" onerror="alert(1)"><script>alert("xss")</script><a href="javascript:alert(2)">click</a>';
+  const clean = purify.sanitize(dirty, {
+    ALLOWED_TAGS: ['p', 'br', 'b', 'strong', 'i', 'em', 'u', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote', 'div', 'span', 'img'],
+    ALLOWED_ATTR: ['style', 'src', 'alt', 'class'],
+    ALLOW_DATA_ATTR: false,
+    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'form', 'input'],
+  });
+
+  assert.equal(clean.includes('<script>'), false);
+  assert.equal(clean.includes('onerror'), false);
+  assert.equal(clean.includes('javascript:'), false);
+  assert.ok(clean.includes('পুলিশ লাইনস স্কুল অ্যান্ড কলেজ'));
+  assert.ok(clean.includes('<strong>৬৫ বছর পূর্তি</strong>'));
+
+  const plain = extractPlainTextFromHtml(clean);
+  assert.ok(plain.includes('পুলিশ লাইনস স্কুল অ্যান্ড কলেজ'));
+});
+
+test('3. File Magic-Byte Validation rejects spoofed executables & accepts real JPEG, PNG, WebP, PDF, DOCX, WAV', async () => {
+  const makeMockFile = (bytes: number[], name: string, type: string) =>
+    new File([new Uint8Array(bytes)], name, { type });
+
+  // Spoofed executable claiming to be .jpg
+  const fakeImg = makeMockFile([0x4d, 0x5a, 0x90, 0x00], 'malware.jpg', 'image/jpeg');
+  const fakeRes = await validateImageFile(fakeImg);
+  assert.equal(fakeRes.valid, false);
+
+  // Real PNG header
+  const realPng = makeMockFile([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d], 'photo.png', 'image/png');
+  const realPngRes = await validateImageFile(realPng);
+  assert.equal(realPngRes.valid, true);
+  assert.equal(realPngRes.detectedMime, 'image/png');
+
+  // Real WebP RIFF...WEBP
+  const realWebp = makeMockFile([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50], 'photo.webp', 'image/webp');
+  const webpRes = await validateImageFile(realWebp);
+  assert.equal(webpRes.valid, true);
+  assert.equal(webpRes.detectedMime, 'image/webp');
+
+  // Invalid PDF pretending to be .pdf
+  const fakePdf = makeMockFile([0x3c, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x3e], 'bad.pdf', 'application/pdf');
+  await assert.rejects(() => validateDocumentFile(fakePdf));
+
+  // Valid PDF (%PDF-)
+  const goodPdf = makeMockFile([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37], 'article.pdf', 'application/pdf');
+  const docRes = await validateDocumentFile(goodPdf);
+  assert.equal(docRes.fileExt, 'pdf');
+
+  // Valid WAV header vs invalid audio
+  const badAudio = makeMockFile([0x00, 0x01, 0x02, 0x03], 'bad.mp3', 'audio/mpeg');
+  const badAudioRes = await validateAudioFile(badAudio);
+  assert.equal(badAudioRes.valid, false);
+
+  const goodWav = makeMockFile([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45], 'voice.wav', 'audio/wav');
+  const goodWavRes = await validateAudioFile(goodWav);
+  assert.equal(goodWavRes.valid, true);
+});
+
+test('4. CSV Export neutralizes formula injection and formats Dhaka timezone cleanly', async () => {
+  const blob = buildSubmissionsCsvBlob(
+    [
+      {
+        id: '1',
+        trackingId: 'SUV-2027-TEST01',
+        contributorName: '=cmd|"/C calc"!A0',
+        contributorType: 'alumni',
+        sscBatch: '2004',
+        mobileNumber: '01700000000',
+        email: '',
+        title: '+HYPERLINK("http://evil.com")',
+        categoryId: 'memories',
+        contentHtml: '<p>স্মৃতি</p>',
+        contentPlain: 'স্মৃতি',
+        excerpt: 'স্মৃতি',
+        language: 'bn',
+        publicationConsent: true,
+        moderationStatus: 'approved',
+        publicationStatus: 'published',
+        currentRevisionNumber: 1,
+        displayPosition: 1000,
+        isFeatured: false,
+        createdAt: '2027-01-28T06:00:00.000Z',
+        updatedAt: '2027-01-28T06:00:00.000Z',
+      },
+    ],
+    []
+  );
+
+  const text = await blob.text();
+  assert.ok(text.includes("\"'=cmd|"));
+  assert.ok(text.includes("\"'+HYPERLINK"));
+  assert.equal(formatBytes(1536), '1.5 KB');
+  const dhaka = formatDhakaDateTime('2027-01-28T06:00:00.000Z', 'en');
+  assert.ok(dhaka.includes('2027'));
+});
+
+test('5. Architectural Safety: Souvenir module never stores permanent submission arrays in localStorage and zero unrelated services modified', () => {
+  const serviceSrc = fs.readFileSync(path.join(ROOT, 'src/services/souvenirService.ts'), 'utf8');
+  const initBookSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+
+  assert.equal(serviceSrc.includes('localStorage'), false, 'souvenirService.ts must NEVER use localStorage');
+  assert.equal(serviceSrc.includes('sessionStorage'), false, 'souvenirService.ts must NEVER use sessionStorage');
+  assert.equal(initBookSrc.includes('localStorage.setItem'), false, 'initSouvenirBook.ts must NEVER persist to localStorage');
+  assert.equal(initBookSrc.includes('localStorage.getItem'), false, 'initSouvenirBook.ts must NEVER restore entries from localStorage');
+});

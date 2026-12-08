@@ -1,4 +1,11 @@
 import { BOOK_DEMO } from './souvenirDemoData';
+import {
+  SouvenirCategory,
+  SouvenirPageModel,
+  SouvenirSubmission,
+} from '../../types/souvenir';
+import { PublicSouvenirCatalogResponse } from '../../services/souvenirService';
+import { sanitizeSouvenirHtml } from '../../utils/souvenirMedia';
 
 export type BookLanguage = 'bn' | 'en';
 
@@ -7,18 +14,31 @@ export interface SouvenirVoice {
   duration: number;
 }
 
+export interface SouvenirDocumentLink {
+  fileName: string;
+  url: string;
+  mimeType: string;
+}
+
 export interface SouvenirEntry {
   id: string;
+  trackingId?: string;
   author: string;
   role: 'teacher' | 'former' | 'current';
   batch?: string;
   classYear?: string;
   title: string;
   memory: string;
+  contentHtml?: string;
   category?: string;
   seal?: string;
   photos: string[];
+  thumbnails?: string[];
   voice?: SouvenirVoice;
+  documents?: SouvenirDocumentLink[];
+  isFeatured?: boolean;
+  assignedPageId?: string | null;
+  displayPosition?: number;
 }
 
 interface PageModel {
@@ -53,6 +73,12 @@ interface PhotoDragState {
 
 export interface SouvenirBookController {
   setLanguage: (lang: BookLanguage) => void;
+  setPublishedCatalog: (
+    catalog: PublicSouvenirCatalogResponse,
+    categories: SouvenirCategory[],
+    showSampleWhenEmpty?: boolean
+  ) => void;
+  openEntryByTrackingId: (trackingId: string) => void;
   destroy: () => void;
 }
 
@@ -170,6 +196,13 @@ const I18N: Record<BookLanguage, Record<string, string>> = {
     readFull: 'Read',
     readFullAria: 'Read full memory: {title}',
     jumpIndexPage: 'Book Index (I)',
+    fullscreenEnter: 'Fullscreen',
+    fullscreenExit: 'Exit Fullscreen',
+    shareEntry: 'Share / Copy Link',
+    shareCopied: 'Link copied!',
+    attachmentsHeading: 'Attached Documents',
+    featuredBadge: 'Featured',
+    jumpToPage: 'Jump to page',
   },
   bn: {
     title: 'স্মরণিকা গ্রন্থ',
@@ -284,6 +317,13 @@ const I18N: Record<BookLanguage, Record<string, string>> = {
     readFull: 'পড়ুন',
     readFullAria: 'সম্পূর্ণ স্মৃতি পড়ুন: {title}',
     jumpIndexPage: 'বইয়ের সূচি (I)',
+    fullscreenEnter: 'পূর্ণ পর্দা',
+    fullscreenExit: 'স্বাভাবিক পর্দা',
+    shareEntry: 'শেয়ার / লিংক কপি',
+    shareCopied: 'লিংক কপি হয়েছে!',
+    attachmentsHeading: 'সংযুক্ত ডকুমেন্টসমূহ',
+    featuredBadge: 'বিশেষ নির্বাচিত',
+    jumpToPage: 'পৃষ্ঠায় যান',
   },
 };
 
@@ -314,6 +354,7 @@ const STORAGE = {
   entries: 'souvenir-book.entries.v1',
   sound: 'souvenir-book.sound',
 };
+void STORAGE;
 
 const MAX_PHOTOS = 5;
 const MAX_CHARACTERS = 400;
@@ -424,7 +465,8 @@ export async function ensureTurnJs(): Promise<any> {
 
 export function initSouvenirBook(
   root: HTMLElement,
-  initialLanguage: BookLanguage
+  initialLanguage: BookLanguage,
+  callbacks?: { onRequestSubmitMode?: () => void }
 ): SouvenirBookController {
   const abortController = new AbortController();
   const { signal } = abortController;
@@ -479,13 +521,16 @@ export function initSouvenirBook(
       : null;
 
   let language: BookLanguage = initialLanguage;
-  let sound = getStored(STORAGE.sound) !== 'off';
+  let sound = true;
   let audioCtx: AudioContext | undefined;
   let audioResume: Promise<void> | null | undefined;
   let soundRevision = 0;
   const paperBuffers = new Map<PaperSoundEffect, AudioBuffer>();
   const activePaperSounds = new Set<AudioBufferSourceNode>();
-  let entries: SouvenirEntry[] = restoreEntries();
+  let entries: SouvenirEntry[] = [];
+  let publishedPageModels: SouvenirPageModel[] = [];
+  let showSampleFallback = true;
+  let activeCategoryMap = new Map(CATEGORIES);
   let photos: string[] = [];
   let photoBusy = false;
   let voiceDraft: SouvenirVoice | null = null;
@@ -537,41 +582,50 @@ export function initSouvenirBook(
   const indexEmptyState = qs('index-empty-state');
   const indexJumpFolio1 = qs<HTMLButtonElement>('index-jump-folio1');
 
-  function getStored(key: string): string | null {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
+  // Local browser persistence intentionally disabled: persistent souvenir data is stored globally in Supabase.
+  function mapBackendSubmissionToEntry(sub: SouvenirSubmission): SouvenirEntry {
+    const atts = sub.attachments || [];
+    const imageAtts = atts.filter((a) =>
+      ['author_photo', 'supporting_image', 'inline_image'].includes(a.attachmentRole)
+    );
+    const audioAtt = atts.find((a) => a.attachmentRole === 'audio');
+    const docAtts = atts
+      .filter((a) => a.attachmentRole === 'document' && a.signedUrl)
+      .map((a) => ({
+        fileName: a.fileName,
+        url: a.signedUrl as string,
+        mimeType: a.mimeType,
+      }));
 
-  function setPreference(key: string, value: string): void {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      /* Preference still persists for session. */
-    }
-  }
+    const roleMapped: 'former' | 'current' | 'teacher' =
+      sub.contributorType === 'current_student'
+        ? 'current'
+        : sub.contributorType === 'current_teacher' || sub.contributorType === 'former_teacher'
+          ? 'teacher'
+          : 'former';
 
-  function restoreEntries(): SouvenirEntry[] {
-    try {
-      const saved = JSON.parse(getStored(STORAGE.entries) || '[]');
-      if (!Array.isArray(saved)) return [];
-      return saved.filter(
-        (entry: any): entry is SouvenirEntry =>
-          entry &&
-          typeof entry.id === 'string' &&
-          (['title', 'author', 'memory'] as const).every((key) => typeof entry[key] === 'string') &&
-          Array.isArray(entry.photos) &&
-          entry.photos.length > 0 &&
-          entry.photos.every(
-            (photo: unknown) =>
-              typeof photo === 'string' && /^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(photo)
-          )
-      );
-    } catch {
-      return [];
-    }
+    return {
+      id: sub.id,
+      trackingId: sub.trackingId,
+      author: sub.contributorName,
+      role: roleMapped,
+      batch: roleMapped === 'former' ? sub.sscBatch : '',
+      classYear: roleMapped === 'current' ? sub.sscBatch : '',
+      title: sub.title,
+      memory: sub.contentPlain || sub.excerpt || '',
+      contentHtml: sub.contentHtml,
+      category: sub.categoryId,
+      photos: imageAtts.map((a) => a.signedUrl || a.signedThumbnailUrl || '').filter(Boolean),
+      thumbnails: imageAtts.map((a) => a.signedThumbnailUrl || a.signedUrl || '').filter(Boolean),
+      voice:
+        audioAtt && audioAtt.signedUrl
+          ? { src: audioAtt.signedUrl, duration: Number(audioAtt.audioDurationSeconds || 30) }
+          : undefined,
+      documents: docAtts,
+      isFeatured: sub.isFeatured,
+      assignedPageId: sub.assignedPageId || null,
+      displayPosition: sub.displayPosition || 0,
+    };
   }
 
   function t(key: string, values: Record<string, string | number> = {}): string {
@@ -913,6 +967,12 @@ export function initSouvenirBook(
     const label = element('div', 'category-stamp');
     label.append(stamp, element('span', '', category[language]));
     return label;
+  }
+
+  // Override category lookup cleanly inside openEntry/tags using activeCategoryMap
+  function lookupCategory(value?: string) {
+    if (!value) return null;
+    return activeCategoryMap.get(value) || CATEGORIES.get(value) || null;
   }
 
   function renderPreview(): void {
@@ -1392,12 +1452,6 @@ export function initSouvenirBook(
     };
     if (voiceDraft) entry.voice = voiceDraft;
     const updated = [...entries, entry];
-    try {
-      localStorage.setItem(STORAGE.entries, JSON.stringify(updated));
-    } catch {
-      setStatus('storageError');
-      return;
-    }
     entries = updated;
     photos = [];
     voiceDraft = null;
@@ -1458,13 +1512,40 @@ export function initSouvenirBook(
     const article = qs('entry-full');
     const title = element('h2', '', entry.title);
     title.id = 'souvenir-detail-title';
-    article.replaceChildren(
-      title,
-      element('p', 'preview-byline', byline(entry)),
-      gallery(entry, true, initialPhoto),
-      element('p', 'full-memory', entry.memory)
-    );
-    if (isVoiceRecording(entry.voice)) {
+
+    const bylineRow = element('div', 'entry-meta-bar');
+    const bylineEl = element('p', 'preview-byline', byline(entry));
+    bylineRow.append(bylineEl);
+    if (entry.isFeatured) {
+      bylineRow.append(element('span', 'entry-featured-pill', `★ ${t('featuredBadge')}`));
+    }
+    if (entry.trackingId) {
+      const shareBtn = createButton('button parchment-button entry-share-btn', `↗ ${t('shareEntry')}`);
+      shareBtn.addEventListener('click', () => {
+        const shareUrl = `${window.location.origin}/souvenir?read=${encodeURIComponent(entry.trackingId!)}`;
+        if (navigator.share) {
+          navigator.share({ title: entry.title, url: shareUrl }).catch(() => undefined);
+        } else {
+          navigator.clipboard?.writeText(shareUrl).then(() => {
+            shareBtn.textContent = `✓ ${t('shareCopied')}`;
+            setTimeout(() => {
+              shareBtn.textContent = `↗ ${t('shareEntry')}`;
+            }, 2000);
+          });
+        }
+      });
+      bylineRow.append(shareBtn);
+    }
+
+    const bodyNode = element('div', 'full-memory souvenir-rich-html');
+    if (entry.contentHtml) {
+      bodyNode.innerHTML = sanitizeSouvenirHtml(entry.contentHtml);
+    } else {
+      bodyNode.textContent = entry.memory;
+    }
+
+    article.replaceChildren(title, bylineRow, gallery(entry, true, initialPhoto), bodyNode);
+    if (entry.voice && entry.voice.src && (entry.voice.src.startsWith('http') || isVoiceRecording(entry.voice))) {
       const section = element('div', 'entry-voice');
       const label = element('h3', '', t('voiceRecording'));
       const player = element('audio', 'voice-player');
@@ -1475,9 +1556,27 @@ export function initSouvenirBook(
       section.append(label, player);
       article.append(section);
     }
-    const category = categoryStamp(entry.category);
-    if (category) {
-      article.append(category);
+    if (entry.documents && entry.documents.length > 0) {
+      const docWrap = element('div', 'entry-docs');
+      docWrap.append(element('h3', '', t('attachmentsHeading')));
+      const docList = element('div', 'entry-doc-links');
+      entry.documents.forEach((doc) => {
+        const a = element('a', 'button parchment-button entry-doc-link', `📄 ${doc.fileName}`);
+        a.href = doc.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        docList.append(a);
+      });
+      docWrap.append(docList);
+      article.append(docWrap);
+    }
+    const catObj = lookupCategory(entry.category);
+    if (catObj) {
+      const stamp = element('span', 'wax-seal preview-seal', catObj.seal ? num(catObj.seal) : '✦');
+      stamp.setAttribute('aria-hidden', 'true');
+      const label = element('div', 'category-stamp');
+      label.append(stamp, element('span', '', catObj[language]));
+      article.append(label);
     } else if (entry.seal && Object.prototype.hasOwnProperty.call(LEGACY_SEALS, entry.seal)) {
       const stamp = element('span', 'wax-seal preview-seal', LEGACY_SEALS[entry.seal]);
       stamp.setAttribute('aria-label', t(entry.seal));
@@ -1543,8 +1642,7 @@ export function initSouvenirBook(
   }
 
   function getEntryCategoryLabel(entry: SouvenirEntry): string | null {
-    if (!entry.category) return null;
-    const cat = CATEGORIES.get(entry.category);
+    const cat = lookupCategory(entry.category);
     if (cat) return cat[language];
     if (entry.category === 'favorite-teachers') {
       return language === 'bn' ? 'প্রিয় শিক্ষকদের কথা' : 'Favorite Teachers';
@@ -1886,6 +1984,32 @@ export function initSouvenirBook(
   }
 
   function buildLivePages(width: number, height: number): PageModel[] {
+    if (publishedPageModels.length > 0 && entries.length > 0) {
+      const result: PageModel[] = [];
+      for (const pg of publishedPageModels) {
+        const itemsOnPage = entries
+          .filter((e) => e.assignedPageId === pg.id)
+          .sort((a, b) => (a.displayPosition || 0) - (b.displayPosition || 0));
+        if (itemsOnPage.length > 0) {
+          result.push({
+            type: 'memories',
+            sampleHeading: language === 'bn' ? pg.titleBn : pg.titleEn,
+            items: itemsOnPage,
+          });
+        }
+      }
+      const unassigned = entries.filter(
+        (e) => !e.assignedPageId || !publishedPageModels.some((p) => p.id === e.assignedPageId)
+      );
+      if (unassigned.length > 0) {
+        result.push({
+          type: 'memories',
+          sampleHeading: t('leaves'),
+          items: unassigned,
+        });
+      }
+      if (result.length > 0) return result;
+    }
     return [
       ...measurePages('index', width, height).map((items) => ({ type: 'index' as const, items })),
       ...measurePages('memories', width, height).map((items) => ({ type: 'memories' as const, items })),
@@ -1893,7 +2017,7 @@ export function initSouvenirBook(
   }
 
   function showingSampleMemories(): boolean {
-    return isSample || entries.length === 0;
+    return isSample || (entries.length === 0 && showSampleFallback);
   }
 
   function buildSamplePages(): PageModel[] {
@@ -1945,6 +2069,18 @@ export function initSouvenirBook(
     qs<HTMLButtonElement>('next').disabled = last >= pages.length;
     qs('left-edge-stack').style.width = `${Math.min(13, 2 + (first - 1) * 1.5)}px`;
     qs('right-edge-stack').style.width = `${Math.min(13, 2 + (pages.length - last) * 1.5)}px`;
+    const jumpSelect = root.querySelector<HTMLSelectElement>('[data-sb-id="jump-to-page"]');
+    if (jumpSelect) {
+      jumpSelect.replaceChildren(
+        ...pages.map((pg, idx) =>
+          new Option(
+            `${toRoman(idx + 1)} — ${pg.sampleHeading || t('leaves')}`,
+            String(idx + 1)
+          )
+        )
+      );
+      jumpSelect.value = String(currentFolio);
+    }
     for (const wrapper of qs('book').querySelectorAll<HTMLElement>('.page-wrapper')) {
       const folio = Number(wrapper.getAttribute('page')) - Number(desktop);
       (wrapper as HTMLElement & { inert: boolean }).inert = !visible.includes(folio);
@@ -2051,6 +2187,10 @@ export function initSouvenirBook(
 
   function showMode(target: 'cover' | 'reader' | 'writer' | 'sample'): void {
     if (destroyed) return;
+    if (target === 'writer' && callbacks?.onRequestSubmitMode) {
+      callbacks.onRequestSubmitMode();
+      return;
+    }
     if (mode === 'writer' && target !== 'writer') {
       stopVoiceRecording();
       if (!voicePreview.hidden) voicePreview.pause();
@@ -2092,6 +2232,10 @@ export function initSouvenirBook(
 
   function openCover(target: 'reader' | 'writer' | 'sample'): void {
     if (opening || destroyed) return;
+    if (target === 'writer' && callbacks?.onRequestSubmitMode) {
+      callbacks.onRequestSubmitMode();
+      return;
+    }
     opening = true;
     const vendorPromise = target === 'reader' || target === 'sample' ? ensureTurnJs().catch(() => null) : null;
     playBookRecording(coverOpenAudio, {
@@ -2301,10 +2445,30 @@ export function initSouvenirBook(
     'click',
     () => {
       sound = !sound;
-      setPreference(STORAGE.sound, sound ? 'on' : 'off');
       updateSoundButton();
       if (sound) playPaperSound('settle');
       else stopPaperSounds();
+    },
+    { signal }
+  );
+
+  root.querySelector('[data-sb-id="fullscreen-btn"]')?.addEventListener(
+    'click',
+    () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => undefined);
+      } else {
+        root.requestFullscreen?.().catch(() => undefined);
+      }
+    },
+    { signal }
+  );
+
+  root.querySelector<HTMLSelectElement>('[data-sb-id="jump-to-page"]')?.addEventListener(
+    'change',
+    (event) => {
+      const targetFolio = Number((event.target as HTMLSelectElement).value);
+      if (targetFolio) navigateTo(targetFolio);
     },
     { signal }
   );
@@ -2491,6 +2655,30 @@ export function initSouvenirBook(
       language = nextLang;
       renderLanguage();
       if (mode === 'reader') rebuildFixedPageLayout();
+    },
+    setPublishedCatalog(
+      catalog: PublicSouvenirCatalogResponse,
+      categoriesList: SouvenirCategory[],
+      sampleFallback = true
+    ) {
+      if (destroyed) return;
+      showSampleFallback = sampleFallback;
+      publishedPageModels = catalog.pages || [];
+      if (categoriesList.length > 0) {
+        const nextCats = new Map(CATEGORIES);
+        for (const c of categoriesList) {
+          nextCats.set(c.id, { bn: c.nameBn, en: c.nameEn, seal: c.sealNumber || 1 });
+        }
+        activeCategoryMap = nextCats;
+      }
+      entries = (catalog.items || []).map(mapBackendSubmissionToEntry);
+      renderCounter();
+      if (mode === 'reader') rebuildFixedPageLayout();
+    },
+    openEntryByTrackingId(trackingId: string) {
+      if (destroyed || !trackingId) return;
+      const match = entries.find((e) => e.trackingId === trackingId.toUpperCase());
+      if (match) openEntry(match);
     },
     destroy() {
       destroyed = true;

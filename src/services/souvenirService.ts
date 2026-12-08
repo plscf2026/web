@@ -1,0 +1,1213 @@
+import { supabase } from './supabase';
+import {
+  SouvenirAttachment,
+  SouvenirAuditLog,
+  SouvenirCategory,
+  SouvenirContributorType,
+  SouvenirDashboardStats,
+  SouvenirEdition,
+  SouvenirFeatureFlags,
+  SouvenirMediaPolicy,
+  SouvenirPageModel,
+  SouvenirPageTemplate,
+  SouvenirPublicationVersion,
+  SouvenirRevision,
+  SouvenirStorageAudit,
+  SouvenirSubmission,
+  DEFAULT_SOUVENIR_FEATURE_FLAGS,
+  DEFAULT_SOUVENIR_MEDIA_POLICY,
+} from '../types/souvenir';
+
+export interface PublicSouvenirConfig {
+  featureFlags: SouvenirFeatureFlags;
+  mediaPolicy: SouvenirMediaPolicy;
+  categories: SouvenirCategory[];
+  captcha: {
+    question: string;
+    token: string;
+  };
+}
+
+export interface PublicSouvenirCatalogResponse {
+  enabled: boolean;
+  edition: SouvenirEdition | null;
+  pages: SouvenirPageModel[];
+  items: SouvenirSubmission[];
+  total: number;
+}
+
+export interface SubmitContributionInput {
+  contributorName: string;
+  contributorType: SouvenirContributorType;
+  sscBatch: string;
+  mobileNumber: string;
+  email?: string;
+  title: string;
+  categoryId: string;
+  contentHtml: string;
+  contentPlain: string;
+  language: 'bn' | 'en';
+  publicationConsent: boolean;
+  attachments: Array<Omit<SouvenirAttachment, 'id' | 'signedUrl' | 'signedThumbnailUrl'>>;
+  captchaAnswer: string;
+  captchaToken: string;
+}
+
+export interface AdminListFilters {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  moderationStatus?: string;
+  publicationStatus?: string;
+  contributorType?: string;
+  batch?: string;
+  categoryId?: string;
+  pageId?: string;
+  unassignedOnly?: boolean;
+  featuredOnly?: boolean;
+  hasAudio?: boolean | null;
+  attachmentRole?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  approvalFrom?: string;
+  approvalTo?: string;
+  includeDeleted?: boolean;
+  sortBy?: 'created_desc' | 'created_asc' | 'batch_desc' | 'batch_asc' | 'title_asc' | 'position_asc';
+}
+
+function sanitizeFileSegment(name: string): string {
+  return (name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+}
+
+function randomPathId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function resolvePublicSignedAttachments(
+  items: SouvenirSubmission[]
+): Promise<SouvenirSubmission[]> {
+  const tasks: Promise<void>[] = [];
+  for (const sub of items) {
+    for (const att of sub.attachments || []) {
+      if (att.storagePath && att.bucketName) {
+        tasks.push(
+          supabase.storage
+            .from(att.bucketName)
+            .createSignedUrl(att.storagePath, 600)
+            .then(({ data }) => {
+              att.signedUrl = data?.signedUrl || null;
+            })
+            .catch(() => undefined)
+        );
+      }
+      if (att.thumbnailPath) {
+        tasks.push(
+          supabase.storage
+            .from('souvenir-thumbnails')
+            .createSignedUrl(att.thumbnailPath, 600)
+            .then(({ data }) => {
+              att.signedThumbnailUrl = data?.signedUrl || null;
+            })
+            .catch(() => undefined)
+        );
+      }
+    }
+  }
+  await Promise.all(tasks);
+  return items;
+}
+
+function mapCategoryRow(row: any): SouvenirCategory {
+  return {
+    id: String(row.id),
+    nameBn: String(row.name_bn ?? row.nameBn ?? ''),
+    nameEn: String(row.name_en ?? row.nameEn ?? ''),
+    descriptionBn: String(row.description_bn ?? row.descriptionBn ?? ''),
+    descriptionEn: String(row.description_en ?? row.descriptionEn ?? ''),
+    sealNumber: Number(row.seal_number ?? row.sealNumber ?? 1),
+    iconGlyph: String(row.icon_glyph ?? row.iconGlyph ?? '✦'),
+    sortOrder: Number(row.sort_order ?? row.sortOrder ?? 0),
+    isEnabled: row.is_enabled ?? row.isEnabled ?? true,
+  };
+}
+
+function mapPageRow(row: any): SouvenirPageModel {
+  return {
+    id: String(row.id),
+    editionId: String(row.edition_id ?? row.editionId ?? ''),
+    pageNumber: Number(row.page_number ?? row.pageNumber ?? 1),
+    titleBn: String(row.title_bn ?? row.titleBn ?? ''),
+    titleEn: String(row.title_en ?? row.titleEn ?? ''),
+    subtitleBn: String(row.subtitle_bn ?? row.subtitleBn ?? ''),
+    subtitleEn: String(row.subtitle_en ?? row.subtitleEn ?? ''),
+    layoutTemplate: (row.layout_template ?? row.layoutTemplate ?? 'classic_list') as SouvenirPageTemplate,
+    isVisible: Boolean(row.is_visible ?? row.isVisible ?? true),
+    isPublished: Boolean(row.is_published ?? row.isPublished ?? false),
+    displayRank: Number(row.display_rank ?? row.displayRank ?? 1000),
+  };
+}
+
+function mapSubmissionRow(row: any): SouvenirSubmission {
+  return {
+    id: String(row.id),
+    trackingId: String(row.tracking_id ?? row.trackingId ?? ''),
+    contributorName: String(row.contributor_name ?? row.contributorName ?? ''),
+    contributorType: (row.contributor_type ?? row.contributorType ?? 'other') as SouvenirContributorType,
+    sscBatch: String(row.ssc_batch ?? row.sscBatch ?? ''),
+    mobileNumber: row.mobile_number ?? row.mobileNumber ?? '',
+    email: row.email ?? '',
+    title: String(row.title ?? ''),
+    categoryId: String(row.category_id ?? row.categoryId ?? 'other'),
+    contentHtml: String(row.content_html ?? row.contentHtml ?? ''),
+    contentPlain: String(row.content_plain ?? row.contentPlain ?? ''),
+    excerpt: String(row.excerpt ?? ''),
+    language: row.language === 'en' ? 'en' : 'bn',
+    publicationConsent: Boolean(row.publication_consent ?? row.publicationConsent ?? true),
+    moderationStatus: (row.moderation_status ?? row.moderationStatus ?? 'pending') as SouvenirSubmission['moderationStatus'],
+    publicationStatus: (row.publication_status ?? row.publicationStatus ?? 'unpublished') as SouvenirSubmission['publicationStatus'],
+    currentRevisionNumber: Number(row.current_revision_number ?? row.currentRevisionNumber ?? 1),
+    publishedRevisionNumber: row.published_revision_number ?? row.publishedRevisionNumber ?? null,
+    approvedContentSnapshot: row.approved_content_snapshot ?? row.approvedContentSnapshot ?? null,
+    assignedPageId: row.assigned_page_id ?? row.assignedPageId ?? null,
+    displayPosition: Number(row.display_position ?? row.displayPosition ?? 0),
+    isFeatured: Boolean(row.is_featured ?? row.isFeatured ?? false),
+    isDeleted: Boolean(row.is_deleted ?? row.isDeleted ?? false),
+    adminNotes: row.admin_notes ?? row.adminNotes ?? '',
+    rejectionReason: row.rejection_reason ?? row.rejectionReason ?? '',
+    correctionMessage: row.correction_message ?? row.correctionMessage ?? '',
+    reviewedByName: row.reviewed_by_name ?? row.reviewedByName ?? null,
+    approvedAt: row.approved_at ?? row.approvedAt ?? null,
+    publishedAt: row.published_at ?? row.publishedAt ?? null,
+    createdAt: String(row.created_at ?? row.createdAt ?? ''),
+    updatedAt: String(row.updated_at ?? row.updatedAt ?? ''),
+    attachmentStats: row.attachmentStats ?? undefined,
+    attachments: Array.isArray(row.attachments) ? row.attachments : undefined,
+    revisions: Array.isArray(row.revisions) ? row.revisions : undefined,
+  };
+}
+
+export const SouvenirService = {
+  // ── 1. PUBLIC ENDPOINTS (NO PII, APPROVAL-GATED) ────────────────────────────
+  async getPublicConfig(): Promise<PublicSouvenirConfig> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_get_public_config');
+    if (error) throw new Error(error.message);
+    return {
+      featureFlags: {
+        ...DEFAULT_SOUVENIR_FEATURE_FLAGS,
+        ...(data?.featureFlags || {}),
+      },
+      mediaPolicy: {
+        ...DEFAULT_SOUVENIR_MEDIA_POLICY,
+        ...(data?.mediaPolicy || {}),
+      },
+      categories: Array.isArray(data?.categories)
+        ? data.categories.map(mapCategoryRow)
+        : [],
+      captcha: data?.captcha || { question: '2 + 3 = ?', token: '' },
+    };
+  },
+
+  async getPublicCatalog(params: {
+    page?: number;
+    pageSize?: number;
+    categoryId?: string;
+    batch?: string;
+    search?: string;
+    pageId?: string;
+  } = {}): Promise<PublicSouvenirCatalogResponse> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_public_catalog', {
+      p_page: params.page || 1,
+      p_page_size: params.pageSize || 100,
+      p_category_id: params.categoryId || null,
+      p_batch: params.batch || null,
+      p_search: params.search || null,
+      p_page_id: params.pageId || null,
+    });
+    if (error) throw new Error(error.message);
+
+    const rawItems = Array.isArray(data?.items)
+      ? data.items.map(mapSubmissionRow)
+      : [];
+    const itemsWithSignedUrls = await resolvePublicSignedAttachments(rawItems);
+
+    return {
+      enabled: data?.enabled !== false,
+      edition: data?.edition
+        ? {
+            id: String(data.edition.id),
+            slug: String(data.edition.slug),
+            titleBn: String(data.edition.titleBn),
+            titleEn: String(data.edition.titleEn),
+            subtitleBn: String(data.edition.subtitleBn || ''),
+            subtitleEn: String(data.edition.subtitleEn || ''),
+            editionStatus: 'published',
+            versionNumber: Number(data.edition.versionNumber || 1),
+            publishedAt: data.edition.publishedAt || null,
+          }
+        : null,
+      pages: Array.isArray(data?.pages) ? data.pages.map(mapPageRow) : [],
+      items: itemsWithSignedUrls,
+      total: Number(data?.total || 0),
+    };
+  },
+
+  async uploadFileToPrivateBucket(
+    bucketName: 'souvenir-images' | 'souvenir-audio' | 'souvenir-documents' | 'souvenir-thumbnails',
+    blob: Blob,
+    fileName: string,
+    mimeType: string
+  ): Promise<string> {
+    const now = new Date();
+    const ym = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const objectPath = `submissions/${ym}/${randomPathId()}-${sanitizeFileSegment(fileName)}`;
+
+    const { error } = await supabase.storage.from(bucketName).upload(objectPath, blob, {
+      contentType: mimeType,
+      upsert: false,
+      cacheControl: '31536000',
+    });
+
+    if (error) {
+      throw new Error(`Upload to ${bucketName} failed: ${error.message}`);
+    }
+    return objectPath;
+  },
+
+  async submitContribution(input: SubmitContributionInput): Promise<{
+    id: string;
+    trackingId: string;
+    editToken: string;
+    createdAt: string;
+  }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_submit_contribution', {
+      p_contributor_name: input.contributorName,
+      p_contributor_type: input.contributorType,
+      p_ssc_batch: input.sscBatch,
+      p_mobile_number: input.mobileNumber,
+      p_email: input.email || '',
+      p_title: input.title,
+      p_category_id: input.categoryId,
+      p_content_html: input.contentHtml,
+      p_content_plain: input.contentPlain,
+      p_language: input.language,
+      p_publication_consent: input.publicationConsent,
+      p_attachments: input.attachments,
+      p_captcha_answer: input.captchaAnswer,
+      p_captcha_token: input.captchaToken,
+    });
+
+    if (error) {
+      if (error.message?.includes('DUPLICATE_SUBMISSION:')) {
+        const dupId = error.message.split('DUPLICATE_SUBMISSION:')[1]?.trim() || '';
+        throw new Error(`DUPLICATE_SUBMISSION:${dupId}`);
+      }
+      throw new Error(error.message);
+    }
+
+    return {
+      id: String(data.id),
+      trackingId: String(data.trackingId),
+      editToken: String(data.editToken),
+      createdAt: String(data.createdAt),
+    };
+  },
+
+  async trackSubmissionStatus(trackingId: string) {
+    const { data, error } = await supabase.rpc('rpc_souvenir_track_status', {
+      p_tracking_id: trackingId.trim().toUpperCase(),
+    });
+    if (error) throw new Error(error.message);
+    return data as {
+      found: boolean;
+      statusRecord?: {
+        trackingId: string;
+        title: string;
+        categoryId: string;
+        moderationStatus: string;
+        publicationStatus: string;
+        correctionMessage: string;
+        rejectionReason: string;
+        currentRevisionNumber: number;
+        createdAt: string;
+        updatedAt: string;
+        approvedAt?: string | null;
+        publishedAt?: string | null;
+      };
+    };
+  },
+
+  async verifyContributorEditAccess(trackingId: string, editToken?: string): Promise<SouvenirSubmission> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_verify_edit_access', {
+      p_tracking_id: trackingId.trim().toUpperCase(),
+      p_edit_token: editToken?.trim().toUpperCase() || null,
+    });
+    if (error) throw new Error(error.message);
+    return mapSubmissionRow(data.submission);
+  },
+
+  async contributorUpdateSubmission(params: {
+    trackingId: string;
+    editToken: string;
+    contributorName: string;
+    contributorType: SouvenirContributorType;
+    sscBatch: string;
+    mobileNumber: string;
+    email?: string;
+    title: string;
+    categoryId: string;
+    contentHtml: string;
+    contentPlain: string;
+    newAttachments?: Array<Omit<SouvenirAttachment, 'id' | 'signedUrl' | 'signedThumbnailUrl'>>;
+    removeAttachmentIds?: string[];
+    changeSummary?: string;
+  }): Promise<{ revisionNumber: number; keptLivePublished: boolean }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_contributor_update', {
+      p_tracking_id: params.trackingId.trim().toUpperCase(),
+      p_edit_token: params.editToken.trim().toUpperCase(),
+      p_contributor_name: params.contributorName,
+      p_contributor_type: params.contributorType,
+      p_ssc_batch: params.sscBatch,
+      p_mobile_number: params.mobileNumber,
+      p_email: params.email || '',
+      p_title: params.title,
+      p_category_id: params.categoryId,
+      p_content_html: params.contentHtml,
+      p_content_plain: params.contentPlain,
+      p_new_attachments: params.newAttachments || [],
+      p_remove_attachment_ids: params.removeAttachmentIds || [],
+      p_change_summary: params.changeSummary || 'Updated by contributor',
+    });
+    if (error) throw new Error(error.message);
+    return {
+      revisionNumber: Number(data.revisionNumber),
+      keptLivePublished: Boolean(data.keptLivePublished),
+    };
+  },
+
+  // ── 2. SUPER ADMIN OPERATIONS (JWT + is_super_admin_caller RLS GATED) ──────
+  async adminGetDashboardStats(): Promise<SouvenirDashboardStats> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_dashboard_stats');
+    if (error) throw new Error(error.message);
+    return data as SouvenirDashboardStats;
+  },
+
+  async adminListSubmissions(filters: AdminListFilters = {}): Promise<{
+    rows: SouvenirSubmission[];
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_list_submissions', {
+      p_page: filters.page || 1,
+      p_page_size: filters.pageSize || 25,
+      p_search: filters.search || null,
+      p_moderation_status: filters.moderationStatus || null,
+      p_publication_status: filters.publicationStatus || null,
+      p_contributor_type: filters.contributorType || null,
+      p_batch: filters.batch || null,
+      p_category_id: filters.categoryId || null,
+      p_page_id: filters.pageId || null,
+      p_unassigned_only: Boolean(filters.unassignedOnly),
+      p_featured_only: Boolean(filters.featuredOnly),
+      p_has_audio: filters.hasAudio ?? null,
+      p_attachment_role: filters.attachmentRole || null,
+      p_date_from: filters.dateFrom || null,
+      p_date_to: filters.dateTo || null,
+      p_approval_from: filters.approvalFrom || null,
+      p_approval_to: filters.approvalTo || null,
+      p_include_deleted: Boolean(filters.includeDeleted),
+      p_sort_by: filters.sortBy || 'created_desc',
+    });
+    if (error) throw new Error(error.message);
+    return {
+      rows: Array.isArray(data?.rows) ? data.rows.map(mapSubmissionRow) : [],
+      total: Number(data?.total || 0),
+      page: Number(data?.page || 1),
+      pageSize: Number(data?.pageSize || 25),
+    };
+  },
+
+  async adminGetSubmissionDetail(submissionId: string): Promise<{
+    submission: SouvenirSubmission;
+    attachments: SouvenirAttachment[];
+    revisions: SouvenirRevision[];
+  }> {
+    const [{ data: sub, error: subErr }, { data: attRows }, { data: revRows }] = await Promise.all([
+      supabase.from('souvenir_submissions').select('*').eq('id', submissionId).single(),
+      supabase
+        .from('souvenir_attachments')
+        .select('*')
+        .eq('submission_id', submissionId)
+        .eq('is_deleted', false)
+        .order('display_order'),
+      supabase
+        .from('souvenir_revisions')
+        .select('*')
+        .eq('submission_id', submissionId)
+        .order('revision_number', { ascending: false }),
+    ]);
+
+    if (subErr || !sub) throw new Error(subErr?.message || 'Submission not found');
+
+    const attachments: SouvenirAttachment[] = await Promise.all(
+      (attRows || []).map(async (a: any) => {
+        let signedUrl: string | null = null;
+        let signedThumbnailUrl: string | null = null;
+        if (a.storage_path && a.bucket_name) {
+          const { data } = await supabase.storage.from(a.bucket_name).createSignedUrl(a.storage_path, 600);
+          signedUrl = data?.signedUrl || null;
+        }
+        if (a.thumbnail_path) {
+          const { data } = await supabase.storage.from('souvenir-thumbnails').createSignedUrl(a.thumbnail_path, 600);
+          signedThumbnailUrl = data?.signedUrl || null;
+        }
+        return {
+          id: a.id,
+          submissionId: a.submission_id,
+          revisionNumber: a.revision_number,
+          attachmentRole: a.attachment_role,
+          bucketName: a.bucket_name,
+          storagePath: a.storage_path,
+          thumbnailPath: a.thumbnail_path,
+          printOriginalPath: a.print_original_path,
+          fileName: a.file_name,
+          fileExt: a.file_ext,
+          mimeType: a.mime_type,
+          originalSizeBytes: Number(a.original_size_bytes || 0),
+          compressedSizeBytes: Number(a.compressed_size_bytes || 0),
+          compressionStatus: a.compression_status,
+          width: a.width,
+          height: a.height,
+          audioDurationSeconds: a.audio_duration_seconds ? Number(a.audio_duration_seconds) : null,
+          displayOrder: a.display_order,
+          isApproved: a.is_approved,
+          signedUrl,
+          signedThumbnailUrl,
+        };
+      })
+    );
+
+    const revisions: SouvenirRevision[] = (revRows || []).map((r: any) => ({
+      id: r.id,
+      submissionId: r.submission_id,
+      revisionNumber: r.revision_number,
+      editorRole: r.editor_role,
+      editorName: r.editor_name,
+      title: r.title,
+      categoryId: r.category_id,
+      contributorName: r.contributor_name,
+      contributorType: r.contributor_type,
+      sscBatch: r.ssc_batch,
+      contentHtml: r.content_html,
+      contentPlain: r.content_plain,
+      revisionStatus: r.revision_status,
+      changeSummary: r.change_summary,
+      createdAt: r.created_at,
+    }));
+
+    return {
+      submission: mapSubmissionRow(sub),
+      attachments,
+      revisions,
+    };
+  },
+
+  async adminUpdateSubmission(
+    submissionId: string,
+    updates: {
+      contributorName: string;
+      contributorType: SouvenirContributorType;
+      sscBatch: string;
+      mobileNumber: string;
+      email: string;
+      title: string;
+      categoryId: string;
+      contentHtml: string;
+      contentPlain: string;
+      isFeatured: boolean;
+      adminNotes: string;
+      changeSummary?: string;
+    },
+    adminName: string
+  ): Promise<void> {
+    const { data: current } = await supabase
+      .from('souvenir_submissions')
+      .select('current_revision_number, title, category_id')
+      .eq('id', submissionId)
+      .single();
+    const nextRev = Number(current?.current_revision_number || 1) + 1;
+
+    const { error } = await supabase
+      .from('souvenir_submissions')
+      .update({
+        contributor_name: updates.contributorName,
+        contributor_type: updates.contributorType,
+        ssc_batch: updates.sscBatch,
+        mobile_number: updates.mobileNumber,
+        email: updates.email,
+        title: updates.title,
+        category_id: updates.categoryId,
+        content_html: updates.contentHtml,
+        content_plain: updates.contentPlain,
+        excerpt: updates.contentPlain.slice(0, 220),
+        is_featured: updates.isFeatured,
+        admin_notes: updates.adminNotes,
+        current_revision_number: nextRev,
+      })
+      .eq('id', submissionId);
+    if (error) throw new Error(error.message);
+
+    await Promise.all([
+      supabase.from('souvenir_revisions').insert({
+        submission_id: submissionId,
+        revision_number: nextRev,
+        editor_role: 'super_admin',
+        editor_name: adminName,
+        title: updates.title,
+        category_id: updates.categoryId,
+        contributor_name: updates.contributorName,
+        contributor_type: updates.contributorType,
+        ssc_batch: updates.sscBatch,
+        content_html: updates.contentHtml,
+        content_plain: updates.contentPlain,
+        revision_status: 'pending',
+        change_summary: updates.changeSummary || 'Edited in Super Admin portal',
+      }),
+      supabase.from('souvenir_audit_logs').insert({
+        actor_type: 'super_admin',
+        actor_name: adminName,
+        action: 'ADMIN_EDITED_SUBMISSION',
+        resource_type: 'souvenir_submission',
+        resource_id: submissionId,
+        previous_state: current || null,
+        new_state: { title: updates.title, categoryId: updates.categoryId, revisionNumber: nextRev },
+      }),
+    ]);
+  },
+
+  async adminReplaceAttachment(params: {
+    submissionId: string;
+    replaceAttachmentId?: string;
+    bucketName: 'souvenir-images' | 'souvenir-audio' | 'souvenir-documents';
+    attachmentRole: SouvenirAttachment['attachmentRole'];
+    blob: Blob;
+    fileName: string;
+    mimeType: string;
+    originalSizeBytes: number;
+    compressedSizeBytes: number;
+    compressionStatus: SouvenirAttachment['compressionStatus'];
+    thumbnailBlob?: Blob;
+    width?: number;
+    height?: number;
+    audioDurationSeconds?: number;
+    adminName: string;
+  }): Promise<void> {
+    const now = new Date();
+    const ym = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const storagePath = `submissions/${ym}/${randomPathId()}-${sanitizeFileSegment(params.fileName)}`;
+
+    const { error: upErr } = await supabase.storage
+      .from(params.bucketName)
+      .upload(storagePath, params.blob, { contentType: params.mimeType, upsert: false });
+    if (upErr) throw new Error(upErr.message);
+
+    let thumbnailPath: string | null = null;
+    if (params.thumbnailBlob) {
+      thumbnailPath = `submissions/${ym}/${randomPathId()}-thumb.webp`;
+      await supabase.storage
+        .from('souvenir-thumbnails')
+        .upload(thumbnailPath, params.thumbnailBlob, { contentType: 'image/webp', upsert: false });
+    }
+
+    if (params.replaceAttachmentId) {
+      await supabase
+        .from('souvenir_attachments')
+        .update({ is_deleted: true })
+        .eq('id', params.replaceAttachmentId);
+    }
+
+    await supabase.from('souvenir_attachments').insert({
+      submission_id: params.submissionId,
+      attachment_role: params.attachmentRole,
+      bucket_name: params.bucketName,
+      storage_path: storagePath,
+      thumbnail_path: thumbnailPath,
+      file_name: params.fileName,
+      file_ext: params.fileName.split('.').pop() || '',
+      mime_type: params.mimeType,
+      original_size_bytes: params.originalSizeBytes,
+      compressed_size_bytes: params.compressedSizeBytes,
+      compression_status: params.compressionStatus,
+      width: params.width || null,
+      height: params.height || null,
+      audio_duration_seconds: params.audioDurationSeconds || null,
+      is_approved: true,
+    });
+
+    await supabase.from('souvenir_audit_logs').insert({
+      actor_type: 'super_admin',
+      actor_name: params.adminName,
+      action: 'ADMIN_REPLACED_ATTACHMENT',
+      resource_type: 'souvenir_attachment',
+      resource_id: params.submissionId,
+      new_state: { fileName: params.fileName, role: params.attachmentRole },
+    });
+  },
+
+  async adminModeratePublish(
+    submissionId: string,
+    action:
+      | 'approve_publish'
+      | 'approve_draft'
+      | 'reject'
+      | 'request_correction'
+      | 'unpublish'
+      | 'archive'
+      | 'restore'
+      | 'soft_delete',
+    options: { pageId?: string | null; reason?: string; adminNotes?: string; adminName?: string } = {}
+  ): Promise<void> {
+    const { error } = await supabase.rpc('rpc_souvenir_admin_moderate_publish', {
+      p_submission_id: submissionId,
+      p_action: action,
+      p_page_id: options.pageId || null,
+      p_reason: options.reason || '',
+      p_admin_notes: options.adminNotes ?? null,
+      p_admin_name: options.adminName || 'Super Admin',
+    });
+    if (error) throw new Error(error.message);
+  },
+
+  async adminBulkAction(
+    submissionIds: string[],
+    action:
+      | 'approve_publish'
+      | 'approve_draft'
+      | 'reject'
+      | 'archive'
+      | 'soft_delete'
+      | 'restore'
+      | 'change_category'
+      | 'assign_page',
+    options: { pageId?: string; categoryId?: string; reason?: string; adminName?: string } = {}
+  ): Promise<{ processed: number; errors: string[] }> {
+    const batchSize = 15;
+    let processed = 0;
+    const errors: string[] = [];
+
+    if (action === 'change_category' && options.categoryId) {
+      for (let i = 0; i < submissionIds.length; i += batchSize) {
+        const chunk = submissionIds.slice(i, i + batchSize);
+        const { error } = await supabase
+          .from('souvenir_submissions')
+          .update({ category_id: options.categoryId })
+          .in('id', chunk);
+        if (error) errors.push(error.message);
+        else processed += chunk.length;
+      }
+      await supabase.from('souvenir_audit_logs').insert({
+        actor_type: 'super_admin',
+        actor_name: options.adminName || 'Super Admin',
+        action: 'BULK_CATEGORY_CHANGE',
+        resource_type: 'souvenir_submission',
+        resource_id: `${submissionIds.length}_items`,
+        new_state: { categoryId: options.categoryId },
+      });
+      return { processed, errors };
+    }
+
+    if (action === 'assign_page' && options.pageId) {
+      const { data: ed } = await supabase
+        .from('souvenir_editions')
+        .select('id')
+        .order('version_number', { ascending: false })
+        .limit(1)
+        .single();
+      let rank = Date.now();
+      for (const id of submissionIds) {
+        rank += 1000;
+        const { error } = await supabase.rpc('rpc_souvenir_admin_move_item', {
+          p_edition_id: ed?.id,
+          p_submission_id: id,
+          p_target_page_id: options.pageId,
+          p_new_position_rank: rank,
+          p_admin_name: options.adminName || 'Super Admin',
+        });
+        if (error) errors.push(error.message);
+        else processed++;
+      }
+      return { processed, errors };
+    }
+
+    for (let i = 0; i < submissionIds.length; i += batchSize) {
+      const chunk = submissionIds.slice(i, i + batchSize);
+      const resList = await Promise.all(
+        chunk.map((id) =>
+          supabase.rpc('rpc_souvenir_admin_moderate_publish', {
+            p_submission_id: id,
+            p_action: action,
+            p_page_id: options.pageId || null,
+            p_reason: options.reason || '',
+            p_admin_notes: null,
+            p_admin_name: options.adminName || 'Super Admin',
+          })
+        )
+      );
+      resList.forEach((r, idx) => {
+        if (r.error) errors.push(`${chunk[idx]}: ${r.error.message}`);
+        else processed++;
+      });
+    }
+
+    return { processed, errors };
+  },
+
+  // ── 3. CATEGORIES MANAGEMENT ────────────────────────────────────────────────
+  async adminFetchCategories(): Promise<SouvenirCategory[]> {
+    const { data, error } = await supabase
+      .from('souvenir_categories')
+      .select('*')
+      .order('sort_order', { ascending: true });
+    if (error) throw new Error(error.message);
+    return (data || []).map(mapCategoryRow);
+  },
+
+  async adminUpsertCategory(cat: Partial<SouvenirCategory> & { id: string }, adminName: string): Promise<void> {
+    const { error } = await supabase.from('souvenir_categories').upsert({
+      id: cat.id,
+      name_bn: cat.nameBn,
+      name_en: cat.nameEn,
+      description_bn: cat.descriptionBn || '',
+      description_en: cat.descriptionEn || '',
+      seal_number: cat.sealNumber ?? 1,
+      icon_glyph: cat.iconGlyph || '✦',
+      sort_order: cat.sortOrder ?? 10,
+      is_enabled: cat.isEnabled ?? true,
+    });
+    if (error) throw new Error(error.message);
+    await supabase.from('souvenir_audit_logs').insert({
+      actor_type: 'super_admin',
+      actor_name: adminName,
+      action: 'UPSERT_CATEGORY',
+      resource_type: 'souvenir_category',
+      resource_id: cat.id,
+      new_state: cat as any,
+    });
+  },
+
+  // ── 4. EDITIONS, PAGES & POSITION LAYOUT MANAGER ────────────────────────────
+  async adminFetchLayoutWorkspace(): Promise<{
+    edition: SouvenirEdition | null;
+    pages: SouvenirPageModel[];
+    items: Array<{ id: string; pageId: string; submissionId: string; positionRank: number; submission: SouvenirSubmission }>;
+    unassignedApproved: SouvenirSubmission[];
+    versions: SouvenirPublicationVersion[];
+  }> {
+    const { data: editionRows } = await supabase
+      .from('souvenir_editions')
+      .select('*')
+      .order('version_number', { ascending: false })
+      .limit(1);
+
+    const editionRow = editionRows?.[0];
+    if (!editionRow) {
+      return { edition: null, pages: [], items: [], unassignedApproved: [], versions: [] };
+    }
+
+    const [{ data: pageRows }, { data: pageItems }, { data: approvedSubs }, { data: verRows }] =
+      await Promise.all([
+        supabase
+          .from('souvenir_pages')
+          .select('*')
+          .eq('edition_id', editionRow.id)
+          .order('display_rank', { ascending: true })
+          .order('page_number', { ascending: true }),
+        supabase
+          .from('souvenir_page_items')
+          .select('*, souvenir_submissions(*)')
+          .eq('edition_id', editionRow.id)
+          .order('position_rank', { ascending: true }),
+        supabase
+          .from('souvenir_submissions')
+          .select('*')
+          .eq('moderation_status', 'approved')
+          .eq('is_deleted', false)
+          .is('assigned_page_id', null)
+          .order('approved_at', { ascending: false })
+          .limit(300),
+        supabase
+          .from('souvenir_publication_versions')
+          .select('*')
+          .eq('edition_id', editionRow.id)
+          .order('version_number', { ascending: false })
+          .limit(20),
+      ]);
+
+    const items = (pageItems || [])
+      .filter((pi: any) => pi.souvenir_submissions && !pi.souvenir_submissions.is_deleted)
+      .map((pi: any) => ({
+        id: pi.id,
+        pageId: pi.page_id,
+        submissionId: pi.submission_id,
+        positionRank: Number(pi.position_rank),
+        submission: mapSubmissionRow(pi.souvenir_submissions),
+      }));
+
+    return {
+      edition: {
+        id: editionRow.id,
+        slug: editionRow.slug,
+        titleBn: editionRow.title_bn,
+        titleEn: editionRow.title_en,
+        subtitleBn: editionRow.subtitle_bn,
+        subtitleEn: editionRow.subtitle_en,
+        editionStatus: editionRow.edition_status,
+        versionNumber: editionRow.version_number,
+        publishedAt: editionRow.published_at,
+      },
+      pages: (pageRows || []).map(mapPageRow),
+      items,
+      unassignedApproved: (approvedSubs || []).map(mapSubmissionRow),
+      versions: (verRows || []).map((v: any) => ({
+        id: v.id,
+        editionId: v.edition_id,
+        versionNumber: v.version_number,
+        versionLabel: v.version_label || `v${v.version_number}`,
+        isActivePublic: v.is_active_public,
+        publishedByName: v.published_by_name || 'Super Admin',
+        createdAt: v.created_at,
+      })),
+    };
+  },
+
+  async adminCreatePage(
+    editionId: string,
+    page: {
+      pageNumber: number;
+      titleBn: string;
+      titleEn: string;
+      layoutTemplate: SouvenirPageTemplate;
+      isVisible?: boolean;
+    },
+    adminName: string
+  ): Promise<void> {
+    const { error } = await supabase.from('souvenir_pages').insert({
+      edition_id: editionId,
+      page_number: page.pageNumber,
+      title_bn: page.titleBn,
+      title_en: page.titleEn,
+      layout_template: page.layoutTemplate,
+      is_visible: page.isVisible ?? true,
+      is_published: false,
+      display_rank: page.pageNumber * 1000,
+    });
+    if (error) throw new Error(error.message);
+    await supabase.from('souvenir_audit_logs').insert({
+      actor_type: 'super_admin',
+      actor_name: adminName,
+      action: 'CREATE_PAGE',
+      resource_type: 'souvenir_page',
+      resource_id: `${page.pageNumber}`,
+      new_state: page,
+    });
+  },
+
+  async adminUpdatePage(
+    pageId: string,
+    patch: Partial<{
+      pageNumber: number;
+      titleBn: string;
+      titleEn: string;
+      layoutTemplate: SouvenirPageTemplate;
+      isVisible: boolean;
+      isPublished: boolean;
+      displayRank: number;
+    }>
+  ): Promise<void> {
+    const payload: Record<string, any> = {};
+    if (patch.pageNumber !== undefined) payload.page_number = patch.pageNumber;
+    if (patch.titleBn !== undefined) payload.title_bn = patch.titleBn;
+    if (patch.titleEn !== undefined) payload.title_en = patch.titleEn;
+    if (patch.layoutTemplate !== undefined) payload.layout_template = patch.layoutTemplate;
+    if (patch.isVisible !== undefined) payload.is_visible = patch.isVisible;
+    if (patch.isPublished !== undefined) payload.is_published = patch.isPublished;
+    if (patch.displayRank !== undefined) payload.display_rank = patch.displayRank;
+
+    const { error } = await supabase.from('souvenir_pages').update(payload).eq('id', pageId);
+    if (error) throw new Error(error.message);
+  },
+
+  async adminDeletePageSafely(pageId: string, adminName: string): Promise<void> {
+    // Submissions stay intact in unassigned pool cleanly (ON DELETE SET NULL on assigned_page_id)
+    await supabase
+      .from('souvenir_submissions')
+      .update({ assigned_page_id: null })
+      .eq('assigned_page_id', pageId);
+
+    const { error } = await supabase.from('souvenir_pages').delete().eq('id', pageId);
+    if (error) throw new Error(error.message);
+
+    await supabase.from('souvenir_audit_logs').insert({
+      actor_type: 'super_admin',
+      actor_name: adminName,
+      action: 'DELETE_PAGE_SAFELY',
+      resource_type: 'souvenir_page',
+      resource_id: pageId,
+    });
+  },
+
+  async adminMoveItem(
+    editionId: string,
+    submissionId: string,
+    targetPageId: string,
+    newPositionRank: number,
+    adminName: string
+  ): Promise<void> {
+    const { error } = await supabase.rpc('rpc_souvenir_admin_move_item', {
+      p_edition_id: editionId,
+      p_submission_id: submissionId,
+      p_target_page_id: targetPageId,
+      p_new_position_rank: Math.round(newPositionRank),
+      p_admin_name: adminName,
+    });
+    if (error) throw new Error(error.message);
+  },
+
+  async adminPublishEdition(
+    editionId: string,
+    versionLabel: string,
+    pageIds: string[] | null,
+    adminName: string
+  ): Promise<number> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_publish_edition', {
+      p_edition_id: editionId,
+      p_version_label: versionLabel,
+      p_page_ids: pageIds,
+      p_admin_name: adminName,
+    });
+    if (error) throw new Error(error.message);
+    return Number(data?.versionNumber || 1);
+  },
+
+  async adminRestoreVersion(versionId: string, adminName: string): Promise<number> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_restore_version', {
+      p_version_id: versionId,
+      p_admin_name: adminName,
+    });
+    if (error) throw new Error(error.message);
+    return Number(data?.restoredVersion || 1);
+  },
+
+  // ── 5. SETTINGS, STORAGE AUDIT & AUDIT LOGS ─────────────────────────────────
+  async adminFetchSettings(): Promise<{
+    featureFlags: SouvenirFeatureFlags;
+    mediaPolicy: SouvenirMediaPolicy;
+  }> {
+    const { data, error } = await supabase
+      .from('souvenir_settings')
+      .select('key, value')
+      .in('key', ['souvenir_feature_flags', 'souvenir_media_policy']);
+    if (error) throw new Error(error.message);
+    const map = Object.fromEntries((data || []).map((r: any) => [r.key, r.value]));
+    return {
+      featureFlags: { ...DEFAULT_SOUVENIR_FEATURE_FLAGS, ...(map.souvenir_feature_flags || {}) },
+      mediaPolicy: { ...DEFAULT_SOUVENIR_MEDIA_POLICY, ...(map.souvenir_media_policy || {}) },
+    };
+  },
+
+  async adminSaveSettings(
+    key: 'souvenir_feature_flags' | 'souvenir_media_policy' | 'souvenir_admin_preferences',
+    value: Record<string, any>,
+    adminName: string
+  ): Promise<void> {
+    const { error } = await supabase.from('souvenir_settings').upsert({
+      key,
+      value,
+      updated_by_name: adminName,
+    });
+    if (error) throw new Error(error.message);
+    await supabase.from('souvenir_audit_logs').insert({
+      actor_type: 'super_admin',
+      actor_name: adminName,
+      action: `UPDATE_SETTINGS_${key.toUpperCase()}`,
+      resource_type: 'souvenir_settings',
+      resource_id: key,
+      new_state: value,
+    });
+  },
+
+  async adminFetchAuditLogs(limit = 100): Promise<SouvenirAuditLog[]> {
+    const { data, error } = await supabase
+      .from('souvenir_audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw new Error(error.message);
+    return (data || []).map((r: any) => ({
+      id: r.id,
+      actorType: r.actor_type,
+      actorId: r.actor_id,
+      actorName: r.actor_name,
+      action: r.action,
+      resourceType: r.resource_type,
+      resourceId: r.resource_id,
+      previousState: r.previous_state,
+      newState: r.new_state,
+      reason: r.reason,
+      createdAt: r.created_at,
+    }));
+  },
+
+  async adminComputeStorageAudit(): Promise<SouvenirStorageAudit> {
+    const buckets = [
+      'souvenir-images',
+      'souvenir-audio',
+      'souvenir-documents',
+      'souvenir-thumbnails',
+      'souvenir-exports',
+    ];
+    const [{ data: activeAtts }, { data: jobs }] = await Promise.all([
+      supabase
+        .from('souvenir_attachments')
+        .select('id, file_name, bucket_name, storage_path, thumbnail_path, print_original_path, original_size_bytes, compressed_size_bytes, compression_status')
+        .eq('is_deleted', false),
+      supabase
+        .from('souvenir_processing_jobs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(30),
+    ]);
+
+    const referencedSet = new Set<string>();
+    for (const a of activeAtts || []) {
+      if (a.bucket_name && a.storage_path) referencedSet.add(`${a.bucket_name}:${a.storage_path}`);
+      if (a.thumbnail_path) referencedSet.add(`souvenir-thumbnails:${a.thumbnail_path}`);
+      if (a.print_original_path) referencedSet.add(`souvenir-images:${a.print_original_path}`);
+    }
+
+    const bucketBreakdown: Record<string, { files: number; bytes: number }> = {};
+    const orphans: Array<{ bucket: string; path: string; sizeBytes: number; createdAt: string }> = [];
+    let totalFiles = 0;
+    let totalBytes = 0;
+    const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+
+    const listDir = async (bucket: string, prefix = '') => {
+      const { data: items } = await supabase.storage.from(bucket).list(prefix, { limit: 500 });
+      for (const item of items || []) {
+        const fullPath = prefix ? `${prefix}/${item.name}` : item.name;
+        if (!item.id) {
+          await listDir(bucket, fullPath);
+        } else {
+          const sz = Number(item.metadata?.size || 0);
+          bucketBreakdown[bucket].files += 1;
+          bucketBreakdown[bucket].bytes += sz;
+          totalFiles += 1;
+          totalBytes += sz;
+          const ts = item.created_at ? new Date(item.created_at).getTime() : Date.now();
+          if (bucket !== 'souvenir-exports' && !referencedSet.has(`${bucket}:${fullPath}`) && ts < cutoffMs) {
+            orphans.push({ bucket, path: fullPath, sizeBytes: sz, createdAt: item.created_at || '' });
+          }
+        }
+      }
+    };
+
+    for (const b of buckets) {
+      bucketBreakdown[b] = { files: 0, bytes: 0 };
+      await listDir(b);
+    }
+
+    const originalBytes = (activeAtts || []).reduce((acc, a: any) => acc + Number(a.original_size_bytes || 0), 0);
+    const compressedBytes = (activeAtts || []).reduce((acc, a: any) => acc + Number(a.compressed_size_bytes || 0), 0);
+    const largestFiles = [...(activeAtts || [])]
+      .sort((a: any, b: any) => Number(b.compressed_size_bytes || 0) - Number(a.compressed_size_bytes || 0))
+      .slice(0, 12);
+
+    return {
+      totalFiles,
+      totalBytes,
+      originalBytes,
+      compressedBytes,
+      savedBytes: Math.max(0, originalBytes - compressedBytes),
+      bucketBreakdown,
+      largestFiles,
+      orphans,
+      failedJobs: (jobs || []).filter((j: any) => j.status === 'failed'),
+      recentJobs: jobs || [],
+    };
+  },
+
+  async adminCleanupOrphans(
+    orphans: Array<{ bucket: string; path: string }>,
+    adminName: string
+  ): Promise<number> {
+    const { data: activeAtts } = await supabase
+      .from('souvenir_attachments')
+      .select('bucket_name, storage_path, thumbnail_path, print_original_path')
+      .eq('is_deleted', false);
+    const referenced = new Set<string>();
+    for (const a of activeAtts || []) {
+      if (a.bucket_name && a.storage_path) referenced.add(`${a.bucket_name}:${a.storage_path}`);
+      if (a.thumbnail_path) referenced.add(`souvenir-thumbnails:${a.thumbnail_path}`);
+      if (a.print_original_path) referenced.add(`souvenir-images:${a.print_original_path}`);
+    }
+
+    let removed = 0;
+    const byBucket: Record<string, string[]> = {};
+    for (const o of orphans) {
+      if (!o.bucket.startsWith('souvenir-')) continue;
+      if (referenced.has(`${o.bucket}:${o.path}`)) continue; // Safety guard
+      byBucket[o.bucket] ??= [];
+      byBucket[o.bucket].push(o.path);
+    }
+    for (const [b, paths] of Object.entries(byBucket)) {
+      if (paths.length) {
+        const { error } = await supabase.storage.from(b).remove(paths);
+        if (!error) removed += paths.length;
+      }
+    }
+
+    await supabase.from('souvenir_audit_logs').insert({
+      actor_type: 'super_admin',
+      actor_name: adminName,
+      action: 'STORAGE_ORPHAN_CLEANUP',
+      resource_type: 'souvenir_storage',
+      resource_id: 'souvenir-buckets',
+      new_state: { removed },
+    });
+    return removed;
+  },
+
+  async adminRecordExportArtifact(params: {
+    blob: Blob;
+    fileName: string;
+    mimeType: string;
+    jobType: 'export_csv' | 'export_xlsx' | 'export_pdf';
+    metadata?: Record<string, any>;
+    adminName: string;
+  }): Promise<void> {
+    const path = `exports/${Date.now()}-${sanitizeFileSegment(params.fileName)}`;
+    const { error } = await supabase.storage
+      .from('souvenir-exports')
+      .upload(path, params.blob, { contentType: params.mimeType, upsert: false });
+
+    await supabase.from('souvenir_processing_jobs').insert({
+      job_type: params.jobType,
+      status: error ? 'failed' : 'completed',
+      result_path: error ? null : path,
+      error_message: error?.message || null,
+      metadata: params.metadata || {},
+      completed_at: new Date().toISOString(),
+    });
+
+    await supabase.from('souvenir_audit_logs').insert({
+      actor_type: 'super_admin',
+      actor_name: params.adminName,
+      action: `EXPORT_${params.jobType.toUpperCase()}`,
+      resource_type: 'souvenir_export',
+      resource_id: path,
+    });
+  },
+};
