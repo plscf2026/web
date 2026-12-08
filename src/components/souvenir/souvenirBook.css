@@ -3,23 +3,28 @@
 
 .souvenir-book-shell {
   color-scheme: light;
-  --ink: #352116;
-  --muted: #69523f;
-  --gold: #e4ba68;
-  --wine: #732824;
-  --paper: #f6ead3;
+  --ink: #30251E;
+  --walnut: #493729;
+  --muted: #48423B;
+  --gold: #B69A69;
+  --wine: #493729;
+  --paper: #F4EBDD;
+  --cream: #EDE1CC;
+  --beige: #D9C8AA;
+  --book-zoom: 1;
   --book-height: clamp(420px, calc(100svh - 216px), 780px);
-  font: 600 17px/1.4 Georgia, 'Cormorant Garamond', 'Times New Roman', serif;
+  font: 500 17px/1.55 'Playfair Display', 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
   color: var(--ink);
   width: 100%;
   background:
-    radial-gradient(ellipse at 50% 12%, #4a2a20 0%, #26140f 62%, #170c09 100%);
+    radial-gradient(ellipse at 50% 12%, #493729 0%, #30251E 62%, #1d140f 100%);
   position: relative;
   overflow-x: clip;
 }
 
 .souvenir-book-shell[data-book-lang="bn"] {
-  font-family: 'Hind Siliguri', 'Kohinoor Bangla', 'Noto Sans Bengali', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: 'Noto Serif Bengali', 'Noto Sans Bengali', 'Hind Siliguri', 'Kohinoor Bangla', 'SolaimanLipi', -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.65;
 }
 
 .souvenir-book-shell *,
@@ -1626,4 +1631,334 @@
   width: 45%;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
   animation: souvenirShimmerSlide 1.3s linear infinite;
+}
+
+/* ============================================================================
+   PLSC REUNION 65 — HERITAGE VISUAL DESIGN SYSTEM & 20+ EDITORIAL TEMPLATES
+   Strictly scoped under .souvenir-book-shell (Zero global CSS leakage)
+   ============================================================================ */
+
+.souvenir-book-shell .cover-heritage-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #D9C8AA;
+  border: 1px solid rgba(182, 154, 105, 0.55);
+  background: rgba(48, 37, 30, 0.55);
+  padding: 0.35em 1.1em;
+  border-radius: 999px;
+  margin-bottom: 0.55em;
+}
+
+.souvenir-book-shell .cover-motto {
+  font-size: clamp(0.85rem, 1.5vw, 1.05rem);
+  font-style: italic;
+  color: #EDE1CC;
+  opacity: 0.9;
+  margin-top: 0.35em;
+}
+
+.souvenir-book-shell .cover-crest-img {
+  width: 72%;
+  height: 72%;
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+.souvenir-book-shell .folio-page.parchment {
+  background-color: var(--page-paper, #F4EBDD);
+  color: var(--page-ink, #30251E);
+  font-size: calc(1rem * var(--book-zoom, 1));
+}
+
+/* 7 Chapter / Page Visual Themes */
+.souvenir-book-shell .theme-heritage_ivory { --page-paper: #F4EBDD; --page-ink: #30251E; --page-accent: #B69A69; }
+.souvenir-book-shell .theme-warm_parchment { --page-paper: #EDE1CC; --page-ink: #30251E; --page-accent: #493729; }
+.souvenir-book-shell .theme-walnut_classic { --page-paper: #D9C8AA; --page-ink: #30251E; --page-accent: #493729; }
+.souvenir-book-shell .theme-burnished_gold { --page-paper: #F4EBDD; --page-ink: #30251E; --page-accent: #B69A69; border-color: #B69A69; }
+.souvenir-book-shell .theme-archival_sepia { --page-paper: #EDE1CC; --page-ink: #48423B; --page-accent: #493729; }
+.souvenir-book-shell .theme-sage_courtyard { --page-paper: #F1ECE1; --page-ink: #30251E; --page-accent: #48423B; }
+.souvenir-book-shell .theme-midnight_ink { --page-paper: #30251E; --page-ink: #F4EBDD; --page-accent: #B69A69; }
+
+.souvenir-book-shell .theme-midnight_ink .page-heading,
+.souvenir-book-shell .theme-midnight_ink .page-num,
+.souvenir-book-shell .theme-midnight_ink .memory-title,
+.souvenir-book-shell .theme-midnight_ink .memory-byline {
+  color: #F4EBDD;
+  border-color: rgba(182, 154, 105, 0.45);
+}
+
+/* Opening Welcome + Editorial Foreword */
+.souvenir-book-shell .heritage-opening-spread {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.9rem;
+  padding: 0.85rem;
+  border: 1px solid rgba(182, 154, 105, 0.55);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(217, 200, 170, 0.16));
+  height: 100%;
+}
+
+.souvenir-book-shell .heritage-crest-rule {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--page-accent, #B69A69);
+}
+
+.souvenir-book-shell .heritage-opening-heading {
+  font-size: clamp(1.1rem, 1.8vw, 1.45rem);
+  font-weight: 800;
+  text-align: center;
+  color: var(--page-ink, #30251E);
+}
+
+.souvenir-book-shell .heritage-opening-body {
+  font-size: 0.82rem;
+  line-height: 1.68;
+  text-align: justify;
+  color: var(--muted, #48423B);
+}
+
+.souvenir-book-shell .heritage-foreword-box {
+  border-top: 1px solid rgba(182, 154, 105, 0.5);
+  padding-top: 0.7rem;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.souvenir-book-shell .heritage-foreword-kicker {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 800;
+  color: #493729;
+}
+
+.souvenir-book-shell .heritage-foreword-body {
+  font-size: 0.78rem;
+  line-height: 1.58;
+  font-style: italic;
+}
+
+.souvenir-book-shell .heritage-foreword-author {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: right;
+  color: #493729;
+}
+
+/* Ceremonial Chapter / Batch Divider & Closing Tribute */
+.souvenir-book-shell .heritage-divider-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.55rem;
+  padding: 1.2rem 0.9rem;
+  border: 2px double var(--page-accent, #B69A69);
+  border-radius: 6px;
+  min-height: 55%;
+}
+
+.souvenir-book-shell .heritage-divider-ornament {
+  font-size: 1.35rem;
+  color: var(--page-accent, #B69A69);
+}
+
+.souvenir-book-shell .heritage-divider-kicker {
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.78;
+}
+
+.souvenir-book-shell .heritage-divider-title {
+  font-size: clamp(1.15rem, 2vw, 1.65rem);
+  font-weight: 800;
+  line-height: 1.28;
+}
+
+.souvenir-book-shell .heritage-divider-intro {
+  font-size: 0.8rem;
+  line-height: 1.6;
+  max-width: 36ch;
+  opacity: 0.88;
+}
+
+/* Editorial Dropcap, Continuation Pill & Quote / Poetry Typography */
+.souvenir-book-shell .memory-excerpt.has-dropcap::first-letter {
+  float: left;
+  font-size: 2.35em;
+  line-height: 0.85;
+  padding-right: 0.14em;
+  font-weight: 800;
+  color: #493729;
+}
+
+.souvenir-book-shell .memory-excerpt.is-verse {
+  white-space: pre-line;
+  text-align: center;
+  font-style: italic;
+  line-height: 1.75;
+}
+
+.souvenir-book-shell .tpl-continuation-pill {
+  display: inline-block;
+  width: fit-content;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 0.15em 0.55em;
+  border-radius: 999px;
+  background: rgba(182, 154, 105, 0.22);
+  border: 1px solid rgba(73, 55, 41, 0.3);
+  color: #493729;
+}
+
+/* Distinct Page Template Grid Compositions */
+.souvenir-book-shell .tpl-page-featured_story .page-content,
+.souvenir-book-shell .tpl-page-featured_spread .page-content,
+.souvenir-book-shell .tpl-page-double_page_spread .page-content {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+.souvenir-book-shell .tpl-page-classic_multi_story .page-content,
+.souvenir-book-shell .tpl-page-mixed_editorial_grid .page-content,
+.souvenir-book-shell .tpl-page-event_highlights .page-content {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 0.7rem;
+  align-content: start;
+}
+
+.souvenir-book-shell .tpl-page-mixed_editorial_grid .memory-card.is-hero-item {
+  grid-column: 1 / -1;
+}
+
+.souvenir-book-shell .tpl-page-photo_collage .page-content,
+.souvenir-book-shell .tpl-page-class_reunion_gallery .page-content {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.souvenir-book-shell .tpl-page-full_page_photography .card-photo,
+.souvenir-book-shell .tpl-page-photo_showcase .card-photo {
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border: 3px solid #EDE1CC;
+  box-shadow: 0 6px 18px rgba(48, 37, 30, 0.18);
+}
+
+.souvenir-book-shell .tpl-then-now-photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.souvenir-book-shell .tpl-frame-then,
+.souvenir-book-shell .tpl-frame-now {
+  margin: 0;
+  padding: 0.25rem;
+  background: #EDE1CC;
+  border: 1px solid #B69A69;
+  font-size: 0.62rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.souvenir-book-shell .tpl-frame-then .tpl-tn-img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  filter: sepia(0.72) contrast(1.06);
+}
+
+.souvenir-book-shell .tpl-frame-now .tpl-tn-img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.souvenir-book-shell .tpl-page-quote_page .memory-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 1rem;
+  border: 1px solid rgba(182, 154, 105, 0.45);
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.souvenir-book-shell .tpl-quote-glyph {
+  font-size: 3rem;
+  line-height: 0.6;
+  color: #B69A69;
+  font-family: Georgia, serif;
+}
+
+.souvenir-book-shell .tpl-quote-text {
+  font-size: clamp(0.95rem, 1.5vw, 1.18rem);
+  font-style: italic;
+  line-height: 1.6;
+  margin: 0.4rem 0;
+  color: #30251E;
+}
+
+.souvenir-book-shell .tpl-quote-author {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #493729;
+  background: none;
+  border: none;
+}
+
+.souvenir-book-shell .tpl-page-teachers_message .memory-card {
+  border-left: 3px solid #B69A69;
+  padding-left: 0.7rem;
+}
+
+.souvenir-book-shell .tpl-page-historical_timeline .page-content {
+  border-left: 2px solid #B69A69;
+  padding-left: 0.75rem;
+}
+
+.souvenir-book-shell .tpl-page-historical_timeline .memory-card {
+  position: relative;
+}
+
+.souvenir-book-shell .tpl-page-historical_timeline .memory-card::before {
+  content: '';
+  position: absolute;
+  left: -1.12rem;
+  top: 0.45rem;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #493729;
+  border: 2px solid #B69A69;
+}
+
+.souvenir-book-shell .tpl-page-editorial_interview .memory-card {
+  background: rgba(237, 225, 204, 0.55);
+  border: 1px dashed rgba(73, 55, 41, 0.3);
+  padding: 0.65rem;
+}
+
+.souvenir-book-shell .tpl-page-minimalist_story .memory-card,
+.souvenir-book-shell .tpl-page-single_article .memory-card {
+  padding: 0.6rem 0.9rem;
+}
+
+.souvenir-book-shell .jump-chapter-select {
+  max-width: 170px;
 }

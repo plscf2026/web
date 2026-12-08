@@ -4,6 +4,7 @@ import { Language } from '../types';
 import {
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
   DEFAULT_SOUVENIR_MEDIA_POLICY,
+  SouvenirBookPresentationConfig,
   SouvenirCategory,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
@@ -77,6 +78,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
   const [captchaError, setCaptchaError] = useState<string | null>(null);
   const captchaSeqRef = useRef(0);
   const [publishedCount, setPublishedCount] = useState<number>(0);
+  const [bookConfig, setBookConfig] = useState<SouvenirBookPresentationConfig | null>(null);
 
   const refreshCaptchaOnly = async (): Promise<SouvenirVerificationChallenge | null> => {
     const reqId = ++captchaSeqRef.current;
@@ -112,6 +114,9 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
       setFeatureFlags(cfg.featureFlags);
       setMediaPolicy(cfg.mediaPolicy);
       setCategories(cfg.categories);
+      if (catalog.bookConfig) {
+        setBookConfig(catalog.bookConfig);
+      }
       if (reqId === captchaSeqRef.current) {
         if (cfg.captcha?.token) {
           setCaptcha(cfg.captcha);
@@ -380,14 +385,41 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             <div className="cover-ornament" aria-hidden="true">
               <span />❦<span />
             </div>
-            <h1 id="souvenir-cover-title" data-t="title">
-              স্মরণিকা গ্রন্থ
+            <p className="cover-heritage-badge">
+              {bookConfig?.emblemBadgeText || '65 YEARS OF HERITAGE • EST. 1962'}
+            </p>
+            <h1 id="souvenir-cover-title" data-t={bookConfig ? undefined : 'title'}>
+              {bookConfig
+                ? isBn
+                  ? bookConfig.coverTitleBn
+                  : bookConfig.coverTitleEn
+                : 'স্মরণিকা গ্রন্থ'}
             </h1>
-            <p className="cover-subtitle" data-t="subtitle">
-              The Grand Souvenir Book
+            <p className="cover-subtitle" data-t={bookConfig ? undefined : 'subtitle'}>
+              {bookConfig
+                ? isBn
+                  ? bookConfig.coverSubtitleBn
+                  : bookConfig.coverSubtitleEn
+                : 'The Grand Souvenir Book'}
+            </p>
+            <p className="cover-motto">
+              {bookConfig
+                ? isBn
+                  ? bookConfig.mottoBn
+                  : bookConfig.mottoEn
+                : isBn
+                  ? 'ঐতিহ্যের সোপানে প্রাণের মিলন'
+                  : 'Vintage Soul. Modern Expression.'}
             </p>
             <div className="wax-seal cover-seal" aria-hidden="true">
-              ❦
+              <img
+                src="/apple-touch-icon.png"
+                alt=""
+                className="cover-crest-img"
+                onError={(ev) => {
+                  (ev.currentTarget as HTMLImageElement).style.display = 'none';
+                }}
+              />
             </div>
             <p
               data-sb-id="cover-entry-count"
@@ -472,6 +504,24 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             <div className="toolbar-right">
               <button
                 type="button"
+                data-sb-id="zoom-out"
+                className="button bar-button icon-button"
+                aria-label={isBn ? 'লেখা ছোট করুন' : 'Zoom out'}
+                title={isBn ? 'লেখা ছোট করুন' : 'Zoom out'}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                data-sb-id="zoom-in"
+                className="button bar-button icon-button"
+                aria-label={isBn ? 'লেখা বড় করুন' : 'Zoom in'}
+                title={isBn ? 'লেখা বড় করুন' : 'Zoom in'}
+              >
+                A+
+              </button>
+              <button
+                type="button"
                 data-sb-id="fullscreen-btn"
                 className="button bar-button"
                 data-t="fullscreenEnter"
@@ -545,6 +595,12 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
                 >
                   Index
                 </button>
+                <select
+                  data-sb-id="jump-to-chapter"
+                  className="parchment-button jump-chapter-select"
+                  aria-label={isBn ? 'অধ্যায়ে যান' : 'Jump to chapter'}
+                  hidden
+                />
                 <select
                   data-sb-id="jump-to-page"
                   className="parchment-button jump-page-select"
