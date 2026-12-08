@@ -1,11 +1,20 @@
 import { BOOK_DEMO } from './souvenirDemoData';
 import {
+  SouvenirBookPresentationConfig,
   SouvenirCategory,
+  SouvenirChapterModel,
+  SouvenirPageAssignmentMeta,
   SouvenirPageModel,
+  SouvenirPageTemplate,
   SouvenirSubmission,
+  SouvenirVisualTheme,
 } from '../../types/souvenir';
 import { PublicSouvenirCatalogResponse } from '../../services/souvenirService';
 import { resolvePlayableAudioUrl, sanitizeSouvenirHtml } from '../../utils/souvenirMedia';
+import {
+  extractTextSlice,
+  getTemplateMeta,
+} from '../../utils/souvenirEditorialEngine';
 
 export type BookLanguage = 'bn' | 'en';
 
@@ -46,6 +55,12 @@ interface PageModel {
   items: SouvenirEntry[];
   sampleHeading?: string;
   reserved?: boolean;
+  layoutTemplate?: SouvenirPageTemplate;
+  visualTheme?: SouvenirVisualTheme;
+  pageKind?: 'opening' | 'divider' | 'editorial' | 'closing';
+  chapterId?: string | null;
+  introText?: string;
+  assignmentMap?: Map<string, SouvenirPageAssignmentMeta>;
 }
 
 interface VoiceCaptureState {
@@ -531,6 +546,10 @@ export function initSouvenirBook(
   const activePaperSounds = new Set<AudioBufferSourceNode>();
   let entries: SouvenirEntry[] = [];
   let publishedPageModels: SouvenirPageModel[] = [];
+  let publishedChapters: SouvenirChapterModel[] = [];
+  let publishedAssignments: SouvenirPageAssignmentMeta[] = [];
+  let bookConfig: SouvenirBookPresentationConfig | null = null;
+  let zoomScale = 1;
   let showSampleFallback = true;
   let activeCategoryMap = new Map(CATEGORIES);
   let photos: string[] = [];
@@ -1503,6 +1522,8 @@ export function initSouvenirBook(
       return wrapper;
     }
     const image = element('img', full ? 'dialog-image' : 'card-photo');
+    image.loading = full ? 'eager' : 'lazy';
+    image.decoding = 'async';
     let selected = initialPhoto;
     const enlarge = full ? null : createButton('card-photo-button', '');
     if (enlarge) {
@@ -2054,19 +2075,187 @@ export function initSouvenirBook(
     return groups;
   }
 
+  function resolveDisplayedBodyText(entry: SouvenirEntry, meta?: SouvenirPageAssignmentMeta): string {
+    const raw = (entry.memory || '').replace(/\s+/gu, ' ').trim();
+    if (!meta || (meta.partTotal <= 1 && (meta.charOffsetStart || 0) === 0 && !meta.charOffsetEnd)) {
+      return raw;
+    }
+    return extractTextSlice(raw, meta.charOffsetStart || 0, meta.charOffsetEnd ?? undefined);
+  }
+
+  function renderEditorialEntryCard(
+    entry: SouvenirEntry,
+    position: number,
+    template: SouvenirPageTemplate,
+    meta?: SouvenirPageAssignmentMeta
+  ): HTMLElement {
+    const isSlice = Boolean(meta && meta.partTotal > 1);
+    const bodyText = resolveDisplayedBodyText(entry, meta);
+    const card = element(
+      'article',
+      `memory-card tpl-card tpl-card-${template}${position % 2 ? ' reverse' : ''}${meta?.isFeaturedOnPage || entry.isFeatured ? ' is-hero-item' : ''}`
+    );
+
+    if (template === 'then_and_now') {
+      const splitWrap = element('div', 'tpl-then-now-photos');
+      if (entry.photos.length >= 2) {
+        const leftFig = element('figure', 'tpl-frame-then');
+        const img1 = element('img', 'tpl-tn-img');
+        img1.loading = 'lazy';
+        img1.decoding = 'async';
+        img1.src = entry.thumbnails?.[0] || entry.photos[0];
+        img1.alt = entry.title;
+        leftFig.append(img1, element('figcaption', '', language === 'bn' ? 'তখন • অতীত স্মৃতি' : 'THEN • ARCHIVE'));
+        const rightFig = element('figure', 'tpl-frame-now');
+        const img2 = element('img', 'tpl-tn-img');
+        img2.loading = 'lazy';
+        img2.decoding = 'async';
+        img2.src = entry.thumbnails?.[1] || entry.photos[1];
+        img2.alt = entry.title;
+        rightFig.append(img2, element('figcaption', '', language === 'bn' ? 'এখন • বর্তমান' : 'NOW • REUNION'));
+        splitWrap.append(leftFig, rightFig);
+      } else {
+        splitWrap.append(gallery(entry));
+      }
+      card.append(splitWrap);
+    } else if (template !== 'quote_page' && template !== 'poetry_layout' && template !== 'minimalist_story') {
+      card.append(gallery(entry));
+    }
+
+    const info = element('div', 'card-info');
+    if (template === 'quote_page') {
+      const qMark = element('span', 'tpl-quote-glyph', '“');
+      const quoteText = element('blockquote', 'tpl-quote-text', bodyText.slice(0, 260));
+      const attr = createButton('tpl-quote-author', `— ${byline(entry)}`, entry.title);
+      attr.addEventListener('click', () => openEntry(entry));
+      info.append(qMark, quoteText, attr);
+      card.append(info);
+      return card;
+    }
+
+    const title = createButton('memory-title', entry.title, entry.title);
+    title.title = entry.title;
+    title.addEventListener('click', () => openEntry(entry));
+
+    const excerptEl = element(
+      'p',
+      `memory-excerpt${position === 0 && (template === 'featured_story' || template === 'double_page_spread' || template === 'featured_spread' || template === 'minimalist_story') ? ' has-dropcap' : ''}${template === 'poetry_layout' || template === 'poem_columns' ? ' is-verse' : ''}`,
+      template === 'poetry_layout' || template === 'poem_columns'
+        ? entry.memory.trim().slice(0, 420)
+        : bodyText
+    );
+
+    info.append(title, element('p', 'memory-byline', byline(entry)));
+    if (isSlice && meta) {
+      const partLabel =
+        language === 'bn'
+          ? `পর্ব ${num(meta.partIndex)} / ${num(meta.partTotal)}${meta.partIndex < meta.partTotal ? ' (চলবে →)' : ' (সমাপ্ত)'}`
+          : `Part ${meta.partIndex} of ${meta.partTotal}${meta.partIndex < meta.partTotal ? ' (Continued →)' : ' (Concluded)'}`;
+      info.append(element('span', 'tpl-continuation-pill', partLabel));
+    }
+    info.append(excerptEl);
+    card.append(info);
+    return card;
+  }
+
   function renderPage(model: PageModel, index: number): HTMLElement {
-    const page = element('section', 'folio-page parchment');
+    const tpl: SouvenirPageTemplate = model.layoutTemplate || 'classic_multi_story';
+    const theme: SouvenirVisualTheme = model.visualTheme || 'heritage_ivory';
+    const page = element(
+      'section',
+      `folio-page parchment tpl-page-${tpl} theme-${theme} kind-${model.pageKind || 'editorial'}`
+    );
     const { inner, content } = pageInner(model.type, index + 1, model.sampleHeading);
     if (model.sampleHeading) {
       page.classList.add('sample-page');
     } else if (model.type === 'memories' && model.items.length) {
       page.classList.add('live-memory-page');
-      content.style.setProperty('--memory-count', String(model.items.length));
     }
+    content.style.setProperty('--memory-count', String(Math.max(1, model.items.length)));
+
+    if (model.pageKind === 'opening') {
+      const wrap = element('div', 'heritage-opening-spread');
+      const crest = element('div', 'heritage-crest-rule', '❦  PLSC FARIDPUR • EST. 1962  ❦');
+      const welTitle = element(
+        'h3',
+        'heritage-opening-heading',
+        (language === 'bn' ? bookConfig?.welcomeHeadingBn : bookConfig?.welcomeHeadingEn) ||
+          (language === 'bn' ? 'প্রাণের বিদ্যাপীঠে স্বাগতম' : 'Welcome Home to Our Alma Mater')
+      );
+      const welBody = element(
+        'p',
+        'heritage-opening-body',
+        (language === 'bn' ? bookConfig?.welcomeMessageBn : bookConfig?.welcomeMessageEn) ||
+          (language === 'bn'
+            ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুরের ৬৫ বছর পূর্তি মহামিলনমেলার এই ঐতিহ্যবাহী স্মরণিকা গ্রন্থে প্রাক্তন ও বর্তমান শিক্ষার্থীদের অমলিন স্মৃতি গ্রন্থিত হলো।'
+            : 'Celebrating 65 years of cherished memories, scholarship, and lifelong friendship at Police Lines School & College, Faridpur.')
+      );
+      const edBox = element('div', 'heritage-foreword-box');
+      edBox.append(
+        element(
+          'p',
+          'heritage-foreword-kicker',
+          (language === 'bn' ? bookConfig?.editorialNoteHeadingBn : bookConfig?.editorialNoteHeadingEn) ||
+            (language === 'bn' ? 'সম্পাদকীয় কথা' : 'Editorial Foreword')
+        ),
+        element(
+          'p',
+          'heritage-foreword-body',
+          (language === 'bn' ? bookConfig?.editorialNoteBodyBn : bookConfig?.editorialNoteBodyEn) ||
+            (language === 'bn'
+              ? 'প্রতিটি প্রজন্মের গল্পকে আধুনিক এডিটোরিয়াল ছন্দে চিরন্তন রূপে সাজিয়ে তোলা হয়েছে।'
+              : 'Every chapter pairs heritage warmth with curated editorial design.')
+        ),
+        element(
+          'p',
+          'heritage-foreword-author',
+          `— ${(language === 'bn' ? bookConfig?.editorialNoteAuthorBn : bookConfig?.editorialNoteAuthorEn) || 'Editorial Board'}`
+        )
+      );
+      wrap.append(crest, welTitle, welBody, edBox);
+      content.replaceChildren(wrap);
+      page.append(inner);
+      return page;
+    }
+
+    if (tpl === 'chapter_divider' || tpl === 'batch_divider' || tpl === 'closing_tribute') {
+      const divider = element('div', `heritage-divider-card is-${tpl}`);
+      divider.append(
+        element('div', 'heritage-divider-ornament', '❦'),
+        element('p', 'heritage-divider-kicker', getTemplateMeta(tpl)[language === 'bn' ? 'nameBn' : 'nameEn']),
+        element('h3', 'heritage-divider-title', model.sampleHeading || t('leaves')),
+        element(
+          'p',
+          'heritage-divider-intro',
+          model.introText ||
+            (tpl === 'closing_tribute'
+              ? language === 'bn'
+                ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর • ৬৫ বছর পূর্তি ঐতিহ্য ও প্রীতির অমর স্মারক।'
+                : 'Police Lines School & College, Faridpur • 65 Years of Pride, Heritage & Brotherhood.'
+              : language === 'bn'
+                ? '৬৫ বছরের পথচলার নির্বাচিত স্মৃতিকথা, প্রবন্ধ ও আলোকচিত্রের অধ্যায়।'
+                : 'Selected stories, verses, and archival photographs curated for this chapter.')
+        )
+      );
+      content.append(divider);
+    }
+
     for (const [position, entry] of model.items.entries()) {
-      content.append(model.type === 'index' ? indexRow(entry) : memoryCard(entry, position));
+      if (model.type === 'index') {
+        content.append(indexRow(entry));
+      } else {
+        const assignMeta = model.assignmentMap?.get(entry.id);
+        content.append(renderEditorialEntryCard(entry, position, tpl, assignMeta));
+      }
     }
-    if (!model.items.length && (model.type === 'memories' || !desktop)) {
+
+    if (
+      !model.items.length &&
+      tpl !== 'chapter_divider' &&
+      tpl !== 'batch_divider' &&
+      tpl !== 'closing_tribute' &&
+      (model.type === 'memories' || !desktop)
+    ) {
       const empty = element('div', 'empty-note');
       const start = createButton('button parchment-button', t('write'));
       start.addEventListener('click', () => showMode('writer'));
@@ -2078,36 +2267,119 @@ export function initSouvenirBook(
   }
 
   function buildLivePages(width: number, height: number): PageModel[] {
-    if (publishedPageModels.length > 0 && entries.length > 0) {
-      const result: PageModel[] = [];
+    const result: PageModel[] = [];
+
+    if (entries.length > 0 || publishedPageModels.length > 0) {
+      result.push({
+        type: 'memories',
+        sampleHeading:
+          (language === 'bn' ? bookConfig?.welcomeHeadingBn : bookConfig?.welcomeHeadingEn) ||
+          (language === 'bn' ? 'সূচনা ও সম্পাদকীয় কথা' : 'Welcome & Editorial Foreword'),
+        items: [],
+        layoutTemplate: 'minimalist_story',
+        visualTheme: 'burnished_gold',
+        pageKind: 'opening',
+      });
+    }
+
+    if (publishedPageModels.length > 0) {
+      const assignByPage = new Map<string, SouvenirPageAssignmentMeta[]>();
+      for (const a of publishedAssignments) {
+        const arr = assignByPage.get(a.pageId) || [];
+        arr.push(a);
+        assignByPage.set(a.pageId, arr);
+      }
+
+      const assignedSubmissionIds = new Set<string>();
       for (const pg of publishedPageModels) {
-        const itemsOnPage = entries
-          .filter((e) => e.assignedPageId === pg.id)
-          .sort((a, b) => (a.displayPosition || 0) - (b.displayPosition || 0));
-        if (itemsOnPage.length > 0) {
+        const pageAssigns = assignByPage.get(pg.id) || [];
+        const aMap = new Map<string, SouvenirPageAssignmentMeta>(pageAssigns.map((a) => [a.submissionId, a]));
+
+        const itemsOnPage =
+          pageAssigns.length > 0
+            ? pageAssigns
+                .sort((a, b) => a.positionRank - b.positionRank || a.partIndex - b.partIndex)
+                .map((a) => entries.find((e) => e.id === a.submissionId))
+                .filter((x): x is SouvenirEntry => Boolean(x))
+            : entries
+                .filter((e) => e.assignedPageId === pg.id)
+                .sort((a, b) => (a.displayPosition || 0) - (b.displayPosition || 0));
+
+        itemsOnPage.forEach((e) => assignedSubmissionIds.add(e.id));
+
+        const isDividerKind =
+          pg.pageKind === 'divider' ||
+          pg.pageKind === 'closing' ||
+          pg.layoutTemplate === 'chapter_divider' ||
+          pg.layoutTemplate === 'batch_divider' ||
+          pg.layoutTemplate === 'closing_tribute';
+
+        if (itemsOnPage.length > 0 || isDividerKind) {
+          const ch = pg.chapterId ? publishedChapters.find((c) => c.id === pg.chapterId) : undefined;
           result.push({
             type: 'memories',
             sampleHeading: language === 'bn' ? pg.titleBn : pg.titleEn,
             items: itemsOnPage,
+            layoutTemplate: pg.layoutTemplate,
+            visualTheme: pg.visualTheme || ch?.visualTheme || 'heritage_ivory',
+            pageKind: pg.pageKind || 'editorial',
+            chapterId: pg.chapterId || null,
+            introText:
+              (language === 'bn' ? pg.layoutMetadata?.introTextBn || ch?.introTextBn : pg.layoutMetadata?.introTextEn || ch?.introTextEn) ||
+              undefined,
+            assignmentMap: aMap,
           });
         }
       }
-      const unassigned = entries.filter(
-        (e) => !e.assignedPageId || !publishedPageModels.some((p) => p.id === e.assignedPageId)
-      );
+
+      // Any published entries not yet linked to custom pages receive varied editorial templates (no monotony!)
+      const unassigned = entries.filter((e) => !assignedSubmissionIds.has(e.id));
       if (unassigned.length > 0) {
-        result.push({
-          type: 'memories',
-          sampleHeading: t('leaves'),
-          items: unassigned,
+        const rhythmTemplates: SouvenirPageTemplate[] = [
+          'featured_story',
+          'classic_multi_story',
+          'alumni_memory',
+          'mixed_editorial_grid',
+          'photo_collage',
+          'minimalist_story',
+        ];
+        const measured = measurePages('memories', width, height);
+        measured.forEach((group, idx) => {
+          result.push({
+            type: 'memories',
+            sampleHeading: t('leaves'),
+            items: group,
+            layoutTemplate: rhythmTemplates[idx % rhythmTemplates.length],
+            visualTheme: idx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment',
+            pageKind: 'editorial',
+          });
         });
       }
+
       if (result.length > 0) return result;
     }
-    return [
-      ...measurePages('index', width, height).map((items) => ({ type: 'index' as const, items })),
-      ...measurePages('memories', width, height).map((items) => ({ type: 'memories' as const, items })),
+
+    const fallbackIndex = measurePages('index', width, height).map((items) => ({
+      type: 'index' as const,
+      items,
+      layoutTemplate: 'classic_multi_story' as SouvenirPageTemplate,
+      visualTheme: 'heritage_ivory' as SouvenirVisualTheme,
+    }));
+    const rhythmCycle: SouvenirPageTemplate[] = [
+      'featured_story',
+      'classic_multi_story',
+      'alumni_memory',
+      'mixed_editorial_grid',
+      'minimalist_story',
     ];
+    const fallbackMemories = measurePages('memories', width, height).map((items, idx) => ({
+      type: 'memories' as const,
+      items,
+      layoutTemplate: rhythmCycle[idx % rhythmCycle.length],
+      visualTheme: (idx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment') as SouvenirVisualTheme,
+      pageKind: 'editorial' as const,
+    }));
+    return [...result, ...fallbackIndex, ...fallbackMemories];
   }
 
   function showingSampleMemories(): boolean {
@@ -2117,9 +2389,20 @@ export function initSouvenirBook(
   function buildSamplePages(): PageModel[] {
     let index = 0;
     const bengali = language === 'bn';
-    return BOOK_DEMO.chapters.map((chapter) => ({
+    const sampleCycle: SouvenirPageTemplate[] = [
+      'featured_story',
+      'classic_multi_story',
+      'photo_collage',
+      'alumni_memory',
+      'poetry_layout',
+      'teachers_message',
+    ];
+    return BOOK_DEMO.chapters.map((chapter, cIdx) => ({
       type: 'memories',
       sampleHeading: chapter[language],
+      layoutTemplate: sampleCycle[cIdx % sampleCycle.length],
+      visualTheme: cIdx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment',
+      pageKind: 'editorial',
       items: chapter.memories.map(
         ([category, role, year, titleBn, titleEn, authorBn, authorEn, memoryBn, memoryEn]) => {
           const image = BOOK_DEMO.photos[index];
@@ -2174,6 +2457,27 @@ export function initSouvenirBook(
         )
       );
       jumpSelect.value = String(currentFolio);
+    }
+    const chapterSelect = root.querySelector<HTMLSelectElement>('[data-sb-id="jump-to-chapter"]');
+    if (chapterSelect) {
+      const chapterStartFolios: Array<{ id: string; label: string; folio: number }> = [];
+      for (const ch of publishedChapters) {
+        const idx = pages.findIndex((p) => p.chapterId === ch.id);
+        if (idx >= 0) {
+          chapterStartFolios.push({
+            id: ch.id,
+            label: language === 'bn' ? ch.titleBn : ch.titleEn,
+            folio: idx + 1,
+          });
+        }
+      }
+      chapterSelect.hidden = chapterStartFolios.length === 0;
+      if (chapterStartFolios.length > 0) {
+        chapterSelect.replaceChildren(
+          new Option(language === 'bn' ? 'অধ্যায়ে যান...' : 'Chapters...', ''),
+          ...chapterStartFolios.map((c) => new Option(`${c.label} (${toRoman(c.folio)})`, String(c.folio)))
+        );
+      }
     }
     for (const wrapper of qs('book').querySelectorAll<HTMLElement>('.page-wrapper')) {
       const folio = Number(wrapper.getAttribute('page')) - Number(desktop);
@@ -2587,6 +2891,22 @@ export function initSouvenirBook(
     { signal }
   );
 
+  root.querySelector<HTMLSelectElement>('[data-sb-id="jump-to-chapter"]')?.addEventListener(
+    'change',
+    (event) => {
+      const targetFolio = Number((event.target as HTMLSelectElement).value);
+      if (targetFolio) navigateTo(targetFolio);
+    },
+    { signal }
+  );
+
+  const applyZoom = (delta: number) => {
+    zoomScale = Math.min(1.25, Math.max(0.88, Number((zoomScale + delta).toFixed(2))));
+    root.style.setProperty('--book-zoom', String(zoomScale));
+  };
+  root.querySelector('[data-sb-id="zoom-in"]')?.addEventListener('click', () => applyZoom(0.08), { signal });
+  root.querySelector('[data-sb-id="zoom-out"]')?.addEventListener('click', () => applyZoom(-0.08), { signal });
+
   form.addEventListener('submit', (e) => saveEntry(e as SubmitEvent), { signal });
   voiceButton.addEventListener(
     'click',
@@ -2788,6 +3108,9 @@ export function initSouvenirBook(
       if (destroyed) return;
       showSampleFallback = sampleFallback;
       publishedPageModels = catalog.pages || [];
+      publishedChapters = catalog.chapters || [];
+      publishedAssignments = catalog.pageAssignments || [];
+      bookConfig = catalog.bookConfig || null;
       if (categoriesList.length > 0) {
         const nextCats = new Map(CATEGORIES);
         for (const c of categoriesList) {

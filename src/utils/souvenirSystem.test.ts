@@ -21,6 +21,13 @@ import {
   normalizeSouvenirBdMobile,
   normalizeSouvenirDigits,
 } from './souvenirDraftStore';
+import {
+  analyzeSubmissionForEditorial,
+  computeContinuationSlices,
+  generateSmartAutoLayoutPlan,
+  HERITAGE_VISUAL_THEMES,
+  SOUVENIR_TEMPLATES,
+} from './souvenirEditorialEngine';
 
 const ROOT = process.cwd();
 
@@ -289,4 +296,118 @@ test('13. Math verification removes fake 2+3 fallback, clears answers on rotatio
   assert.ok(migSrc.includes('CAPTCHA_EXPIRED:'), 'Backend must distinguish expired vs incorrect challenges');
   assert.ok(migSrc.includes('REGISTRATION_REQUIRED:'), 'Backend must enforce registered mobile mode strictly');
   assert.ok(migSrc.includes('client_submission_id'), 'Backend must enforce client idempotency key for network retries');
+});
+
+test('14. Editorial Template Library provides 20+ distinct templates and Heritage Palette scoped to .souvenir-book-shell', () => {
+  assert.ok(SOUVENIR_TEMPLATES.length >= 25, 'Must include 20+ editorial templates plus 5 legacy aliases');
+  const uniqueIds = new Set(SOUVENIR_TEMPLATES.map((t) => t.id));
+  assert.equal(uniqueIds.size, SOUVENIR_TEMPLATES.length);
+
+  for (const requiredId of [
+    'featured_story',
+    'classic_multi_story',
+    'double_page_spread',
+    'full_page_photography',
+    'photo_collage',
+    'quote_page',
+    'chapter_divider',
+    'historical_timeline',
+    'poetry_layout',
+    'then_and_now',
+    'teachers_message',
+    'alumni_memory',
+    'batch_divider',
+    'class_reunion_gallery',
+    'school_heritage',
+    'event_highlights',
+    'editorial_interview',
+    'minimalist_story',
+    'mixed_editorial_grid',
+    'closing_tribute',
+  ]) {
+    assert.ok(uniqueIds.has(requiredId as any), `Missing template: ${requiredId}`);
+  }
+
+  assert.ok(HERITAGE_VISUAL_THEMES.length >= 7);
+  const css = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
+  for (const hex of ['#F4EBDD', '#EDE1CC', '#D9C8AA', '#493729', '#30251E', '#B69A69', '#48423B']) {
+    assert.ok(css.includes(hex), `Missing Heritage palette color ${hex}`);
+  }
+  assert.equal(/^\s*(html|body|:root)\b/m.test(css), false, 'Souvenir CSS must never target global root selectors');
+});
+
+test('15. Smart Auto Layout scales to 2,200+ submissions smoothly, prevents monotony, and splits long stories without truncation', () => {
+  const sampleChapters = [
+    { id: 'c-1', editionId: 'e1', slug: 'teachers-mentors', titleBn: 'শিক্ষক', titleEn: 'Teachers', subtitleBn: '', subtitleEn: '', introTextBn: '', introTextEn: '', coverImageUrl: '', visualTheme: 'archival_sepia' as const, displayOrder: 1, isVisible: true },
+    { id: 'c-2', editionId: 'e1', slug: 'alumni-memories', titleBn: 'প্রাক্তন', titleEn: 'Alumni', subtitleBn: '', subtitleEn: '', introTextBn: '', introTextEn: '', coverImageUrl: '', visualTheme: 'heritage_ivory' as const, displayOrder: 2, isVisible: true },
+    { id: 'c-3', editionId: 'e1', slug: 'poetry-literature', titleBn: 'কবিতা', titleEn: 'Poetry', subtitleBn: '', subtitleEn: '', introTextBn: '', introTextEn: '', coverImageUrl: '', visualTheme: 'warm_parchment' as const, displayOrder: 3, isVisible: true },
+    { id: 'c-4', editionId: 'e1', slug: 'closing-tribute', titleBn: 'সমাপনী', titleEn: 'Closing', subtitleBn: '', subtitleEn: '', introTextBn: '', introTextEn: '', coverImageUrl: '', visualTheme: 'midnight_ink' as const, displayOrder: 4, isVisible: true },
+  ];
+
+  const submissions = Array.from({ length: 2200 }, (_, idx) => {
+    const isLong = idx % 40 === 0;
+    const isPoem = idx % 9 === 0;
+    const isTeacher = idx % 17 === 0;
+    const body = isLong
+      ? 'আমাদের প্রিয় বিদ্যাপীঠের ৬৫ বছরের স্মৃতি। '.repeat(260)
+      : isPoem
+        ? 'প্রভাতের রোদ এসে পড়েছে প্রাঙ্গণে\nস্মৃতিগুলো জাগে আজও মনে।'
+        : `SSC Batch ${1970 + (idx % 50)} short reunion memory #${idx + 1}.`;
+    return {
+      id: `sub-${idx}`,
+      trackingId: `SUV-2027-${idx}`,
+      contributorName: `Alumni ${idx + 1}`,
+      contributorType: isTeacher ? ('current_teacher' as const) : ('alumni' as const),
+      sscBatch: `SSC ${1970 + (idx % 50)}`,
+      title: isPoem ? `কবিতা #${idx + 1}` : `Story #${idx + 1}`,
+      categoryId: isPoem ? 'poetry' : isTeacher ? 'teachers' : 'memories',
+      contentHtml: `<p>${body}</p>`,
+      contentPlain: body,
+      excerpt: body.slice(0, 120),
+      language: 'bn' as const,
+      publicationConsent: true,
+      moderationStatus: 'approved' as const,
+      publicationStatus: 'draft' as const,
+      currentRevisionNumber: 1,
+      displayPosition: idx * 10,
+      isFeatured: idx % 25 === 0,
+      createdAt: '2026-12-09T00:00:00Z',
+      updatedAt: '2026-12-09T00:00:00Z',
+    };
+  });
+
+  const startedAt = Date.now();
+  const plan = generateSmartAutoLayoutPlan(submissions, sampleChapters);
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.ok(elapsedMs < 1500, `Smart Auto Layout for 2,200 rows took too long: ${elapsedMs}ms`);
+  assert.equal(plan.stats.totalSubmissions, 2200);
+  assert.ok(plan.stats.totalPages >= 500 && plan.stats.totalPages < 2500);
+  assert.ok(plan.stats.templateVarietyCount >= 6, 'Auto layout must use varied templates across book');
+  assert.ok(plan.stats.continuationSplits >= 50, 'Long stories must split across multiple pages naturally');
+
+  // Verify every single approved submission appears in assignments cleanly without omission
+  const coveredSubIds = new Set(plan.assignments.map((a) => a.submissionId));
+  assert.equal(coveredSubIds.size, 2200, 'Every eligible submission must be preserved without silent omission');
+
+  // Verify long story slicing never loses length
+  const longText = 'Sentence one। '.repeat(250);
+  const slices = computeContinuationSlices(longText, 1200);
+  assert.ok(slices.length >= 2);
+  const joinedLen = slices.reduce((acc, s) => acc + (s.end - s.start), 0);
+  assert.equal(joinedLen, longText.length);
+
+  // Verify poetry recommendation heuristic
+  const poemProf = analyzeSubmissionForEditorial(submissions[9]);
+  assert.equal(poemProf.recommendedTemplate, 'poetry_layout');
+});
+
+test('16. Phase 4 SQL locks chapters/layout revisions to Super Admin and preserves Draft publication gating', () => {
+  const migSrc = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20270510000000_souvenir_editorial_heritage_studio.sql'),
+    'utf8'
+  );
+  assert.ok(migSrc.includes('public.souvenir_is_super_admin()'));
+  assert.ok(migSrc.includes('-- Draft only! Never auto-publish!'));
+  assert.equal(migSrc.includes('is_super_admin_caller()'), false, 'New migration must strictly avoid nullable is_super_admin_caller()');
 });
