@@ -23,11 +23,14 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Upload,
+  Image as ImageIcon,
   Wand2,
 } from 'lucide-react';
 import {
   SouvenirBookPresentationConfig,
   SouvenirChapterModel,
+  SouvenirCoverSnapshot,
   SouvenirEdition,
   SouvenirLayoutRevision,
   SouvenirPageAssignmentMeta,
@@ -93,14 +96,14 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
   const [versions, setVersions] = useState<SouvenirPublicationVersion[]>([]);
   const [layoutRevisions, setLayoutRevisions] = useState<SouvenirLayoutRevision[]>([]);
   const [bookConfig, setBookConfig] = useState<SouvenirBookPresentationConfig>({
-    coverTitleBn: 'হীরক-পাঁচশ্রী • ৬৫ বছর পূর্তি স্মরণিকা',
-    coverTitleEn: 'PLSC Reunion 65 • Digital Heritage Souvenir',
+    coverTitleBn: 'স্মরণিকা গ্রন্থ',
+    coverTitleEn: 'The Grand Souvenir Book',
     coverSubtitleBn: 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর • ১৯৬২–২০২৭',
-    coverSubtitleEn: 'Police Lines School & College, Faridpur • Est. 1962',
+    coverSubtitleEn: 'Police Lines School & College, Faridpur',
     reunionYear: '1962 — 2027',
     emblemBadgeText: '65 YEARS OF HERITAGE • EST. 1962',
     mottoBn: 'ঐতিহ্যের সোপানে প্রাণের মিলন',
-    mottoEn: 'Vintage Soul. Modern Expression.',
+    mottoEn: 'Vintage Soul. Modern Art. Timeless Memories.',
     welcomeHeadingBn: 'প্রাণের বিদ্যাপীঠে স্বাগতম',
     welcomeHeadingEn: 'Welcome Home to Our Alma Mater',
     welcomeMessageBn: '',
@@ -111,7 +114,19 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
     editorialNoteAuthorEn: 'Editorial Board',
     editorialNoteBodyBn: '',
     editorialNoteBodyEn: '',
+    desktopArtworkUrl: '/assets/souvenir/cover/desktop-bg.webp',
+    mobileArtworkUrl: '/assets/souvenir/cover/mobile-bg.webp',
+    schoolLogoUrl: '/assets/school_logo.png',
+    schoolPhotoUrl: '/assets/homepage/hero_panorama.jpg',
+    anniversaryTitleBn: '৬৫ বছর পূর্তি স্মরণিকা',
+    anniversaryTitleEn: '65 Years Souvenir',
+    anniversaryEstEn: 'ESTD. 1962',
   });
+  const [coverDraft, setCoverDraft] = useState<SouvenirBookPresentationConfig | null>(null);
+  const [coverHistory, setCoverHistory] = useState<SouvenirCoverSnapshot[]>([]);
+  const [coverPublishLabel, setCoverPublishLabel] = useState('');
+  const [coverPreviewMode, setCoverPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [uploadingAsset, setUploadingAsset] = useState<'desktop' | 'mobile' | 'logo' | 'photo' | null>(null);
 
   const [studioMode, setStudioMode] = useState<StudioMode>('hybrid');
   const [studioTab, setStudioTab] = useState<StudioPanelTab>('composer');
@@ -147,7 +162,10 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
   const loadWorkspace = async () => {
     setLoading(true);
     try {
-      const ws = await SouvenirService.adminFetchLayoutWorkspace();
+      const [ws, coverMgr] = await Promise.all([
+        SouvenirService.adminFetchLayoutWorkspace(),
+        SouvenirService.adminFetchCoverManager().catch(() => null),
+      ]);
       setEdition(ws.edition);
       setChapters(ws.chapters);
       setPages(ws.pages);
@@ -156,7 +174,11 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
       setAllApprovedPool(ws.allApprovedPool);
       setVersions(ws.versions);
       setLayoutRevisions(ws.layoutRevisions);
-      if (ws.bookConfig) setBookConfig(ws.bookConfig);
+      const publishedCfg = coverMgr?.published || ws.bookConfig;
+      if (publishedCfg) setBookConfig((prev) => ({ ...prev, ...publishedCfg }));
+      const draftCfg = coverMgr?.draft || publishedCfg;
+      if (draftCfg) setCoverDraft((prev) => ({ ...(prev || bookConfig), ...draftCfg }));
+      if (coverMgr?.history) setCoverHistory(coverMgr.history);
       if ((!selectedPageId || !ws.pages.some((p) => p.id === selectedPageId)) && ws.pages[0]) {
         setSelectedPageId(ws.pages[0].id);
       }
@@ -1482,96 +1504,490 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 4: COVER, WELCOME & EDITORIAL FOREWORD */}
-      {studioTab === 'cover' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-          <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-[#732824]" />
-            {isBn ? 'বইয়ের মলাট ও প্রারম্ভিক পাতার লেখা কনফিগার করুন' : 'Cover, Welcome Message & Editorial Note Configuration'}
-          </h4>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            {[
-              { k: 'coverTitleBn' as const, label: 'Cover Title (Bangla)' },
-              { k: 'coverTitleEn' as const, label: 'Cover Title (English)' },
-              { k: 'coverSubtitleBn' as const, label: 'Cover Subtitle (Bangla)' },
-              { k: 'coverSubtitleEn' as const, label: 'Cover Subtitle (English)' },
-              { k: 'reunionYear' as const, label: 'Reunion Era / Year Badge' },
-              { k: 'emblemBadgeText' as const, label: 'Embossed Crest Badge Text' },
-              { k: 'mottoBn' as const, label: 'Heritage Motto (Bangla)' },
-              { k: 'mottoEn' as const, label: 'Heritage Motto (English)' },
-              { k: 'welcomeHeadingBn' as const, label: 'Welcome Page Heading (Bangla)' },
-              { k: 'welcomeHeadingEn' as const, label: 'Welcome Page Heading (English)' },
-              { k: 'editorialNoteHeadingBn' as const, label: 'Editorial Foreword Heading (Bangla)' },
-              { k: 'editorialNoteAuthorEn' as const, label: 'Editorial Attribution (English)' },
-            ].map((f) => (
-              <label key={f.k} className="space-y-1 font-bold text-slate-700">
-                <span>{f.label}</span>
-                <input
-                  type="text"
-                  value={bookConfig[f.k] || ''}
-                  onChange={(e) => setBookConfig((c) => ({ ...c, [f.k]: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                />
-              </label>
-            ))}
+      {/* SUB-TAB 4: SUPER ADMIN COVER DESIGNER, DRAFT PREVIEW & WELCOME / FOREWORD */}
+      {studioTab === 'cover' && (() => {
+        const activeDraft = coverDraft || bookConfig;
+        const updateDraft = (patch: Partial<SouvenirBookPresentationConfig>) => {
+          setCoverDraft({ ...activeDraft, ...patch });
+        };
+        const handleUploadAsset = async (
+          kind: 'desktop' | 'mobile' | 'logo' | 'photo',
+          file: File | undefined
+        ) => {
+          if (!file) return;
+          setUploadingAsset(kind);
+          setBanner(null);
+          try {
+            const url = await SouvenirService.adminUploadCoverAsset(kind, file);
+            const fieldMap = {
+              desktop: 'desktopArtworkUrl',
+              mobile: 'mobileArtworkUrl',
+              logo: 'schoolLogoUrl',
+              photo: 'schoolPhotoUrl',
+            } as const;
+            updateDraft({ [fieldMap[kind]]: url });
+            setBanner({
+              type: 'ok',
+              msg: isBn
+                ? 'ছবি/আর্টওয়ার্ক আপলোড হয়েছে। ড্রাফট সংরক্ষণ বা প্রকাশ করুন।'
+                : `Uploaded ${kind} artwork to secure storage. Save Draft or Publish to apply.`,
+            });
+          } catch (err: any) {
+            setBanner({ type: 'err', msg: err?.message || 'Asset upload failed' });
+          } finally {
+            setUploadingAsset(null);
+          }
+        };
+
+        return (
+          <div className="space-y-5">
+            {/* Live Heritage Cover Draft Previewer */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-[#732824]" />
+                    {isBn
+                      ? 'সুপার অ্যাডমিন কভার ম্যানেজমেন্ট ও লাইভ প্রিভিউ'
+                      : 'Super Admin Cover Management & Live Preview'}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {isBn
+                      ? 'ড্রাফটে পরিবর্তন যাচাই করুন; অনুমোদিত হলে পাবলিশ করুন। আগের কভারে ১ ক্লিকে ফিরে যাওয়া যাবে।'
+                      : 'Test artwork & titles safely in Draft before Publishing to the live /souvenir page. Previous published covers are preserved.'}
+                  </p>
+                </div>
+
+                <div className="inline-flex rounded-xl border border-slate-300 bg-slate-100 p-1 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setCoverPreviewMode('desktop')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${
+                      coverPreviewMode === 'desktop' ? 'bg-[#102d46] text-[#f3dcab]' : 'text-slate-600'
+                    }`}
+                  >
+                    <Monitor className="w-3.5 h-3.5" />
+                    Desktop (16:9)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoverPreviewMode('mobile')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer ${
+                      coverPreviewMode === 'mobile' ? 'bg-[#102d46] text-[#f3dcab]' : 'text-slate-600'
+                    }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Mobile (9:16)
+                  </button>
+                </div>
+              </div>
+
+              {/* Miniature Visual Frame (Always shows Navy 5-Band Leather Spine + Live Artwork & Titles) */}
+              <div className="rounded-2xl bg-[#091827] p-4 sm:p-6 flex justify-center overflow-hidden border border-[#1a3a57]">
+                <div
+                  className={`relative rounded-xl overflow-hidden shadow-2xl border-2 border-[#c9a45d] flex ${
+                    coverPreviewMode === 'desktop'
+                      ? 'w-full max-w-[680px] aspect-[16/9]'
+                      : 'w-[270px] aspect-[9/16]'
+                  }`}
+                >
+                  {/* Simulated 5-Band Navy Leather Spine */}
+                  <div
+                    className={`shrink-0 h-full flex flex-col justify-evenly py-2 border-r border-[#c9a45d]/80 ${
+                      coverPreviewMode === 'desktop' ? 'w-9' : 'w-6'
+                    }`}
+                    style={{
+                      background:
+                        'linear-gradient(90deg, #061320 0%, #1c476e 38%, #0c2238 82%, #cba357 100%)',
+                    }}
+                  >
+                    {[1, 2, 3, 4, 5].map((b) => (
+                      <div
+                        key={b}
+                        className="h-2 w-full"
+                        style={{
+                          background: 'linear-gradient(90deg, #785926, #f8e2a6 45%, #84632c)',
+                        }}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Artwork Background */}
+                  <div className="relative flex-1 bg-[#f6ebdd]">
+                    <img
+                      src={
+                        coverPreviewMode === 'desktop'
+                          ? activeDraft.desktopArtworkUrl || '/assets/souvenir/cover/desktop-bg.webp'
+                          : activeDraft.mobileArtworkUrl || '/assets/souvenir/cover/mobile-bg.webp'
+                      }
+                      alt="Cover preview"
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
+                    {activeDraft.schoolPhotoUrl &&
+                      activeDraft.schoolPhotoUrl !== '/assets/homepage/hero_panorama.jpg' && (
+                        <img
+                          src={activeDraft.schoolPhotoUrl}
+                          alt="Custom campus photo"
+                          className="absolute inset-x-[14%] top-[40%] h-[32%] w-[72%] object-cover rounded-lg border-2 border-[#c9a45d] opacity-95"
+                        />
+                      )}
+                    <div className="relative z-10 h-full flex flex-col items-center justify-between p-3 text-center">
+                      <div className="flex flex-col items-center">
+                        <img
+                          src={activeDraft.schoolLogoUrl || '/assets/school_logo.png'}
+                          alt="School crest"
+                          className={`rounded-full border-2 border-[#c9a45d] bg-white/95 object-contain shadow ${
+                            coverPreviewMode === 'desktop' ? 'w-11 h-11' : 'w-12 h-12'
+                          }`}
+                        />
+                        {coverPreviewMode === 'desktop' && (
+                          <div className="text-[10px] font-black text-[#2f2117] mt-1">
+                            65 Years • ({activeDraft.reunionYear || '1962 — 2027'})
+                          </div>
+                        )}
+                        <div className="text-sm sm:text-base font-black text-[#102d46] leading-tight mt-0.5">
+                          {activeDraft.coverTitleEn &&
+                          activeDraft.coverTitleEn !== 'The Grand Souvenir Book'
+                            ? activeDraft.coverTitleEn
+                            : 'The Grand Souvenir Book'}
+                        </div>
+                        <span className="mt-0.5 inline-block px-3 py-0.5 rounded bg-[#6b1824] text-[#f9eedc] border border-[#d6b166] text-[10px] font-bold">
+                          → {activeDraft.coverTitleBn || 'স্মরণিকা গ্রন্থ'} ←
+                        </span>
+                      </div>
+
+                      <div className="w-full max-w-[230px] flex flex-col items-center gap-1 pb-1">
+                        <div className="flex gap-1.5">
+                          <span className="px-2.5 py-1 rounded-full bg-[#e6c278] text-[#26180c] text-[9px] font-black border border-[#8a6427]">
+                            Open the Book
+                          </span>
+                          <span className="px-2.5 py-1 rounded-full bg-[#faf3e8] text-[#26180c] text-[9px] font-bold border border-[#6b5239]">
+                            Write a Memory
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4 Uploadable Artwork & Heritage Asset Slots */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs pt-2">
+                {(
+                  [
+                    {
+                      kind: 'desktop' as const,
+                      field: 'desktopArtworkUrl' as const,
+                      fallback: '/assets/souvenir/cover/desktop-bg.webp',
+                      title: 'Desktop Art (16:9 WebP)',
+                      accept: 'image/webp,image/png,image/jpeg',
+                    },
+                    {
+                      kind: 'mobile' as const,
+                      field: 'mobileArtworkUrl' as const,
+                      fallback: '/assets/souvenir/cover/mobile-bg.webp',
+                      title: 'Mobile Art (9:16 WebP)',
+                      accept: 'image/webp,image/png,image/jpeg',
+                    },
+                    {
+                      kind: 'logo' as const,
+                      field: 'schoolLogoUrl' as const,
+                      fallback: '/assets/school_logo.png',
+                      title: 'Official School Logo (PNG)',
+                      accept: 'image/png,image/webp,image/jpeg',
+                    },
+                    {
+                      kind: 'photo' as const,
+                      field: 'schoolPhotoUrl' as const,
+                      fallback: '/assets/homepage/hero_panorama.jpg',
+                      title: 'School Building Photo',
+                      accept: 'image/jpeg,image/webp,image/png',
+                    },
+                  ]
+                ).map((slot) => (
+                  <div
+                    key={slot.kind}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-col justify-between gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-black text-slate-800 flex items-center gap-1">
+                        <ImageIcon className="w-3.5 h-3.5 text-[#732824]" />
+                        {slot.title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateDraft({ [slot.field]: slot.fallback })}
+                        className="text-[11px] font-bold text-slate-500 hover:text-slate-900 underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                    <img
+                      src={activeDraft[slot.field] || slot.fallback}
+                      alt={slot.title}
+                      className="w-full h-24 object-contain bg-white rounded-lg border border-slate-200 p-1"
+                    />
+                    <label className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#102d46] text-[#f3dcab] font-bold cursor-pointer hover:brightness-110">
+                      <Upload className="w-3.5 h-3.5" />
+                      {uploadingAsset === slot.kind
+                        ? isBn
+                          ? 'আপলোড হচ্ছে...'
+                          : 'Uploading...'
+                        : isBn
+                          ? 'নতুন ছবি আপলোড'
+                          : 'Replace File'}
+                      <input
+                        type="file"
+                        accept={slot.accept}
+                        disabled={uploadingAsset !== null}
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUploadAsset(slot.kind, file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Cover Titles, Anniversary Labels & Opening Copy */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <h5 className="text-sm font-black text-slate-900">
+                {isBn
+                  ? 'কভার শিরোনাম, বার্ষিকী ব্যাজ ও প্রারম্ভিক পাতার লেখা'
+                  : 'Cover Typography, Anniversary Crest & Opening Pages Copy'}
+              </h5>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                {[
+                  { k: 'coverTitleEn' as const, label: 'Cover Main Title (English)' },
+                  { k: 'coverTitleBn' as const, label: 'Cover Ribbon Title (Bangla)' },
+                  { k: 'anniversaryTitleEn' as const, label: 'Top Bar / Badge (English)' },
+                  { k: 'anniversaryTitleBn' as const, label: 'Top Bar / Badge (Bangla)' },
+                  { k: 'anniversaryEstEn' as const, label: 'ESTD Label (e.g. ESTD. 1962)' },
+                  { k: 'reunionYear' as const, label: 'Reunion Years (e.g. 1962 — 2027)' },
+                  { k: 'coverSubtitleBn' as const, label: 'Institution Subtitle (Bangla)' },
+                  { k: 'coverSubtitleEn' as const, label: 'Institution Subtitle (English)' },
+                  { k: 'mottoEn' as const, label: 'Heritage Motto (English)' },
+                  { k: 'welcomeHeadingBn' as const, label: 'Welcome Heading (Bangla)' },
+                  { k: 'welcomeHeadingEn' as const, label: 'Welcome Heading (English)' },
+                  { k: 'editorialNoteAuthorEn' as const, label: 'Editorial Attribution (English)' },
+                ].map((f) => (
+                  <label key={f.k} className="space-y-1 font-bold text-slate-700">
+                    <span>{f.label}</span>
+                    <input
+                      type="text"
+                      value={activeDraft[f.k] || ''}
+                      onChange={(e) => updateDraft({ [f.k]: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                    />
+                  </label>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label className="space-y-1 font-bold text-slate-700">
+                  <span>Welcome Message (Bangla)</span>
+                  <textarea
+                    rows={3}
+                    value={activeDraft.welcomeMessageBn || ''}
+                    onChange={(e) => updateDraft({ welcomeMessageBn: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </label>
+                <label className="space-y-1 font-bold text-slate-700">
+                  <span>Welcome Message (English)</span>
+                  <textarea
+                    rows={3}
+                    value={activeDraft.welcomeMessageEn || ''}
+                    onChange={(e) => updateDraft({ welcomeMessageEn: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </label>
+                <label className="space-y-1 font-bold text-slate-700">
+                  <span>Editorial Foreword Body (Bangla)</span>
+                  <textarea
+                    rows={3}
+                    value={activeDraft.editorialNoteBodyBn || ''}
+                    onChange={(e) => updateDraft({ editorialNoteBodyBn: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </label>
+                <label className="space-y-1 font-bold text-slate-700">
+                  <span>Editorial Foreword Body (English)</span>
+                  <textarea
+                    rows={3}
+                    value={activeDraft.editorialNoteBodyEn || ''}
+                    onChange={(e) => updateDraft({ editorialNoteBodyEn: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </label>
+              </div>
+
+              {/* Draft Save vs Approved Cover Publish Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setBanner(null);
+                    try {
+                      await SouvenirService.adminSaveCoverDraft(activeDraft, adminName);
+                      setBanner({
+                        type: 'ok',
+                        msg: isBn
+                          ? 'কভার ড্রাফট সংরক্ষিত হয়েছে (লাইভ সাইটে এখনও প্রকাশিত হয়নি)।'
+                          : 'Cover saved as Draft. Live public cover unchanged.',
+                      });
+                    } catch (err: any) {
+                      setBanner({ type: 'err', msg: err?.message || 'Draft save failed' });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  {isBn ? 'ড্রাফট হিসেবে সংরক্ষণ' : 'Save as Draft'}
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={coverPublishLabel}
+                    onChange={(e) => setCoverPublishLabel(e.target.value)}
+                    placeholder={isBn ? 'নোট (ঐচ্ছিক)' : 'Version label (optional)'}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs w-48"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (
+                        !window.confirm(
+                          isBn
+                            ? 'বর্তমান ড্রাফট কভারটি লাইভ /souvenir পাতায় প্রকাশ করতে চান? পূর্ববর্তী কভারটি ব্যাকআপ হিসেবে সংরক্ষিত থাকবে।'
+                            : 'Publish this cover design to the live /souvenir page? Your previous live cover will be backed up in history.'
+                        )
+                      ) {
+                        return;
+                      }
+                      setBusy(true);
+                      setBanner(null);
+                      try {
+                        const updatedHistory = await SouvenirService.adminPublishCover(
+                          activeDraft,
+                          coverPublishLabel,
+                          adminName
+                        );
+                        setBookConfig(activeDraft);
+                        setCoverHistory(updatedHistory);
+                        setCoverPublishLabel('');
+                        setBanner({
+                          type: 'ok',
+                          msg: isBn
+                            ? 'অনুমোদিত কভারটি সফলভাবে লাইভে প্রকাশিত হয়েছে!'
+                            : 'Approved cover published cleanly! Previous cover archived.',
+                        });
+                      } catch (err: any) {
+                        setBanner({ type: 'err', msg: err?.message || 'Cover publish failed' });
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"
+                  >
+                    <Globe className="w-4 h-4" />
+                    {isBn ? 'অনুমোদিত কভার প্রকাশ করুন' : 'Publish Approved Cover'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Restore Previous Published Cover Snapshots */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+              <h5 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <RotateCcw className="w-4 h-4 text-[#732824]" />
+                {isBn
+                  ? `পূর্ববর্তী কভার সংস্করণসমূহ (${coverHistory.length})`
+                  : `Restore Previous Published Cover (${coverHistory.length})`}
+              </h5>
+              {coverHistory.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  {isBn
+                    ? 'নতুন কভার প্রকাশ করলে পূর্বের কভারের ব্যাকআপ এখানে জমা হবে।'
+                    : 'Previous published covers appear here automatically whenever a new cover is published.'}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {coverHistory.map((snap) => (
+                    <div
+                      key={snap.id}
+                      className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+                    >
+                      <div>
+                        <p className="font-black text-slate-800">{snap.label}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {snap.config.coverTitleEn} • {snap.savedByName} • {formatDhakaDateTime(snap.savedAt)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoverDraft(snap.config);
+                            setBanner({
+                              type: 'ok',
+                              msg: isBn
+                                ? 'পূর্ববর্তী কভারটি ড্রাফট এডিটরে লোড হয়েছে।'
+                                : 'Previous cover loaded into Draft Preview. Review and Publish when ready.',
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold hover:bg-slate-100 cursor-pointer"
+                        >
+                          {isBn ? 'ড্রাফটে আনুন' : 'Load into Draft'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (!window.confirm(isBn ? 'এই পূর্ববর্তী কভারটি পুনরায় লাইভ করবেন?' : 'Restore and publish this previous cover immediately?')) return;
+                            setBusy(true);
+                            try {
+                              const nextHist = await SouvenirService.adminPublishCover(
+                                snap.config,
+                                `Restored: ${snap.label}`,
+                                adminName
+                              );
+                              setCoverDraft(snap.config);
+                              setBookConfig(snap.config);
+                              setCoverHistory(nextHist);
+                              setBanner({
+                                type: 'ok',
+                                msg: isBn ? 'পূর্ববর্তী কভারটি পুনঃপ্রকাশিত হয়েছে!' : 'Previous cover restored cleanly!',
+                              });
+                            } catch (err: any) {
+                              setBanner({ type: 'err', msg: err?.message || 'Restore failed' });
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#102d46] text-[#f3dcab] font-bold hover:brightness-110 cursor-pointer"
+                        >
+                          {isBn ? 'পুনরুদ্ধার ও প্রকাশ' : 'Restore Cover'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <label className="space-y-1 font-bold text-slate-700">
-              <span>Welcome Message (Bangla)</span>
-              <textarea
-                rows={3}
-                value={bookConfig.welcomeMessageBn || ''}
-                onChange={(e) => setBookConfig((c) => ({ ...c, welcomeMessageBn: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300"
-              />
-            </label>
-            <label className="space-y-1 font-bold text-slate-700">
-              <span>Welcome Message (English)</span>
-              <textarea
-                rows={3}
-                value={bookConfig.welcomeMessageEn || ''}
-                onChange={(e) => setBookConfig((c) => ({ ...c, welcomeMessageEn: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300"
-              />
-            </label>
-            <label className="space-y-1 font-bold text-slate-700">
-              <span>Editorial Foreword Body (Bangla)</span>
-              <textarea
-                rows={3}
-                value={bookConfig.editorialNoteBodyBn || ''}
-                onChange={(e) => setBookConfig((c) => ({ ...c, editorialNoteBodyBn: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300"
-              />
-            </label>
-            <label className="space-y-1 font-bold text-slate-700">
-              <span>Editorial Foreword Body (English)</span>
-              <textarea
-                rows={3}
-                value={bookConfig.editorialNoteBodyEn || ''}
-                onChange={(e) => setBookConfig((c) => ({ ...c, editorialNoteBodyEn: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300"
-              />
-            </label>
-          </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await SouvenirService.adminSaveBookPresentation(bookConfig, adminName);
-                setBanner({ type: 'ok', msg: isBn ? 'কভার ও ভূমিকা সংরক্ষিত হয়েছে।' : 'Cover & opening presentation saved!' });
-              } finally {
-                setBusy(false);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer"
-          >
-            <Save className="w-4 h-4" />
-            {isBn ? 'কভার ও ভূমিকা সংরক্ষণ করুন' : 'Save Cover & Opening Copy'}
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SUB-TAB 5: DRAFT LAYOUT REVISIONS & PUBLISHED EDITION SNAPSHOTS */}
       {studioTab === 'revisions' && (

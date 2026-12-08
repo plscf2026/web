@@ -1962,3 +1962,670 @@
 .souvenir-book-shell .jump-chapter-select {
   max-width: 170px;
 }
+
+/* ============================================================================
+   PLSC REUNION 65 — FINAL PREMIUM ARTISTIC HERITAGE COVER & NAVY-GOLD PORTAL BAR
+   ============================================================================ */
+
+.souvenir-book-shell {
+  background:
+    radial-gradient(ellipse at 50% 8%, #102942 0%, #091827 58%, #050d16 100%);
+}
+
+/* Luxury Navy & Antique Gold Top Portal Bar */
+.souvenir-book-shell .souvenir-portal-nav {
+  background: linear-gradient(180deg, #071625 0%, #0d233a 100%);
+  border-bottom: 1.5px solid rgba(212, 175, 102, 0.48);
+  box-shadow: 0 6px 20px rgba(3, 10, 18, 0.55);
+  padding: 10px 16px;
+}
+
+.souvenir-book-shell .souvenir-portal-nav-inner {
+  max-width: 1360px;
+  gap: 10px 14px;
+}
+
+.souvenir-book-shell .souvenir-portal-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.souvenir-book-shell .souvenir-portal-laurel {
+  color: #dfbc72;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.souvenir-book-shell .souvenir-portal-badge {
+  color: #f3dcab;
+  font-family: 'Playfair Display', 'Noto Serif Bengali', Georgia, serif;
+  font-size: clamp(0.92rem, 1.5vw, 1.15rem);
+  font-weight: 700;
+  letter-spacing: 0.025em;
+}
+
+.souvenir-book-shell .souvenir-portal-live-count {
+  background: rgba(232, 203, 139, 0.14);
+  border: 1px solid rgba(232, 203, 139, 0.42);
+  color: #f7e3b7;
+  font-size: 0.72rem;
+}
+
+.souvenir-book-shell .souvenir-section-tabs {
+  align-items: center;
+  gap: 8px;
+}
+
+.souvenir-book-shell .souvenir-section-pill {
+  min-height: 36px;
+  padding: 5px 15px;
+  border-radius: 999px;
+  border: 1.25px solid rgba(217, 180, 106, 0.65);
+  background: linear-gradient(180deg, rgba(16, 43, 69, 0.88), rgba(9, 25, 42, 0.94));
+  color: #f4deb0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 179, 0.14), 0 2px 6px rgba(2, 8, 16, 0.35);
+  transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
+}
+
+.souvenir-book-shell .souvenir-section-pill:hover {
+  background: linear-gradient(180deg, rgba(24, 58, 92, 0.95), rgba(12, 33, 54, 0.98));
+  border-color: #eed08d;
+  transform: translateY(-1px);
+}
+
+.souvenir-book-shell .souvenir-section-pill[aria-pressed="true"] {
+  background: linear-gradient(180deg, #f3da9b 0%, #c99e4d 100%);
+  border-color: #fff0c7;
+  color: #26180c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 3px 10px rgba(0, 0, 0, 0.38);
+}
+
+.souvenir-book-shell .nav-language {
+  margin-left: 4px;
+  border: 1px solid rgba(217, 180, 106, 0.55);
+  background: rgba(8, 22, 36, 0.9);
+  color: #f3dcab;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.souvenir-book-shell .nav-language button {
+  min-height: 32px;
+  padding: 2px 10px;
+}
+
+.souvenir-book-shell .nav-language [aria-pressed="true"] {
+  background: linear-gradient(180deg, #f0d494, #c99e4e);
+  color: #24160b;
+}
+
+/* Luxury Stage Container */
+.souvenir-book-shell .souvenir-stage-wrap {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: clamp(10px, 1.8vw, 22px) clamp(8px, 1.6vw, 20px) 28px;
+}
+
+/* 7-Layer Hybrid Luxury Heritage Book Cover */
+.souvenir-book-shell .cover.cover-heritage-stage {
+  --spine-w: clamp(46px, 4.7vw, 66px);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  max-width: 1260px;
+  min-height: clamp(560px, 53vw, 725px);
+  margin: 0 auto;
+  padding: 0;
+  color: #2b1d14;
+  border-radius: 16px 20px 20px 16px;
+  overflow: visible;
+  perspective: 1650px;
+  background: transparent;
+  filter: drop-shadow(0 24px 44px rgba(2, 7, 14, 0.72));
+}
+
+/* Layer 1 & 2: Front Cover Hardboard + Responsive Watercolor Campus Artwork */
+.souvenir-book-shell .cover.cover-heritage-stage .cover-art-board {
+  position: absolute;
+  z-index: 1;
+  inset: 4px 6px 6px calc(var(--spine-w) - 10px);
+  border-radius: 6px 18px 18px 6px;
+  overflow: hidden;
+  background: #f4e8d4;
+  border: 2px solid #c59b52;
+  box-shadow:
+    inset 0 0 0 2px rgba(249, 232, 194, 0.65),
+    inset 0 0 28px rgba(72, 46, 23, 0.22),
+    inset 18px 0 26px -10px rgba(7, 20, 34, 0.45),
+    4px 6px 0 #1f3348,
+    7px 9px 0 #d5bc92,
+    10px 14px 24px rgba(4, 10, 18, 0.65);
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-art-canvas {
+  position: absolute;
+  inset: 0;
+  background-color: #f6ebdd;
+  background-repeat: no-repeat;
+  background-position: center center;
+  background-size: cover;
+}
+
+@media (min-width: 768px) {
+  .souvenir-book-shell .cover.cover-heritage-stage .cover-art-canvas {
+    background-image: var(--cover-desktop-art);
+  }
+}
+
+@media (max-width: 767px) {
+  .souvenir-book-shell .cover.cover-heritage-stage {
+    --spine-w: clamp(28px, 7.6vw, 38px);
+    max-width: 470px;
+    min-height: clamp(650px, 160vw, 820px);
+    border-radius: 12px 16px 16px 12px;
+  }
+
+  .souvenir-book-shell .cover.cover-heritage-stage .cover-art-board {
+    inset: 3px 4px 5px calc(var(--spine-w) - 8px);
+    border-radius: 5px 14px 14px 5px;
+    box-shadow:
+      inset 0 0 0 1.5px rgba(249, 232, 194, 0.65),
+      inset 14px 0 20px -10px rgba(7, 20, 34, 0.45),
+      3px 5px 0 #1d3246,
+      5px 7px 0 #d5bc92,
+      8px 12px 20px rgba(4, 10, 18, 0.65);
+  }
+
+  .souvenir-book-shell .cover.cover-heritage-stage .cover-art-canvas {
+    background-image: var(--cover-mobile-art);
+    background-position: center top;
+  }
+}
+
+.souvenir-book-shell .cover-custom-campus {
+  position: absolute;
+  inset: 39% 14% 21% 14%;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid rgba(196, 155, 86, 0.65);
+  box-shadow: 0 8px 22px rgba(40, 24, 14, 0.25);
+  opacity: 0.94;
+}
+
+.souvenir-book-shell .cover-custom-campus img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Layer 4: Realistic 3D Antique Navy Leather Book Spine with 5 Raised Gold Metal Bands */
+.souvenir-book-shell .cover.cover-heritage-stage .navy-leather-spine {
+  position: absolute;
+  z-index: 4;
+  inset: 2px auto 3px 2px;
+  width: var(--spine-w);
+  border-radius: 13px 4px 4px 13px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-block: clamp(10px, 2vw, 18px);
+  background:
+    linear-gradient(
+      90deg,
+      #061320 0%,
+      #163b5e 18%,
+      #25547e 34%,
+      #102d46 58%,
+      #081b2e 85%,
+      #040f1a 96%,
+      #cfa75b 100%
+    );
+  border: 1px solid #0d2236;
+  box-shadow:
+    inset 1px 1px 0 rgba(162, 198, 232, 0.24),
+    inset -2px 0 4px rgba(2, 8, 14, 0.72),
+    4px 0 12px rgba(4, 10, 18, 0.62);
+}
+
+.souvenir-book-shell .navy-leather-spine .spine-grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.28;
+  background-image:
+    repeating-linear-gradient(25deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(115deg, rgba(0, 0, 0, 0.25) 0 1px, transparent 1px 3px);
+}
+
+.souvenir-book-shell .navy-leather-spine .spine-stitching {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  right: 5px;
+  width: 2px;
+  border-right: 1.5px dashed rgba(226, 188, 108, 0.72);
+  pointer-events: none;
+}
+
+.souvenir-book-shell .navy-leather-spine .spine-bands {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-evenly;
+}
+
+.souvenir-book-shell .navy-leather-spine .spine-ornament {
+  text-align: center;
+  color: rgba(229, 191, 114, 0.68);
+  font-size: clamp(9px, 1.3vw, 15px);
+  line-height: 1;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.75);
+  user-select: none;
+}
+
+.souvenir-book-shell .navy-leather-spine .spine-band {
+  display: block;
+  height: clamp(8px, 1.5vh, 14px);
+  margin-inline: -1px;
+  border-top: 1px solid #f7df9d;
+  border-bottom: 1px solid #6b4e1e;
+  border-radius: 3px;
+  background:
+    linear-gradient(
+      90deg,
+      #785926 0%,
+      #d6b162 24%,
+      #f8e2a6 40%,
+      #b78e41 72%,
+      #63471b 100%
+    );
+  box-shadow:
+    0 3px 6px rgba(2, 6, 12, 0.78),
+    inset 0 1px 1px rgba(255, 246, 212, 0.6);
+}
+
+/* Layer 5-7: Foreground Content Overlay */
+.souvenir-book-shell .cover.cover-heritage-stage .cover-layered-content {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(16px, 2.3vw, 30px) clamp(18px, 4vw, 56px) clamp(16px, 2.3vw, 30px) calc(var(--spine-w) + clamp(14px, 2vw, 32px));
+  text-align: center;
+  gap: 0;
+}
+
+/* Mobile-only top-left corner navy crest */
+.souvenir-book-shell .cover-mobile-corner-crest {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .souvenir-book-shell .cover.cover-heritage-stage .cover-layered-content {
+    padding: 14px 16px 54px calc(var(--spine-w) + 12px);
+  }
+
+  .souvenir-book-shell .cover-mobile-corner-crest {
+    position: absolute;
+    top: 14px;
+    left: calc(var(--spine-w) + 10px);
+    width: 82px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    color: #edd294;
+    pointer-events: none;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  }
+
+  .souvenir-book-shell .cover-mobile-corner-crest .corner-65 {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-size: 1.55rem;
+    font-weight: 800;
+    line-height: 0.95;
+  }
+
+  .souvenir-book-shell .cover-mobile-corner-crest .corner-sub {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-size: 0.62rem;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+
+  .souvenir-book-shell .cover-mobile-corner-crest .corner-est {
+    font-size: 0.5rem;
+    letter-spacing: 0.08em;
+    opacity: 0.9;
+    margin-top: 2px;
+  }
+}
+
+/* Layer 5: Crisp Original School Emblem */
+.souvenir-book-shell .cover-official-logo-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-top: clamp(2px, 0.5vw, 8px);
+}
+
+.souvenir-book-shell .cover-official-logo {
+  width: clamp(70px, 6.8vw, 94px);
+  height: clamp(70px, 6.8vw, 94px);
+  object-fit: contain;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 2px;
+  border: 2px solid #c9a45d;
+  box-shadow: 0 5px 14px rgba(18, 25, 36, 0.25);
+}
+
+@media (max-width: 767px) {
+  .souvenir-book-shell .cover-official-logo {
+    width: 74px;
+    height: 74px;
+    margin-top: 2px;
+  }
+}
+
+/* Desktop Anniversary Laurel Block */
+.souvenir-book-shell .cover-desktop-anniversary {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+@media (max-width: 767px) {
+  .souvenir-book-shell .cover-desktop-anniversary {
+    display: none;
+  }
+}
+
+.souvenir-book-shell .anniversary-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.souvenir-book-shell .laurel-wing {
+  font-size: clamp(1.1rem, 1.6vw, 1.45rem);
+  color: #b78d3f;
+  filter: sepia(0.75) saturate(1.4) hue-rotate(-14deg);
+  transform: rotate(-18deg);
+}
+
+.souvenir-book-shell .laurel-wing.flipped {
+  transform: scaleX(-1) rotate(-18deg);
+}
+
+.souvenir-book-shell .anniversary-text-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+}
+
+.souvenir-book-shell .anniversary-years-headline {
+  font-family: 'Playfair Display', 'Noto Serif Bengali', Georgia, serif;
+  font-size: clamp(1.15rem, 1.85vw, 1.55rem);
+  font-weight: 800;
+  color: #2f2117;
+  letter-spacing: 0.02em;
+}
+
+.souvenir-book-shell .anniversary-years-sub {
+  font-size: clamp(0.74rem, 1vw, 0.9rem);
+  font-weight: 700;
+  color: #4f3b2c;
+}
+
+/* Layer 6: Split Serif + Calligraphy Main Cover Heading & Burgundy Ribbon */
+.souvenir-book-shell .cover-title-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage h1.cover-split-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  -webkit-text-fill-color: initial;
+  filter: none;
+  line-height: 1.02;
+  gap: 0;
+}
+
+.souvenir-book-shell .cover-split-heading .title-line-top {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: clamp(1.38rem, 2.3vw, 2.15rem);
+  color: #102d46;
+  text-shadow: 0 1px 0 rgba(255, 250, 240, 0.85);
+}
+
+.souvenir-book-shell .cover-split-heading .title-line-script {
+  font-family: 'Snell Roundhand', 'Brush Script MT', 'Cormorant Garamond', Georgia, cursive;
+  font-style: italic;
+  font-weight: 700;
+  font-size: clamp(2.15rem, 4.4vw, 3.85rem);
+  line-height: 0.96;
+  color: #711d29;
+  text-shadow:
+    0 2px 0 rgba(248, 238, 222, 0.92),
+    0 4px 10px rgba(55, 20, 18, 0.16);
+}
+
+@media (max-width: 767px) {
+  .souvenir-book-shell .cover-split-heading .title-line-top {
+    font-size: clamp(1.3rem, 5.2vw, 1.7rem);
+  }
+  .souvenir-book-shell .cover-split-heading .title-line-script {
+    font-size: clamp(2rem, 9.2vw, 2.85rem);
+  }
+}
+
+.souvenir-book-shell .cover-ribbon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.souvenir-book-shell .cover-ribbon-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 22px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #832230 0%, #5c131d 100%);
+  border-top: 1.5px solid #d6b166;
+  border-bottom: 1.5px solid #d6b166;
+  color: #f9eedc;
+  font-family: 'Noto Serif Bengali', 'Hind Siliguri', serif;
+  font-size: clamp(0.95rem, 1.4vw, 1.18rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 5px 12px rgba(48, 12, 16, 0.35);
+}
+
+.souvenir-book-shell .cover-ribbon-banner .ribbon-arrow {
+  color: #e4be73;
+  font-size: 0.88em;
+}
+
+.souvenir-book-shell .cover-ribbon-quill {
+  margin-left: -4px;
+  font-size: 1.25rem;
+  color: #9e7835;
+  transform: rotate(-16deg);
+  filter: drop-shadow(0 1px 2px rgba(40, 26, 12, 0.25));
+}
+
+.souvenir-book-shell .cover-institution-line {
+  margin-top: 4px;
+  font-size: clamp(0.7rem, 0.95vw, 0.82rem);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #3d2c1e;
+  text-shadow: 0 1px 2px rgba(255, 250, 242, 0.9);
+}
+
+/* Open Courtyard Window over Watercolor Building & Shaheed Minar */
+.souvenir-book-shell .cover-courtyard-window {
+  flex: 1 1 auto;
+  min-height: clamp(130px, 16vw, 225px);
+  width: 100%;
+  pointer-events: none;
+}
+
+@media (max-width: 767px) {
+  .souvenir-book-shell .cover-courtyard-window {
+    min-height: clamp(148px, 38vw, 220px);
+  }
+}
+
+/* Layer 7: Bottom Interactive Memory Count & Action Buttons */
+.souvenir-book-shell .cover-lower-interactive {
+  width: min(100%, 490px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 4px;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at center, rgba(246, 235, 221, 0.72) 0%, rgba(246, 235, 221, 0.2) 72%, transparent 100%);
+}
+
+.souvenir-book-shell .cover-counter-divider {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.souvenir-book-shell .cover-counter-divider .counter-rule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(73, 55, 41, 0.55), transparent);
+}
+
+.souvenir-book-shell .cover-counter-divider .counter-core {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #2f2218;
+}
+
+.souvenir-book-shell .cover-counter-divider .counter-book-icon {
+  color: #5b432e;
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-count {
+  color: #261911;
+  font-size: clamp(0.86rem, 1.15vw, 0.98rem);
+  font-weight: 800;
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-gold-pill,
+.souvenir-book-shell .cover.cover-heritage-stage .cover-ivory-pill {
+  min-height: 44px;
+  min-width: 162px;
+  padding: 8px 20px;
+  border-radius: 999px;
+  font-size: clamp(0.84rem, 1.05vw, 0.94rem);
+  font-weight: 800;
+  transition: transform 0.14s ease, filter 0.14s ease, box-shadow 0.14s ease;
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-gold-pill {
+  background: linear-gradient(180deg, #efd28e 0%, #c89d4e 100%);
+  border: 1.5px solid #8a6427;
+  color: #26180c;
+  box-shadow: inset 0 1px 0 rgba(255, 251, 229, 0.65), 0 4px 12px rgba(34, 22, 10, 0.25);
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-ivory-pill {
+  background: linear-gradient(180deg, #faf3e8 0%, #eadbc3 100%);
+  border: 1.5px solid #6b5239;
+  color: #2b1d13;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 4px 12px rgba(34, 22, 10, 0.18);
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-gold-pill:hover,
+.souvenir-book-shell .cover.cover-heritage-stage .cover-ivory-pill:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-sample-cta {
+  background: transparent;
+  border: 0;
+  padding: 3px 10px;
+  color: #2a1c12;
+  font-size: clamp(0.78rem, 0.95vw, 0.88rem);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  opacity: 0.92;
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-sample-cta:hover {
+  opacity: 1;
+  color: #711d29;
+}
+
+/* Right Fore-Edge Antique Leather & Brass Book Clasp */
+.souvenir-book-shell .cover.cover-heritage-stage .cover-brass-clasp {
+  position: absolute;
+  z-index: 5;
+  right: -4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: clamp(36px, 5vw, 54px);
+  height: clamp(36px, 5vw, 50px);
+  border-radius: 24px 0 0 24px;
+  border: 1.5px solid #916a34;
+  background: linear-gradient(180deg, #5d3820 0%, #3d2111 65%, #55311c 100%);
+  box-shadow: -3px 4px 10px rgba(6, 10, 16, 0.55);
+  display: grid;
+  place-items: center;
+}
+
+.souvenir-book-shell .cover.cover-heritage-stage .cover-brass-clasp span {
+  width: clamp(18px, 2.2vw, 24px);
+  height: clamp(18px, 2.2vw, 24px);
+  border-radius: 50%;
+  border: 1.5px solid #4e3214;
+  background: radial-gradient(circle at 35% 30%, #fff0bb 0%, #c89747 58%, #6c4a1d 100%);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+}
+

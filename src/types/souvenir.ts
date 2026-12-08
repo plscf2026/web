@@ -97,6 +97,13 @@ export interface SouvenirBookPresentationConfig {
   emblemBadgeText: string;
   mottoBn: string;
   mottoEn: string;
+  desktopArtworkUrl?: string;
+  mobileArtworkUrl?: string;
+  schoolLogoUrl?: string;
+  schoolPhotoUrl?: string;
+  anniversaryTitleBn?: string;
+  anniversaryTitleEn?: string;
+  anniversaryEstEn?: string;
   welcomeHeadingBn: string;
   welcomeHeadingEn: string;
   welcomeMessageBn: string;
@@ -107,6 +114,14 @@ export interface SouvenirBookPresentationConfig {
   editorialNoteAuthorEn: string;
   editorialNoteBodyBn: string;
   editorialNoteBodyEn: string;
+}
+
+export interface SouvenirCoverSnapshot {
+  id: string;
+  label: string;
+  savedAt: string;
+  savedByName: string;
+  config: SouvenirBookPresentationConfig;
 }
 
 export interface SouvenirPageAssignmentMeta {

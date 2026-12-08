@@ -411,3 +411,61 @@ test('16. Phase 4 SQL locks chapters/layout revisions to Super Admin and preserv
   assert.ok(migSrc.includes('-- Draft only! Never auto-publish!'));
   assert.equal(migSrc.includes('is_super_admin_caller()'), false, 'New migration must strictly avoid nullable is_super_admin_caller()');
 });
+
+test('17. Final Premium Artistic Cover renders 7-layer hybrid assets, 5-band navy spine, crisp school logo & separate mobile/desktop CSS images', () => {
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'public/assets/souvenir/cover/desktop-bg.webp')),
+    'Desktop 16:9 clean WebP cover background must exist'
+  );
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'public/assets/souvenir/cover/mobile-bg.webp')),
+    'Mobile 9:16 clean WebP cover background must exist'
+  );
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'public/assets/school_logo.png')),
+    'Original official school logo asset must exist'
+  );
+
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
+  assert.ok(pageSrc.includes('cover-heritage-stage'));
+  assert.ok(pageSrc.includes('navy-leather-spine'));
+  assert.ok(pageSrc.includes('cover-official-logo'));
+  assert.ok(pageSrc.includes('/assets/school_logo.png'));
+  assert.ok(pageSrc.includes('The Grand'));
+  assert.ok(pageSrc.includes('Souvenir Book'));
+  assert.ok(pageSrc.includes('cover-brass-clasp'));
+
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
+  assert.ok(cssSrc.includes('@media (min-width: 768px)'));
+  assert.ok(cssSrc.includes('@media (max-width: 767px)'));
+  assert.ok(cssSrc.includes('var(--cover-desktop-art)'));
+  assert.ok(cssSrc.includes('var(--cover-mobile-art)'));
+  assert.ok(cssSrc.includes('.navy-leather-spine'));
+  assert.ok(cssSrc.includes('.spine-band'));
+  assert.ok(!cssSrc.includes('width: 0; /* hide spine'), 'Spine must never be hidden on mobile');
+});
+
+test('18. Super Admin Cover Management isolates Draft vs Published state and locks storage bucket RLS', () => {
+  const migSrc = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20270511000000_souvenir_cover_management_and_bucket.sql'),
+    'utf8'
+  );
+  assert.ok(migSrc.includes("'souvenir-cover-assets'"));
+  assert.ok(migSrc.includes('public.souvenir_is_super_admin()'));
+  assert.ok(migSrc.includes('rpc_souvenir_get_public_config'));
+  assert.equal(migSrc.includes('is_super_admin_caller()'), false);
+
+  const svcSrc = fs.readFileSync(path.join(ROOT, 'src/services/souvenirService.ts'), 'utf8');
+  assert.ok(svcSrc.includes("'souvenir_book_presentation_draft'"));
+  assert.ok(svcSrc.includes("'souvenir_book_presentation_history'"));
+  assert.ok(svcSrc.includes('adminUploadCoverAsset'));
+  assert.ok(svcSrc.includes('adminPublishCover'));
+
+  const mgrSrc = fs.readFileSync(
+    path.join(ROOT, 'src/components/admin/souvenir/SouvenirLayoutManager.tsx'),
+    'utf8'
+  );
+  assert.ok(mgrSrc.includes('Save as Draft'));
+  assert.ok(mgrSrc.includes('Publish Approved Cover'));
+  assert.ok(mgrSrc.includes('Restore Cover'));
+});
