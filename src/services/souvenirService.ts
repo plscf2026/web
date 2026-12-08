@@ -6,6 +6,7 @@ import {
   SouvenirContributorType,
   SouvenirDashboardStats,
   SouvenirEdition,
+  SouvenirEligibleRegistrationMatch,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
   SouvenirNotificationItem,
@@ -22,6 +23,7 @@ import {
   SouvenirStaffStatus,
   SouvenirStorageAudit,
   SouvenirSubmission,
+  SouvenirVerificationChallenge,
   SouvenirWaitingQueueItem,
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
   DEFAULT_SOUVENIR_MEDIA_POLICY,
@@ -54,10 +56,14 @@ export interface PublicSouvenirConfig {
   featureFlags: SouvenirFeatureFlags;
   mediaPolicy: SouvenirMediaPolicy;
   categories: SouvenirCategory[];
-  captcha: {
-    question: string;
-    token: string;
-  };
+  captcha: SouvenirVerificationChallenge | null;
+}
+
+export interface RegistrationLookupResult {
+  found: boolean;
+  normalizedMobile: string;
+  count: number;
+  matches: SouvenirEligibleRegistrationMatch[];
 }
 
 export interface PublicSouvenirCatalogResponse {
@@ -83,6 +89,8 @@ export interface SubmitContributionInput {
   attachments: Array<Omit<SouvenirAttachment, 'id' | 'signedUrl' | 'signedThumbnailUrl'>>;
   captchaAnswer: string;
   captchaToken: string;
+  registrationId?: string | null;
+  clientSubmissionId?: string | null;
 }
 
 export interface AdminListFilters {
@@ -238,7 +246,33 @@ export const SouvenirService = {
       categories: Array.isArray(data?.categories)
         ? data.categories.map(mapCategoryRow)
         : [],
-      captcha: data?.captcha || { question: '2 + 3 = ?', token: '' },
+      captcha: data?.captcha?.token ? (data.captcha as SouvenirVerificationChallenge) : null,
+    };
+  },
+
+  async refreshCaptchaChallenge(): Promise<SouvenirVerificationChallenge> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_refresh_captcha');
+    if (error) throw new Error(error.message);
+    if (!data?.token || !data?.question) {
+      throw new Error('Could not generate verification question.');
+    }
+    return data as SouvenirVerificationChallenge;
+  },
+
+  async lookupEligibleRegistration(
+    mobileNumber: string,
+    clientKey = 'web'
+  ): Promise<RegistrationLookupResult> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_lookup_eligible_registration', {
+      p_mobile: mobileNumber,
+      p_client_key: clientKey,
+    });
+    if (error) throw new Error(error.message);
+    return {
+      found: Boolean(data?.found),
+      normalizedMobile: String(data?.normalizedMobile || ''),
+      count: Number(data?.count || 0),
+      matches: Array.isArray(data?.matches) ? data.matches : [],
     };
   },
 
@@ -311,7 +345,8 @@ export const SouvenirService = {
   async submitContribution(input: SubmitContributionInput): Promise<{
     id: string;
     trackingId: string;
-    editToken: string;
+    editToken: string | null;
+    recoveredDuplicate?: boolean;
     createdAt: string;
   }> {
     const { data, error } = await supabase.rpc('rpc_souvenir_submit_contribution', {
@@ -329,6 +364,8 @@ export const SouvenirService = {
       p_attachments: input.attachments,
       p_captcha_answer: input.captchaAnswer,
       p_captcha_token: input.captchaToken,
+      p_registration_id: input.registrationId || null,
+      p_client_submission_id: input.clientSubmissionId || null,
     });
 
     if (error) {
@@ -342,7 +379,8 @@ export const SouvenirService = {
     return {
       id: String(data.id),
       trackingId: String(data.trackingId),
-      editToken: String(data.editToken),
+      editToken: data?.editToken ? String(data.editToken) : null,
+      recoveredDuplicate: Boolean(data?.recoveredDuplicate),
       createdAt: String(data.createdAt),
     };
   },

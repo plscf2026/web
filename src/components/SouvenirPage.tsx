@@ -7,6 +7,7 @@ import {
   SouvenirCategory,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
+  SouvenirVerificationChallenge,
 } from '../types/souvenir';
 import { SouvenirService } from '../services/souvenirService';
 import {
@@ -71,13 +72,38 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
   const [featureFlags, setFeatureFlags] = useState<SouvenirFeatureFlags>(DEFAULT_SOUVENIR_FEATURE_FLAGS);
   const [mediaPolicy, setMediaPolicy] = useState<SouvenirMediaPolicy>(DEFAULT_SOUVENIR_MEDIA_POLICY);
   const [categories, setCategories] = useState<SouvenirCategory[]>([]);
-  const [captcha, setCaptcha] = useState<{ question: string; token: string }>({
-    question: '2 + 3 = ?',
-    token: '',
-  });
+  const [captcha, setCaptcha] = useState<SouvenirVerificationChallenge | null>(null);
+  const [captchaLoading, setCaptchaLoading] = useState<boolean>(true);
+  const [captchaError, setCaptchaError] = useState<string | null>(null);
+  const captchaSeqRef = useRef(0);
   const [publishedCount, setPublishedCount] = useState<number>(0);
 
+  const refreshCaptchaOnly = async (): Promise<SouvenirVerificationChallenge | null> => {
+    const reqId = ++captchaSeqRef.current;
+    setCaptchaLoading(true);
+    setCaptchaError(null);
+    try {
+      const next = await SouvenirService.refreshCaptchaChallenge();
+      if (reqId === captchaSeqRef.current) {
+        setCaptcha(next);
+      }
+      return next;
+    } catch (err: any) {
+      if (reqId === captchaSeqRef.current) {
+        setCaptchaError(err?.message || 'Verification challenge could not be loaded.');
+      }
+      return null;
+    } finally {
+      if (reqId === captchaSeqRef.current) {
+        setCaptchaLoading(false);
+      }
+    }
+  };
+
   const refreshConfigAndCatalog = async () => {
+    const reqId = ++captchaSeqRef.current;
+    setCaptchaLoading(true);
+    setCaptchaError(null);
     try {
       const [cfg, catalog] = await Promise.all([
         SouvenirService.getPublicConfig(),
@@ -86,7 +112,15 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
       setFeatureFlags(cfg.featureFlags);
       setMediaPolicy(cfg.mediaPolicy);
       setCategories(cfg.categories);
-      setCaptcha(cfg.captcha);
+      if (reqId === captchaSeqRef.current) {
+        if (cfg.captcha?.token) {
+          setCaptcha(cfg.captcha);
+          setCaptchaError(null);
+        } else {
+          setCaptcha(null);
+          setCaptchaError('Verification challenge could not be loaded.');
+        }
+      }
       setPublishedCount(catalog.items.length);
 
       controllerRef.current?.setPublishedCatalog(
@@ -104,8 +138,15 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
           controllerRef.current?.openEntryByTrackingId(readId);
         }
       }
-    } catch {
-      // Fallback safely without blocking reader showcase
+    } catch (err: any) {
+      if (reqId === captchaSeqRef.current) {
+        setCaptcha(null);
+        setCaptchaError(err?.message || 'Failed to load Souvenir configuration.');
+      }
+    } finally {
+      if (reqId === captchaSeqRef.current) {
+        setCaptchaLoading(false);
+      }
     }
   };
 
@@ -144,6 +185,18 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
   useEffect(() => {
     controllerRef.current?.setLanguage(language);
   }, [language]);
+
+  useEffect(() => {
+    if (subRoute === 'public' && activeSection === 'submit') {
+      void SouvenirService.getPublicConfig()
+        .then((cfg) => {
+          setFeatureFlags(cfg.featureFlags);
+          setMediaPolicy(cfg.mediaPolicy);
+          if (cfg.categories.length) setCategories(cfg.categories);
+        })
+        .catch(() => undefined);
+    }
+  }, [subRoute, activeSection]);
 
   if (subRoute === 'staff-login') {
     return (
@@ -256,6 +309,9 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
                 mediaPolicy={mediaPolicy}
                 featureFlags={featureFlags}
                 initialCaptcha={captcha}
+                captchaLoading={captchaLoading}
+                captchaError={captchaError}
+                onRefreshCaptchaOnly={refreshCaptchaOnly}
                 onRefreshConfig={refreshConfigAndCatalog}
                 onSwitchToRead={() => setActiveSection('read')}
               />
@@ -271,6 +327,9 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
                 mediaPolicy={mediaPolicy}
                 featureFlags={featureFlags}
                 initialCaptcha={captcha}
+                captchaLoading={captchaLoading}
+                captchaError={captchaError}
+                onRefreshCaptchaOnly={refreshCaptchaOnly}
                 onRefreshConfig={refreshConfigAndCatalog}
                 onSwitchToRead={() => setActiveSection('read')}
               />
