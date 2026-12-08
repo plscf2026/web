@@ -89,9 +89,19 @@ function htmlToPlain(html: string): string {
     .trim();
 }
 
+function normalizeDigits(raw: string): string {
+  const map: Record<string, string> = {
+    '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
+    '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+  };
+  return String(raw ?? '').replace(/[০-৯]/g, (c) => map[c] ?? c).trim();
+}
+
 function normalizeMobile(raw: string): string {
-  const digits = String(raw ?? '').replace(/\D/g, '');
-  if (digits.startsWith('880') && digits.length === 13) return `0${digits.slice(3)}`;
+  const digits = normalizeDigits(raw).replace(/\D/g, '');
+  if (digits.startsWith('008801') && digits.length === 15) return `01${digits.slice(6)}`;
+  if (digits.startsWith('8801') && digits.length === 13) return `01${digits.slice(4)}`;
+  if (digits.startsWith('1') && digits.length === 10) return `0${digits}`;
   return digits;
 }
 
@@ -275,17 +285,54 @@ serve(async (req) => {
       return jsonResponse(
         {
           success: true,
-          featureFlags: settingsMap.souvenir_feature_flags || {},
+          featureFlags: { require_registered_mobile: false, ...(settingsMap.souvenir_feature_flags || {}) },
           mediaPolicy: settingsMap.souvenir_media_policy || {},
           categories: cats || [],
           captcha: {
             question: `${a} + ${b} = ?`,
             token: `${issuedAt}.${signature}`,
+            issuedAtMs: issuedAt,
+            expiresAtMs: issuedAt + 1800000,
+            ttlMs: 1800000,
           },
         },
         200,
         headers
       );
+    }
+
+    // 1b. Lightweight verification challenge refresh (preserves form content)
+    if (action === 'refresh_captcha') {
+      const a = 2 + Math.floor(Math.random() * 8);
+      const b = 1 + Math.floor(Math.random() * 9);
+      const issuedAt = Date.now();
+      const signature = await hmacHex(serviceRoleKey, `${a + b}:${issuedAt}`);
+      return jsonResponse(
+        {
+          success: true,
+          captcha: {
+            question: `${a} + ${b} = ?`,
+            token: `${issuedAt}.${signature}`,
+            issuedAtMs: issuedAt,
+            expiresAtMs: issuedAt + 1800000,
+            ttlMs: 1800000,
+          },
+        },
+        200,
+        headers
+      );
+    }
+
+    // 1c. Read-only, rate-limited registration eligibility lookup
+    if (action === 'lookup_registration') {
+      const { data, error } = await supabase.rpc('rpc_souvenir_lookup_eligible_registration', {
+        p_mobile: String(payload.mobileNumber ?? ''),
+        p_client_key: ipHash.slice(0, 48),
+      });
+      if (error) {
+        return jsonResponse({ error: error.message }, 400, headers);
+      }
+      return jsonResponse({ success: true, ...(data || {}) }, 200, headers);
     }
 
     // 2. Public Approved & Published Catalog with Short-Lived Signed URLs
@@ -394,26 +441,88 @@ serve(async (req) => {
         return jsonResponse({ error: 'Souvenir submissions are currently closed.' }, 403, headers);
       }
 
-      // Lightweight spam honeypot & math captcha verification
+      const clientSubmissionId = sanitizePlainText(payload.clientSubmissionId, 120);
+      if (clientSubmissionId) {
+        const { data: idempRow } = await supabase
+          .from('souvenir_submissions')
+          .select('id, tracking_id, created_at')
+          .eq('client_submission_id', clientSubmissionId)
+          .eq('is_deleted', false)
+          .maybeSingle();
+        if (idempRow) {
+          return jsonResponse(
+            {
+              success: true,
+              id: idempRow.id,
+              trackingId: idempRow.tracking_id,
+              editToken: null,
+              recoveredDuplicate: true,
+              createdAt: idempRow.created_at,
+            },
+            200,
+            headers
+          );
+        }
+      }
+
+      // Lightweight spam honeypot & math captcha verification (30m TTL + Bangla numeral normalization)
       if (sanitizePlainText(payload.honeypot, 50) !== '') {
         return jsonResponse({ error: 'Invalid submission detected.' }, 400, headers);
       }
       if (flags.require_captcha_challenge !== false) {
-        const answer = sanitizePlainText(payload.captchaAnswer, 12);
+        const rawAnswer = normalizeDigits(sanitizePlainText(payload.captchaAnswer, 12));
         const tokenParts = String(payload.captchaToken || '').split('.');
         const issuedAt = Number(tokenParts[0] || 0);
         const sig = tokenParts[1] || '';
-        const expectedSig = await hmacHex(serviceRoleKey, `${answer}:${issuedAt}`);
-        if (!answer || !sig || Date.now() - issuedAt > 20 * 60 * 1000 || sig !== expectedSig) {
-          return jsonResponse({ error: 'Verification answer is incorrect or expired.' }, 400, headers);
+        if (!rawAnswer || !sig || !Number.isFinite(issuedAt) || issuedAt <= 0) {
+          return jsonResponse({ error: 'CAPTCHA_MISSING: Verification challenge answer is required.' }, 400, headers);
+        }
+        if (Date.now() - issuedAt > 30 * 60 * 1000) {
+          return jsonResponse({ error: 'CAPTCHA_EXPIRED: Verification challenge expired.' }, 400, headers);
+        }
+        if (!/^\d{1,4}$/.test(rawAnswer)) {
+          return jsonResponse({ error: 'CAPTCHA_INCORRECT: Please enter a valid numeric answer.' }, 400, headers);
+        }
+        const expectedSig = await hmacHex(serviceRoleKey, `${rawAnswer}:${issuedAt}`);
+        if (sig !== expectedSig) {
+          return jsonResponse({ error: 'CAPTCHA_INCORRECT: Verification answer is incorrect.' }, 400, headers);
         }
       }
 
-      const contributorName = sanitizePlainText(payload.contributorName, 120);
-      const contributorType = sanitizePlainText(payload.contributorType, 40);
-      const sscBatch = sanitizePlainText(payload.sscBatch, 40);
+      let contributorName = sanitizePlainText(payload.contributorName, 120);
+      let contributorType = sanitizePlainText(payload.contributorType, 40);
+      let sscBatch = sanitizePlainText(payload.sscBatch, 40);
       const mobileNumber = normalizeMobile(payload.mobileNumber || '');
-      const email = sanitizePlainText(payload.email, 140);
+      let email = sanitizePlainText(payload.email, 140);
+      let registeredRecordId: string | null = sanitizePlainText(payload.registrationId, 80) || null;
+
+      if (flags.require_registered_mobile === true) {
+        if (!/^01[3-9]\d{8}$/.test(mobileNumber)) {
+          return jsonResponse({ error: 'REGISTRATION_REQUIRED: Valid registered mobile number is required.' }, 403, headers);
+        }
+        const { data: lookupData, error: lookupErr } = await supabase.rpc(
+          'rpc_souvenir_lookup_eligible_registration',
+          { p_mobile: mobileNumber, p_client_key: ipHash.slice(0, 48) }
+        );
+        const matches = Array.isArray(lookupData?.matches) ? lookupData.matches : [];
+        const chosen = registeredRecordId
+          ? matches.find((m: any) => m.registrationId === registeredRecordId)
+          : matches[0];
+        if (lookupErr || !chosen) {
+          return jsonResponse(
+            { error: 'REGISTRATION_REQUIRED: No eligible registration found for this mobile number.' },
+            403,
+            headers
+          );
+        }
+        registeredRecordId = chosen.registrationId;
+        contributorName = sanitizePlainText(chosen.fullName, 120);
+        sscBatch = sanitizePlainText(chosen.sscBatch, 40);
+        email = sanitizePlainText(chosen.email || email, 140);
+        if (chosen.contributorType) contributorType = chosen.contributorType;
+      } else {
+        registeredRecordId = null;
+      }
       const title = sanitizePlainText(payload.title, 200);
       const categoryId = sanitizePlainText(payload.categoryId, 60);
       const language = payload.language === 'en' ? 'en' : 'bn';
@@ -489,6 +598,8 @@ serve(async (req) => {
           publication_status: 'unpublished',
           current_revision_number: 1,
           submission_fingerprint: fingerprint,
+          client_submission_id: clientSubmissionId || null,
+          registered_record_id: registeredRecordId,
           created_by_ip_hash: ipHash,
         })
         .select('*')

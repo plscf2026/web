@@ -142,6 +142,7 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
   const [previewPageFilter, setPreviewPageFilter] = useState<string>('all');
   const [previewItemsByPage, setPreviewItemsByPage] = useState<Map<string, SouvenirSubmission[]>>(new Map());
   const [busyExport, setBusyExport] = useState<string | null>(null);
+  const [savingAccessToggle, setSavingAccessToggle] = useState(false);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   // Category CRUD state
@@ -1693,6 +1694,125 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
       {/* ── SECTION 12: SETTINGS, FEATURE SWITCH & CATEGORY MANAGER ─────────── */}
       {section === 'settings' && (
         <div className="space-y-5">
+          {/* Submission Access Control (Global ON/OFF Toggle) */}
+          <div className="bg-white rounded-2xl border-2 border-[#732824]/20 p-5 space-y-4 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-[#732824]" />
+                  <h3 className="text-base font-black text-slate-900">
+                    {isBn
+                      ? 'স্মরণিকা জমা দেওয়ার নিয়ন্ত্রণ (Submission Access Control)'
+                      : 'Submission Access Control'}
+                  </h3>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-black ${
+                      flags.require_registered_mobile
+                        ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                        : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                    }`}
+                  >
+                    {flags.require_registered_mobile
+                      ? isBn
+                        ? 'চালু (ON) — শুধু নিবন্ধিত মোবাইল নম্বর'
+                        : 'ON — Registered Mobile Required'
+                      : isBn
+                        ? 'বন্ধ (OFF) — সবার জন্য উন্মুক্ত'
+                        : 'OFF — Everyone Can Submit'}
+                  </span>
+                </div>
+                <p className="text-xs font-bold text-slate-700">
+                  {isBn
+                    ? 'Require Registered Mobile Number (রেজিস্টার্ড মোবাইল নম্বর বাধ্যতামূলক করুন)'
+                    : 'Require Registered Mobile Number'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(flags.require_registered_mobile)}
+                disabled={savingAccessToggle}
+                onClick={async () => {
+                  const nextVal = !Boolean(flags.require_registered_mobile);
+                  const nextFlags: SouvenirFeatureFlags = { ...flags, require_registered_mobile: nextVal };
+                  setSavingAccessToggle(true);
+                  try {
+                    await SouvenirService.adminSaveSettings('souvenir_feature_flags', nextFlags, adminName);
+                    setFlags(nextFlags);
+                    setBanner({
+                      type: 'ok',
+                      msg: nextVal
+                        ? isBn
+                          ? 'এখন থেকে শুধু নিবন্ধিত মোবাইল নম্বর দিয়েই স্মরণিকা জমা দেওয়া যাবে (গ্লোবাল সেভ সম্পন্ন)।'
+                          : 'Enabled globally: Registered Mobile Number is now required to submit Souvenir entries.'
+                        : isBn
+                          ? 'এখন থেকে সবার জন্য স্মরণিকা জমা উন্মুক্ত করা হয়েছে (গ্লোবাল সেভ সম্পন্ন)।'
+                          : 'Disabled globally: Everyone can now submit to the Souvenir without mobile matching.',
+                    });
+                  } catch (err: any) {
+                    setBanner({ type: 'err', msg: err?.message || 'Failed to update access mode' });
+                  } finally {
+                    setSavingAccessToggle(false);
+                  }
+                }}
+                className={`inline-flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-black transition-colors border shadow-sm disabled:opacity-60 cursor-pointer ${
+                  flags.require_registered_mobile
+                    ? 'bg-[#732824] hover:bg-[#5e1f1c] text-white border-[#5e1f1c]'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                }`}
+              >
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    flags.require_registered_mobile ? 'bg-amber-400' : 'bg-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                      flags.require_registered_mobile ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+                <span>
+                  {savingAccessToggle
+                    ? isBn
+                      ? 'সংরক্ষণ হচ্ছে...'
+                      : 'Saving...'
+                    : flags.require_registered_mobile
+                      ? isBn
+                        ? 'ON — নিবন্ধিত নম্বর চালু আছে'
+                        : 'ON — Registered Mobile Required'
+                      : isBn
+                        ? 'OFF — উন্মুক্ত জমা চালু আছে'
+                        : 'OFF — Open to Everyone'}
+                </span>
+              </button>
+            </div>
+
+            <div
+              className={`rounded-xl p-3.5 text-xs space-y-1.5 border ${
+                flags.require_registered_mobile
+                  ? 'bg-amber-50 border-amber-200 text-amber-950'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+              }`}
+            >
+              <p className="font-bold">
+                {flags.require_registered_mobile
+                  ? isBn
+                    ? 'বর্তমান মোড (ON): শুধু পুলিসিয়ান ৬৫ বছর পুনর্মিলনীতে নিবন্ধিত (অনুমোদিত ও পেমেন্ট সম্পন্ন) ব্যক্তিরা তাদের মোবাইল নম্বর দিয়ে স্মরণিকা ফর্ম খুলতে পারবেন। ফর্মে নাম, মোবাইল নম্বর, ব্যাচ এবং ইমেইল (থাকলে) স্বয়ংক্রিয়ভাবে পূরণ হয়ে যাবে।'
+                    : 'Current Mode (ON): Only eligible participants registered for PLSC 65 Years Reunion (approved/paid) can unlock the submission form using their registered mobile number. Name, mobile, batch, and available email auto-fill automatically.'
+                  : isBn
+                    ? 'বর্তমান মোড (OFF): নিবন্ধন যাচাই ছাড়াই যে কেউ সরাসরি স্মরণিকা ফর্ম পূরণ করে জমা দিতে পারবেন। পূর্বের সকল জমাকৃত স্মরণিকা অপরিবর্তিত থাকবে।'
+                    : 'Current Mode (OFF): Everyone can access the submission form directly without registration mobile matching. Existing submissions remain unaffected when toggling modes.'}
+              </p>
+              <p className="text-[11px] opacity-85">
+                {isBn
+                  ? 'গোপনীয়তা ও নিরাপত্তা নোট: ওটিপি (OTP) বা লগইন ছাড়া মোবাইল নম্বর ম্যাচিং শুধুমাত্র রেজিস্ট্রেশন যোগ্যতা যাচাই করে—এটি মোবাইল নম্বর মালিকানা প্রমাণ করে না। তাই রেজিস্ট্রেশন ডাটাবেজে কোনো পরিবর্তন করা হয় না, শুধুমাত্র ন্যূনতম তথ্য প্রদর্শিত হয় এবং সার্ভার-সাইড রেট লিমিট প্রযোজ্য থাকে।'
+                  : 'Privacy & Security Note: Without OTP or login, mobile number matching confirms registration eligibility rather than cryptographic phone ownership. Lookups are strictly read-only, rate-limited, hide payment/address/guardian private data, and never modify registration records.'}
+              </p>
+            </div>
+          </div>
+
           {/* Feature Flag & Media Compression Settings */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
             <h3 className="text-base font-black text-slate-900">

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Copy,
   Edit3,
@@ -10,21 +12,41 @@ import {
   KeyRound,
   Lock,
   Mic,
+  RefreshCw,
+  RotateCcw,
+  Save,
   Search,
   Send,
   ShieldCheck,
+  Smartphone,
   Square,
   Trash2,
   Upload,
+  UserCheck,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   SouvenirAttachment,
   SouvenirCategory,
   SouvenirContributorType,
+  SouvenirEligibleRegistrationMatch,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
   SouvenirSubmission,
+  SouvenirVerificationChallenge,
 } from '../../types/souvenir';
+import {
+  buildSouvenirDraftScopeKey,
+  deleteSouvenirLocalDraft,
+  hasMeaningfulDraftContent,
+  loadSouvenirLocalDraft,
+  LocalSouvenirDraftRecord,
+  normalizeSouvenirBdMobile,
+  normalizeSouvenirDigits,
+  saveSouvenirLocalDraft,
+  StoredDraftImageRecord,
+} from '../../utils/souvenirDraftStore';
 import { SouvenirService } from '../../services/souvenirService';
 import {
   CompressedAudioOutcome,
@@ -46,7 +68,10 @@ interface SouvenirSubmitAndTrackProps {
   categories: SouvenirCategory[];
   mediaPolicy: SouvenirMediaPolicy;
   featureFlags: SouvenirFeatureFlags;
-  initialCaptcha: { question: string; token: string };
+  initialCaptcha: SouvenirVerificationChallenge | null;
+  captchaLoading?: boolean;
+  captchaError?: string | null;
+  onRefreshCaptchaOnly?: () => Promise<SouvenirVerificationChallenge | null>;
   onRefreshConfig: () => Promise<void>;
   onSwitchToRead: () => void;
 }
@@ -65,12 +90,34 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   mediaPolicy,
   featureFlags,
   initialCaptcha,
+  captchaLoading = false,
+  captchaError = null,
+  onRefreshCaptchaOnly,
   onRefreshConfig,
   onSwitchToRead,
 }) => {
   const isBn = language === 'bn';
 
+  const makeDraftId = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `suv-draft-${crypto.randomUUID()}`
+      : `suv-draft-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  // ── ONLINE / OFFLINE & MOBILE ACCESS GATE STATE ─────────────────────────────
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [gateMobileInput, setGateMobileInput] = useState('');
+  const [gateBusy, setGateBusy] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
+  const [gateMatches, setGateMatches] = useState<SouvenirEligibleRegistrationMatch[]>([]);
+  const [verifiedMatch, setVerifiedMatch] = useState<SouvenirEligibleRegistrationMatch | null>(null);
+  const clientLookupKeyRef = useRef<string>(
+    `web-${Math.random().toString(36).slice(2, 10)}`
+  );
+
   // ── SUBMIT STATE ────────────────────────────────────────────────────────────
+  const [draftId, setDraftId] = useState<string>(() => makeDraftId());
   const [contributorName, setContributorName] = useState('');
   const [contributorType, setContributorType] = useState<SouvenirContributorType>('alumni');
   const [sscBatch, setSscBatch] = useState('');
@@ -82,7 +129,31 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const [contentPlain, setContentPlain] = useState('');
   const [consent, setConsent] = useState(false);
   const [captchaAnswer, setCaptchaAnswer] = useState('');
-  const [captcha, setCaptcha] = useState(initialCaptcha);
+  const [captcha, setCaptcha] = useState<SouvenirVerificationChallenge | null>(initialCaptcha);
+  const [captchaNotice, setCaptchaNotice] = useState<string | null>(null);
+  const [refreshingCaptcha, setRefreshingCaptcha] = useState(false);
+  const prevCaptchaTokenRef = useRef<string>(initialCaptcha?.token || '');
+  const captchaInputRef = useRef<HTMLInputElement | null>(null);
+  const cachedUploadRef = useRef<{ signature: string; attachments: any[] } | null>(null);
+
+  // ── LOCAL INDEXEDDB DRAFT AUTO-SAVE & RECOVERY STATE ────────────────────────
+  const [pendingRecoveryDraft, setPendingRecoveryDraft] = useState<LocalSouvenirDraftRecord | null>(null);
+  const [draftReadyForAutoSave, setDraftReadyForAutoSave] = useState<boolean>(false);
+  const [draftStatus, setDraftStatus] = useState<
+    | 'idle'
+    | 'saving'
+    | 'saved'
+    | 'offline_saved'
+    | 'restored'
+    | 'unavailable'
+    | 'uploading'
+    | 'submitted'
+    | 'failed_preserved'
+  >('idle');
+  const [draftStatusDetail, setDraftStatusDetail] = useState<string | null>(null);
+  const [lastDraftSavedAt, setLastDraftSavedAt] = useState<string | null>(null);
+  const saveDebounceRef = useRef<number | null>(null);
+  const latestDraftPayloadRef = useRef<LocalSouvenirDraftRecord | null>(null);
 
   const [authorPhoto, setAuthorPhoto] = useState<PendingImageUpload | null>(null);
   const [supportingImages, setSupportingImages] = useState<PendingImageUpload[]>([]);
@@ -136,7 +207,8 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const [submitErr, setSubmitErr] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{
     trackingId: string;
-    editToken: string;
+    editToken: string | null;
+    recoveredDuplicate?: boolean;
     contributorName?: string;
     title?: string;
   } | null>(null);
@@ -179,9 +251,243 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const [newEditImages, setNewEditImages] = useState<PendingImageUpload[]>([]);
   const [editSavedBanner, setEditSavedBanner] = useState<string | null>(null);
 
+  // Synchronize verification challenge & automatically clear old answer whenever question changes
   useEffect(() => {
     setCaptcha(initialCaptcha);
+    const nextToken = initialCaptcha?.token || '';
+    if (nextToken && nextToken !== prevCaptchaTokenRef.current) {
+      prevCaptchaTokenRef.current = nextToken;
+      setCaptchaAnswer('');
+    }
   }, [initialCaptcha]);
+
+  // Monitor browser online/offline state
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const requireRegisteredMobile = Boolean(featureFlags.require_registered_mobile);
+  const activeDraftScopeKey = buildSouvenirDraftScopeKey(
+    requireRegisteredMobile,
+    verifiedMatch?.mobileNumber,
+    verifiedMatch?.registrationId
+  );
+  const isFormUnlocked = !requireRegisteredMobile || Boolean(verifiedMatch);
+
+  // Detect existing local draft in IndexedDB when entering submit scope
+  useEffect(() => {
+    if (mode !== 'submit' || !isFormUnlocked) {
+      setDraftReadyForAutoSave(false);
+      return;
+    }
+    let cancelled = false;
+    setDraftReadyForAutoSave(false);
+    setPendingRecoveryDraft(null);
+
+    void loadSouvenirLocalDraft(activeDraftScopeKey).then(({ available, draft }) => {
+      if (cancelled) return;
+      if (!available) {
+        setDraftStatus('unavailable');
+        setDraftReadyForAutoSave(true);
+        return;
+      }
+      if (draft && hasMeaningfulDraftContent(draft, requireRegisteredMobile)) {
+        setPendingRecoveryDraft(draft);
+        // Pause auto-save until contributor picks Continue / Start New / Discard so we never overwrite
+        setDraftReadyForAutoSave(false);
+      } else {
+        setDraftReadyForAutoSave(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, isFormUnlocked, activeDraftScopeKey, requireRegisteredMobile]);
+
+  const toStoredImage = (img: PendingImageUpload): StoredDraftImageRecord => ({
+    localId: img.localId,
+    role: img.role,
+    fileName: img.compressed.fileName,
+    fileExt: img.compressed.fileExt,
+    mimeType: img.compressed.mimeType,
+    originalSizeBytes: img.compressed.originalSizeBytes,
+    compressedSizeBytes: img.compressed.compressedSizeBytes,
+    savedBytes: img.compressed.savedBytes,
+    compressionStatus: img.compressed.compressionStatus,
+    width: img.compressed.width,
+    height: img.compressed.height,
+    primaryBlob: img.compressed.primaryBlob,
+    thumbnailBlob: img.compressed.thumbnailBlob,
+    printOriginalBlob: img.compressed.printOriginalBlob ?? null,
+  });
+
+  const fromStoredImage = (rec: StoredDraftImageRecord): PendingImageUpload => ({
+    localId: rec.localId,
+    role: rec.role,
+    compressed: {
+      primaryBlob: rec.primaryBlob,
+      thumbnailBlob: rec.thumbnailBlob || rec.primaryBlob,
+      printOriginalBlob: rec.printOriginalBlob ?? undefined,
+      fileName: rec.fileName,
+      fileExt: rec.fileExt,
+      mimeType: rec.mimeType,
+      originalSizeBytes: rec.originalSizeBytes,
+      compressedSizeBytes: rec.compressedSizeBytes,
+      savedBytes: rec.savedBytes ?? Math.max(0, rec.originalSizeBytes - rec.compressedSizeBytes),
+      compressionStatus: rec.compressionStatus,
+      width: rec.width,
+      height: rec.height,
+    },
+    previewUrl: typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(rec.primaryBlob) : '',
+  });
+
+  // Build snapshot & schedule debounced local IndexedDB save (never touches Supabase)
+  useEffect(() => {
+    if (mode !== 'submit' || !isFormUnlocked || !draftReadyForAutoSave || receipt) return;
+
+    const hasContent = hasMeaningfulDraftContent(
+      {
+        contributorName,
+        sscBatch,
+        mobileNumber,
+        email,
+        title,
+        contentPlain,
+        authorPhoto,
+        supportingImages,
+        audioItem,
+        docItem,
+      },
+      requireRegisteredMobile
+    );
+
+    const record: LocalSouvenirDraftRecord = {
+      draftKey: activeDraftScopeKey,
+      draftId,
+      savedAt: new Date().toISOString(),
+      contributorName,
+      contributorType,
+      sscBatch,
+      mobileNumber,
+      email,
+      registeredRecordId: verifiedMatch?.registrationId ?? null,
+      title,
+      categoryId,
+      contentHtml,
+      contentPlain,
+      consent,
+      authorPhoto: authorPhoto ? toStoredImage(authorPhoto) : null,
+      supportingImages: supportingImages.map(toStoredImage),
+      audioItem: audioItem
+        ? {
+            blob: audioItem.blob,
+            fileName: audioItem.fileName,
+            fileExt: audioItem.fileExt,
+            mimeType: audioItem.mimeType,
+            originalSizeBytes: audioItem.originalSizeBytes,
+            compressedSizeBytes: audioItem.compressedSizeBytes,
+            savedBytes: audioItem.savedBytes,
+            compressionStatus: audioItem.compressionStatus,
+            durationSeconds: audioItem.durationSeconds,
+          }
+        : null,
+      docItem: docItem
+        ? {
+            blob: docItem.file,
+            fileName: docItem.fileName,
+            fileExt: docItem.fileExt,
+            mimeType: docItem.mimeType,
+            sizeBytes: docItem.sizeBytes,
+          }
+        : null,
+    };
+
+    latestDraftPayloadRef.current = hasContent ? record : null;
+
+    if (!hasContent) return;
+
+    setDraftStatus('saving');
+    if (saveDebounceRef.current) {
+      window.clearTimeout(saveDebounceRef.current);
+    }
+
+    saveDebounceRef.current = window.setTimeout(async () => {
+      const toSave = { ...record, savedAt: new Date().toISOString() };
+      latestDraftPayloadRef.current = toSave;
+      const res = await saveSouvenirLocalDraft(toSave);
+      if (res.ok) {
+        setLastDraftSavedAt(res.savedAt);
+        setDraftStatusDetail(null);
+        setDraftStatus(isOnline ? 'saved' : 'offline_saved');
+      } else {
+        setDraftStatus('unavailable');
+        setDraftStatusDetail(res.message);
+      }
+    }, 1500);
+
+    return () => {
+      if (saveDebounceRef.current) {
+        window.clearTimeout(saveDebounceRef.current);
+      }
+    };
+  }, [
+    mode,
+    isFormUnlocked,
+    draftReadyForAutoSave,
+    receipt,
+    activeDraftScopeKey,
+    draftId,
+    contributorName,
+    contributorType,
+    sscBatch,
+    mobileNumber,
+    email,
+    verifiedMatch,
+    title,
+    categoryId,
+    contentHtml,
+    contentPlain,
+    consent,
+    authorPhoto,
+    supportingImages,
+    audioItem,
+    docItem,
+    requireRegisteredMobile,
+    isOnline,
+  ]);
+
+  // Best-effort flush before tab close / navigation / pagehide
+  useEffect(() => {
+    if (mode !== 'submit' || typeof window === 'undefined') return;
+    const flushPendingDraft = () => {
+      if (!draftReadyForAutoSave || !latestDraftPayloadRef.current || receipt) return;
+      void saveSouvenirLocalDraft({
+        ...latestDraftPayloadRef.current,
+        savedAt: new Date().toISOString(),
+      });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPendingDraft();
+    };
+    window.addEventListener('pagehide', flushPendingDraft);
+    window.addEventListener('beforeunload', flushPendingDraft);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      flushPendingDraft();
+      window.removeEventListener('pagehide', flushPendingDraft);
+      window.removeEventListener('beforeunload', flushPendingDraft);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [mode, draftReadyForAutoSave, receipt]);
 
   useEffect(() => {
     if (categories.length && !categories.some((c) => c.id === categoryId)) {
@@ -499,11 +805,247 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     return metadataList;
   };
 
+  const applyVerifiedContributor = (match: SouvenirEligibleRegistrationMatch) => {
+    setVerifiedMatch(match);
+    setContributorName(match.fullName || '');
+    setContributorType(match.contributorType || 'alumni');
+    setSscBatch(match.sscBatch || '');
+    setMobileNumber(match.mobileNumber || '');
+    setEmail(match.email || '');
+    setGateMatches([]);
+    setGateError(null);
+    setSubmitErr(null);
+  };
+
+  const handleMobileGateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGateError(null);
+    setGateMatches([]);
+    const normalized = normalizeSouvenirBdMobile(gateMobileInput);
+    if (!/^01[3-9]\d{8}$/.test(normalized)) {
+      setGateError(
+        isBn
+          ? 'সঠিক ১১ সংখ্যার বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 01XXXXXXXXX বা +8801XXXXXXXXX)।'
+          : 'Please enter a valid 11-digit Bangladesh mobile number (e.g. 01XXXXXXXXX or +8801XXXXXXXXX).'
+      );
+      return;
+    }
+    if (!isOnline) {
+      setGateError(
+        isBn
+          ? 'ইন্টারনেট সংযোগ নেই। রেজিস্ট্রেশন নম্বর যাচাই করতে ইন্টারনেট সংযোগ চালু করুন।'
+          : 'No internet connection. Connect to the internet to verify your registration number.'
+      );
+      return;
+    }
+    setGateBusy(true);
+    try {
+      const res = await SouvenirService.lookupEligibleRegistration(normalized, clientLookupKeyRef.current);
+      if (!res.found || res.matches.length === 0) {
+        setGateError(
+          isBn
+            ? 'এই মোবাইল নম্বর দিয়ে কোনো রেজিস্ট্রেশন পাওয়া যায়নি। অনুগ্রহ করে রেজিস্ট্রেশনের সময় ব্যবহৃত নম্বরটি প্রদান করুন।'
+            : 'No eligible registration was found for this mobile number. Please enter the mobile number used during registration.'
+        );
+        return;
+      }
+      if (res.matches.length === 1) {
+        applyVerifiedContributor(res.matches[0]);
+      } else {
+        setGateMatches(res.matches);
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg.includes('RATE_LIMITED')) {
+        setGateError(
+          isBn
+            ? 'অল্প সময়ে অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কয়েক মিনিট পর আবার চেষ্টা করুন।'
+            : 'Too many lookup attempts. Please wait a few minutes and try again.'
+        );
+      } else if (msg.includes('INVALID_MOBILE')) {
+        setGateError(
+          isBn
+            ? 'সঠিক বাংলাদেশি মোবাইল নম্বর দিন (01XXXXXXXXX বা +8801XXXXXXXXX)।'
+            : 'Please enter a valid Bangladesh mobile number.'
+        );
+      } else {
+        setGateError(
+          isBn
+            ? 'রেজিস্ট্রেশন তথ্য যাচাই করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+            : 'Unable to verify registration right now. Please try again.'
+        );
+      }
+    } finally {
+      setGateBusy(false);
+    }
+  };
+
+  const handleChangeRegisteredMobile = () => {
+    setVerifiedMatch(null);
+    setGateMatches([]);
+    setGateError(null);
+    setPendingRecoveryDraft(null);
+    setDraftReadyForAutoSave(false);
+    cachedUploadRef.current = null;
+    if (!requireRegisteredMobile) return;
+    setContributorName('');
+    setSscBatch('');
+    setMobileNumber('');
+    setEmail('');
+  };
+
+  const handleContinueDraft = () => {
+    const d = pendingRecoveryDraft;
+    if (!d) return;
+    setDraftId(d.draftId || makeDraftId());
+    if (!requireRegisteredMobile) {
+      setContributorName(d.contributorName || '');
+      setContributorType(d.contributorType || 'alumni');
+      setSscBatch(d.sscBatch || '');
+      setMobileNumber(d.mobileNumber || '');
+      setEmail(d.email || '');
+    } else if (!d.email && verifiedMatch?.email) {
+      setEmail(verifiedMatch.email);
+    } else if (d.email) {
+      setEmail(d.email);
+    }
+    setTitle(d.title || '');
+    if (d.categoryId) setCategoryId(d.categoryId);
+    setContentHtml(d.contentHtml || '');
+    setContentPlain(d.contentPlain || '');
+    setConsent(Boolean(d.consent));
+    setAuthorPhoto(d.authorPhoto ? fromStoredImage(d.authorPhoto) : null);
+    setSupportingImages(Array.isArray(d.supportingImages) ? d.supportingImages.map(fromStoredImage) : []);
+    if (d.audioItem?.blob) {
+      setAudioItem({
+        blob: d.audioItem.blob,
+        fileName: d.audioItem.fileName,
+        fileExt: d.audioItem.fileExt,
+        mimeType: d.audioItem.mimeType,
+        originalSizeBytes: d.audioItem.originalSizeBytes,
+        compressedSizeBytes: d.audioItem.compressedSizeBytes,
+        savedBytes: d.audioItem.savedBytes ?? Math.max(0, d.audioItem.originalSizeBytes - d.audioItem.compressedSizeBytes),
+        compressionStatus: d.audioItem.compressionStatus,
+        durationSeconds: d.audioItem.durationSeconds,
+      });
+    } else {
+      setAudioItem(null);
+    }
+    if (d.docItem?.blob) {
+      const f =
+        d.docItem.blob instanceof File
+          ? d.docItem.blob
+          : new File([d.docItem.blob], d.docItem.fileName, { type: d.docItem.mimeType });
+      setDocItem({
+        file: f,
+        fileName: d.docItem.fileName,
+        fileExt: d.docItem.fileExt,
+        mimeType: d.docItem.mimeType,
+        sizeBytes: d.docItem.sizeBytes,
+      });
+    } else {
+      setDocItem(null);
+    }
+    setLastDraftSavedAt(d.savedAt);
+    setPendingRecoveryDraft(null);
+    setDraftStatus('restored');
+    setDraftStatusDetail(null);
+    setDraftReadyForAutoSave(true);
+    cachedUploadRef.current = null;
+  };
+
+  const resetFormFieldsForFreshDraft = (preserveVerifiedIdentity: boolean) => {
+    setDraftId(makeDraftId());
+    if (!preserveVerifiedIdentity) {
+      setContributorName('');
+      setContributorType('alumni');
+      setSscBatch('');
+      setMobileNumber('');
+      setEmail('');
+    } else if (verifiedMatch) {
+      setContributorName(verifiedMatch.fullName || '');
+      setContributorType(verifiedMatch.contributorType || 'alumni');
+      setSscBatch(verifiedMatch.sscBatch || '');
+      setMobileNumber(verifiedMatch.mobileNumber || '');
+      setEmail(verifiedMatch.email || '');
+    }
+    setTitle('');
+    setContentHtml('');
+    setContentPlain('');
+    setConsent(false);
+    setAuthorPhoto(null);
+    setSupportingImages([]);
+    setAudioItem(null);
+    setDocItem(null);
+    setLastDraftSavedAt(null);
+    setDraftStatus('idle');
+    setDraftStatusDetail(null);
+    cachedUploadRef.current = null;
+  };
+
+  const handleStartNewOrDiscardDraft = async (confirmMessageBn: string, confirmMessageEn: string) => {
+    const ok = window.confirm(isBn ? confirmMessageBn : confirmMessageEn);
+    if (!ok) return;
+    await deleteSouvenirLocalDraft(activeDraftScopeKey);
+    setPendingRecoveryDraft(null);
+    resetFormFieldsForFreshDraft(requireRegisteredMobile);
+    setDraftReadyForAutoSave(true);
+  };
+
+  const triggerManualCaptchaRefresh = async (notice?: string) => {
+    if (!onRefreshCaptchaOnly) {
+      await onRefreshConfig();
+      setCaptchaAnswer('');
+      if (notice) setCaptchaNotice(notice);
+      return;
+    }
+    setRefreshingCaptcha(true);
+    try {
+      const next = await onRefreshCaptchaOnly();
+      if (next?.token) {
+        prevCaptchaTokenRef.current = next.token;
+        setCaptcha(next);
+        setCaptchaAnswer('');
+        if (notice) setCaptchaNotice(notice);
+      }
+    } finally {
+      setRefreshingCaptcha(false);
+    }
+  };
+
+  const isCaptchaExpiredLocally = (challenge: SouvenirVerificationChallenge | null): boolean => {
+    if (!challenge?.token) return true;
+    const issuedFromToken = Number(challenge.token.split('.')[0] || 0);
+    const expiresAt = challenge.expiresAtMs || (issuedFromToken > 0 ? issuedFromToken + 30 * 60 * 1000 : 0);
+    if (!expiresAt) return false;
+    return Date.now() >= expiresAt - 30000;
+  };
+
+  const buildMediaCacheSignature = () =>
+    JSON.stringify({
+      a: authorPhoto ? `${authorPhoto.compressed.fileName}:${authorPhoto.compressed.compressedSizeBytes}` : null,
+      s: supportingImages.map((i) => `${i.compressed.fileName}:${i.compressed.compressedSizeBytes}`),
+      au: audioItem ? `${audioItem.fileName}:${audioItem.compressedSizeBytes}` : null,
+      d: docItem ? `${docItem.fileName}:${docItem.sizeBytes}` : null,
+    });
+
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitErr(null);
+    setCaptchaNotice(null);
 
-    if (!contributorName.trim() || !mobileNumber.trim() || !title.trim() || !contentPlain.trim()) {
+    if (!isOnline) {
+      setSubmitErr(
+        isBn
+          ? 'ইন্টারনেট সংযোগ নেই। আপনার লেখা এই ডিভাইসে সংরক্ষিত আছে — ইন্টারনেট চালু হলে আবার "স্মরণিকা জমা দিন" ক্লিক করুন।'
+          : 'You are offline. Your draft is safely stored on this device — click Submit once you are back online.'
+      );
+      setDraftStatus('offline_saved');
+      return;
+    }
+
+    const normalizedSubmitMobile = normalizeSouvenirBdMobile(mobileNumber);
+    if (!contributorName.trim() || !normalizedSubmitMobile || !title.trim() || !contentPlain.trim()) {
       setSubmitErr(
         isBn
           ? 'অনুগ্রহ করে নাম, মোবাইল নম্বর, শিরোনাম এবং মূল লেখা পূরণ করুন।'
@@ -517,12 +1059,50 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       );
       return;
     }
-    if (featureFlags.require_captcha_challenge && !captchaAnswer.trim()) {
-      setSubmitErr(isBn ? 'নিরাপত্তা যোগফলের উত্তর দিন।' : 'Please answer the verification math question.');
-      return;
+
+    const needsCaptcha = featureFlags.require_captcha_challenge !== false;
+    const normalizedCaptcha = normalizeSouvenirDigits(captchaAnswer);
+
+    if (needsCaptcha) {
+      if (captchaError || !captcha?.token) {
+        setSubmitErr(
+          isBn
+            ? 'নিরাপত্তা যাচাই প্রশ্ন লোড হয়নি। অনুগ্রহ করে "আবার চেষ্টা করুন" বাটনে ক্লিক করে প্রশ্নটি লোড করুন — আপনার লেখা সংরক্ষিত আছে।'
+            : 'Security verification failed to load. Click Retry to load a question — your draft is preserved.'
+        );
+        return;
+      }
+
+      if (isCaptchaExpiredLocally(captcha)) {
+        await triggerManualCaptchaRefresh(
+          isBn
+            ? 'দীর্ঘ সময় অতিবাহিত হওয়ায় নিরাপত্তা যাচাই প্রশ্নটি আপডেট করা হয়েছে। আপনার লেখা ও ফাইল সংরক্ষিত আছে — অনুগ্রহ করে নতুন যোগফলের উত্তর দিন।'
+            : 'Your previous security check expired while writing. A fresh question has been generated — your draft is preserved.'
+        );
+        captchaInputRef.current?.focus();
+        return;
+      }
+
+      if (!normalizedCaptcha) {
+        setSubmitErr(
+          isBn ? 'নিরাপত্তা যোগফলের উত্তর দিন।' : 'Please answer the verification math question.'
+        );
+        captchaInputRef.current?.focus();
+        return;
+      }
+      if (!/^\d{1,4}$/.test(normalizedCaptcha)) {
+        setSubmitErr(
+          isBn
+            ? 'নিরাপত্তা যাচাইয়ের ঘরে সঠিক সংখ্যা (বাংলা বা ইংরেজি অঙ্কে) লিখুন।'
+            : 'Please enter a valid number for the security math check.'
+        );
+        captchaInputRef.current?.focus();
+        return;
+      }
     }
 
     setSubmitBusy(true);
+    setDraftStatus('uploading');
     const allImgs: PendingImageUpload[] = [
       ...(authorPhoto ? [authorPhoto] : []),
       ...supportingImages,
@@ -537,64 +1117,89 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     };
     setUploadProgress({
       percent: 8,
-      stageBn: allImgs.length > 0 ? 'ছবি ও ফাইল প্রস্তুত করা হচ্ছে...' : 'তথ্য যাচাই করা হচ্ছে...',
-      stageEn: allImgs.length > 0 ? 'Preparing photos & media...' : 'Validating submission...',
+      stageBn: 'সার্ভার নীতিমালা ও প্রবেশাধিকার যাচাই হচ্ছে...',
+      stageEn: 'Checking latest access rules...',
     });
 
     let dbTickTimer: number | null = null;
     try {
-      const uploadedAttachments = await uploadPreparedAttachments(allImgs, (done, bn, en) =>
-        setStagePct(done, bn, en)
-      );
-      let unitsCompleted = allImgs.length;
-
-      if (audioItem) {
-        setStagePct(unitsCompleted, 'ভয়েস অডিও স্টোরেজে আপলোড হচ্ছে...', 'Uploading voice recording...');
-        const audioPath = await SouvenirService.uploadFileToPrivateBucket(
-          'souvenir-audio',
-          audioItem.blob,
-          audioItem.fileName,
-          audioItem.mimeType
-        );
-        unitsCompleted += 1;
-        setStagePct(unitsCompleted, 'ভয়েস অডিও সংরক্ষণ সম্পন্ন ✓', 'Voice audio uploaded ✓');
-        uploadedAttachments.push({
-          attachmentRole: 'audio',
-          bucketName: 'souvenir-audio',
-          storagePath: audioPath,
-          fileName: audioItem.fileName,
-          fileExt: audioItem.fileExt,
-          mimeType: audioItem.mimeType,
-          originalSizeBytes: audioItem.originalSizeBytes,
-          compressedSizeBytes: audioItem.compressedSizeBytes,
-          compressionStatus: audioItem.compressionStatus,
-          audioDurationSeconds: audioItem.durationSeconds,
-          displayOrder: uploadedAttachments.length,
-        });
+      // Check latest access mode on server & re-validate registered eligibility if turned ON
+      const latestCfg = await SouvenirService.getPublicConfig();
+      if (latestCfg.featureFlags.require_registered_mobile) {
+        if (!verifiedMatch || normalizeSouvenirBdMobile(verifiedMatch.mobileNumber) !== normalizedSubmitMobile) {
+          const recheck = await SouvenirService.lookupEligibleRegistration(
+            normalizedSubmitMobile,
+            clientLookupKeyRef.current
+          );
+          if (!recheck.found || recheck.matches.length === 0) {
+            throw new Error(
+              'REGISTRATION_ELIGIBILITY_CHANGED: Submission now requires an eligible registered mobile number.'
+            );
+          }
+        }
       }
 
-      if (docItem) {
-        setStagePct(unitsCompleted, 'PDF / DOCX ডকুমেন্ট আপলোড হচ্ছে...', 'Uploading document file...');
-        const docPath = await SouvenirService.uploadFileToPrivateBucket(
-          'souvenir-documents',
-          docItem.file,
-          docItem.fileName,
-          docItem.mimeType
+      // Reuse already-uploaded storage paths if retrying immediately after CAPTCHA error
+      const mediaSig = buildMediaCacheSignature();
+      let uploadedAttachments: any[];
+      if (cachedUploadRef.current && cachedUploadRef.current.signature === mediaSig) {
+        uploadedAttachments = cachedUploadRef.current.attachments;
+        setStagePct(Math.max(1, totalUploadUnits - 1), 'পূর্বে আপলোড করা ফাইল সংযুক্ত হচ্ছে...', 'Reusing uploaded attachments...');
+      } else {
+        uploadedAttachments = await uploadPreparedAttachments(allImgs, (done, bn, en) =>
+          setStagePct(done, bn, en)
         );
-        unitsCompleted += 1;
-        setStagePct(unitsCompleted, 'ডকুমেন্ট আপলোড সম্পন্ন ✓', 'Document uploaded ✓');
-        uploadedAttachments.push({
-          attachmentRole: 'document',
-          bucketName: 'souvenir-documents',
-          storagePath: docPath,
-          fileName: docItem.fileName,
-          fileExt: docItem.fileExt,
-          mimeType: docItem.mimeType,
-          originalSizeBytes: docItem.sizeBytes,
-          compressedSizeBytes: docItem.sizeBytes,
-          compressionStatus: 'original_retained',
-          displayOrder: uploadedAttachments.length,
-        });
+        let unitsCompleted = allImgs.length;
+
+        if (audioItem) {
+          setStagePct(unitsCompleted, 'ভয়েস অডিও স্টোরেজে আপলোড হচ্ছে...', 'Uploading voice recording...');
+          const audioPath = await SouvenirService.uploadFileToPrivateBucket(
+            'souvenir-audio',
+            audioItem.blob,
+            audioItem.fileName,
+            audioItem.mimeType
+          );
+          unitsCompleted += 1;
+          setStagePct(unitsCompleted, 'ভয়েস অডিও সংরক্ষণ সম্পন্ন ✓', 'Voice audio uploaded ✓');
+          uploadedAttachments.push({
+            attachmentRole: 'audio',
+            bucketName: 'souvenir-audio',
+            storagePath: audioPath,
+            fileName: audioItem.fileName,
+            fileExt: audioItem.fileExt,
+            mimeType: audioItem.mimeType,
+            originalSizeBytes: audioItem.originalSizeBytes,
+            compressedSizeBytes: audioItem.compressedSizeBytes,
+            compressionStatus: audioItem.compressionStatus,
+            audioDurationSeconds: audioItem.durationSeconds,
+            displayOrder: uploadedAttachments.length,
+          });
+        }
+
+        if (docItem) {
+          setStagePct(unitsCompleted, 'PDF / DOCX ডকুমেন্ট আপলোড হচ্ছে...', 'Uploading document file...');
+          const docPath = await SouvenirService.uploadFileToPrivateBucket(
+            'souvenir-documents',
+            docItem.file,
+            docItem.fileName,
+            docItem.mimeType
+          );
+          unitsCompleted += 1;
+          setStagePct(unitsCompleted, 'ডকুমেন্ট আপলোড সম্পন্ন ✓', 'Document uploaded ✓');
+          uploadedAttachments.push({
+            attachmentRole: 'document',
+            bucketName: 'souvenir-documents',
+            storagePath: docPath,
+            fileName: docItem.fileName,
+            fileExt: docItem.fileExt,
+            mimeType: docItem.mimeType,
+            originalSizeBytes: docItem.sizeBytes,
+            compressedSizeBytes: docItem.sizeBytes,
+            compressionStatus: 'original_retained',
+            displayOrder: uploadedAttachments.length,
+          });
+        }
+        cachedUploadRef.current = { signature: mediaSig, attachments: uploadedAttachments };
       }
 
       setUploadProgress({
@@ -614,7 +1219,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         contributorName: submittedAuthor,
         contributorType,
         sscBatch: sscBatch.trim(),
-        mobileNumber: mobileNumber.trim(),
+        mobileNumber: normalizedSubmitMobile,
         email: email.trim(),
         title: submittedTitle,
         categoryId,
@@ -623,8 +1228,10 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         language,
         publicationConsent: consent,
         attachments: uploadedAttachments,
-        captchaAnswer: captchaAnswer.trim(),
-        captchaToken: captcha.token,
+        captchaAnswer: normalizedCaptcha,
+        captchaToken: captcha?.token || '',
+        registrationId: verifiedMatch?.registrationId || null,
+        clientSubmissionId: draftId,
       });
 
       if (dbTickTimer) {
@@ -638,46 +1245,84 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       });
       await new Promise((r) => window.setTimeout(r, 450));
 
+      // Clear local draft ONLY AFTER confirmed Supabase persistence
+      await deleteSouvenirLocalDraft(activeDraftScopeKey);
+      latestDraftPayloadRef.current = null;
+      cachedUploadRef.current = null;
+
       setReceipt({
         trackingId: res.trackingId,
         editToken: res.editToken,
+        recoveredDuplicate: res.recoveredDuplicate,
         contributorName: submittedAuthor,
         title: submittedTitle,
       });
+      setDraftStatus('submitted');
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-      // Clear form cleanly
-      setContributorName('');
-      setSscBatch('');
-      setMobileNumber('');
-      setEmail('');
-      setTitle('');
-      setContentHtml('');
-      setContentPlain('');
-      setConsent(false);
+      // Reset fields cleanly & prepare fresh draftId + fresh CAPTCHA
+      resetFormFieldsForFreshDraft(requireRegisteredMobile);
       setCaptchaAnswer('');
-      setAuthorPhoto(null);
-      setSupportingImages([]);
-      setAudioItem(null);
-      setDocItem(null);
-      await onRefreshConfig();
+      await triggerManualCaptchaRefresh();
     } catch (err: any) {
       if (dbTickTimer) {
         window.clearInterval(dbTickTimer);
         dbTickTimer = null;
       }
-      if (String(err?.message || '').startsWith('DUPLICATE_SUBMISSION:')) {
-        const dupId = err.message.split('DUPLICATE_SUBMISSION:')[1];
+      setDraftStatus('failed_preserved');
+      const rawMsg = String(err?.message || '');
+
+      if (rawMsg.startsWith('DUPLICATE_SUBMISSION:')) {
+        const dupId = rawMsg.split('DUPLICATE_SUBMISSION:')[1];
         setSubmitErr(
           isBn
             ? `একই লেখা ও শিরোনাম ইতোমধ্যেই জমা দেওয়া হয়েছে! আপনার পূর্বের Tracking ID: ${dupId}`
             : `Duplicate submission prevented. Existing Tracking ID: ${dupId}`
         );
+      } else if (rawMsg.includes('CAPTCHA_EXPIRED')) {
+        await triggerManualCaptchaRefresh(
+          isBn
+            ? 'যাচাই প্রশ্নের সময় শেষ হয়ে গেছে। নতুন প্রশ্ন দেওয়া হয়েছে — অনুগ্রহ করে উত্তর দিয়ে আবার "স্মরণিকা জমা দিন" ক্লিক করুন। আপনার লেখা ও ফাইল সংরক্ষিত আছে।'
+            : 'Verification challenge expired. A fresh question is ready — please answer and resubmit. Your draft is preserved.'
+        );
+        setSubmitErr(
+          isBn
+            ? 'নিরাপত্তা যাচাইয়ের সময়সীমা শেষ হয়ে গিয়েছিল। নিচের নতুন প্রশ্নের উত্তর লিখে আবার জমা দিন।'
+            : 'Verification challenge expired. Answer the new question below and click Submit.'
+        );
+      } else if (rawMsg.includes('CAPTCHA_INCORRECT') || rawMsg.includes('CAPTCHA_MISSING')) {
+        setSubmitErr(
+          isBn
+            ? 'নিরাপত্তা যোগফলের উত্তরটি সঠিক নয়। দয়া করে প্রশ্নটি দেখে আবার লিখুন (আপনার লেখা ও ফাইল সংরক্ষিত আছে)।'
+            : 'The math verification answer is incorrect. Please check and try again (your draft is preserved).'
+        );
+      } else if (rawMsg.includes('REGISTRATION_ELIGIBILITY_CHANGED') || rawMsg.includes('REGISTRATION_REQUIRED')) {
+        setSubmitErr(
+          isBn
+            ? 'বর্তমানে শুধু নিবন্ধিত মোবাইল নম্বর দিয়ে স্মরণিকা জমা নেওয়া হচ্ছে। আপনার লেখা এই ডিভাইসে সংরক্ষিত আছে — অনুগ্রহ করে রেজিস্ট্রেশন নম্বর যাচাই করে আবার চেষ্টা করুন।'
+            : 'Registered mobile verification is now required. Your draft stays saved locally — please verify your registered mobile number to continue.'
+        );
+        await onRefreshConfig();
+      } else if (!navigator.onLine || rawMsg.toLowerCase().includes('fetch') || rawMsg.toLowerCase().includes('network')) {
+        setSubmitErr(
+          isBn
+            ? 'ইন্টারনেট সংযোগ বিচ্ছিন্ন হয়েছে। আপনার লেখা ও সংযুক্ত ফাইল এই ডিভাইসে নিরাপদে সংরক্ষিত আছে — সংযোগ ফিরে এলে আবার চেষ্টা করুন।'
+            : 'Network interruption occurred. Your draft and attachments remain safely saved locally — retry once connected.'
+        );
+      } else if (rawMsg.toLowerCase().includes('storage') || rawMsg.toLowerCase().includes('upload')) {
+        setSubmitErr(
+          isBn
+            ? 'ফাইল আপলোড সম্পন্ন হয়নি। আপনার লেখা সংরক্ষিত আছে — অনুগ্রহ করে আবার চেষ্টা করুন।'
+            : 'File upload failed, but your draft is preserved locally. Please retry.'
+        );
       } else {
-        setSubmitErr(err?.message || 'Submission failed');
+        setSubmitErr(
+          isBn
+            ? 'ডাটাবেজে সংরক্ষণের সময় সমস্যা হয়েছে। আপনার লেখা ও সংযুক্ত ফাইল এই ডিভাইসে সংরক্ষিত আছে — অনুগ্রহ করে আবার চেষ্টা করুন।'
+            : 'Could not complete submission right now. Your draft remains safely preserved locally — please retry.'
+        );
       }
-      await onRefreshConfig();
     } finally {
       if (dbTickTimer) window.clearInterval(dbTickTimer);
       setSubmitBusy(false);
@@ -879,38 +1524,52 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               </button>
             </div>
 
-            <div className="pt-3 border-t border-amber-200 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-[11px] font-bold uppercase text-rose-800 flex items-center gap-1">
-                  <KeyRound className="w-3.5 h-3.5" />
+            {receipt.editToken ? (
+              <>
+                <div className="pt-3 border-t border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase text-rose-800 flex items-center gap-1">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {isBn
+                        ? 'গোপন এডিটিং টোকেন (শুধুমাত্র একবারই দেখানো হচ্ছে — সংরক্ষণ করুন!)'
+                        : 'Private Editing Credential (Shown ONCE — Save Safely!)'}
+                    </p>
+                    <p className="text-base sm:text-lg font-mono font-black text-slate-900 select-all">
+                      {receipt.editToken}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyText('token', receipt.editToken || '')}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#732824] text-amber-50 text-xs font-bold"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copiedKey === 'token' ? (isBn ? 'কপি হয়েছে' : 'Copied!') : isBn ? 'টোকেন কপি' : 'Copy Credential'}
+                  </button>
+                </div>
+                <p className="text-xs text-[#69523f]">
                   {isBn
-                    ? 'গোপন এডিটিং টোকেন (শুধুমাত্র একবারই দেখানো হচ্ছে — সংরক্ষণ করুন!)'
-                    : 'Private Editing Credential (Shown ONCE — Save Safely!)'}
+                    ? 'নিরাপত্তার স্বার্থে শুধুমাত্র Tracking ID দিয়ে লেখা এডিট করা যাবে না—ভবিষ্যতে সংশোধন করতে চাইলে এই গোপন এডিটিং টোকেনটি প্রয়োজন হবে।'
+                    : 'For security, Tracking ID alone cannot grant edit access. Keep this Private Editing Credential safe to edit your contribution later.'}
                 </p>
-                <p className="text-base sm:text-lg font-mono font-black text-slate-900 select-all">
-                  {receipt.editToken}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => copyText('token', receipt.editToken)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#732824] text-amber-50 text-xs font-bold"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                {copiedKey === 'token' ? (isBn ? 'কপি হয়েছে' : 'Copied!') : isBn ? 'টোকেন কপি' : 'Copy Credential'}
-              </button>
-            </div>
-            <p className="text-xs text-[#69523f]">
-              {isBn
-                ? 'নিরাপত্তার স্বার্থে শুধুমাত্র Tracking ID দিয়ে লেখা এডিট করা যাবে না—ভবিষ্যতে সংশোধন করতে চাইলে এই গোপন এডিটিং টোকেনটি প্রয়োজন হবে।'
-                : 'For security, Tracking ID alone cannot grant edit access. Keep this Private Editing Credential safe to edit your contribution later.'}
-            </p>
+              </>
+            ) : (
+              <p className="pt-2 border-t border-amber-200 text-xs text-emerald-900 font-semibold">
+                {isBn
+                  ? 'নেটওয়ার্ক পুনরায় চেষ্টায় আপনার পূর্বের সফল জমাটি ডুপ্লিকেট ছাড়াই পুনরুদ্ধার করা হয়েছে। উপরের Tracking ID সংরক্ষণ করুন।'
+                  : 'Recovered your existing committed submission safely without creating a duplicate. Keep your Tracking ID above.'}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-3">
             <button
               type="button"
-              onClick={() => setReceipt(null)}
+              onClick={() => {
+                setReceipt(null);
+                setDraftStatus('idle');
+                setDraftReadyForAutoSave(true);
+              }}
               className="px-4 py-2.5 rounded-xl bg-[#732824] text-amber-50 text-xs sm:text-sm font-bold"
             >
               {isBn ? 'আরেকটি স্মরণিকা জমা দিন' : 'Submit Another'}
@@ -927,12 +1586,213 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       );
     }
 
+    // Dedicated Registered Mobile Entry Gate (when Toggle ON & not yet matched)
+    if (requireRegisteredMobile && !verifiedMatch) {
+      return (
+        <div className="max-w-xl mx-auto my-6 bg-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl p-6 sm:p-8 shadow-2xl text-[#352116] space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onSwitchToRead}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#b89b77] text-xs font-bold text-[#352116] hover:bg-amber-50"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              {isBn ? 'পেছনে যান' : 'Back'}
+            </button>
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#732824] bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-full">
+              <Smartphone className="w-3.5 h-3.5" />
+              {isBn ? 'নিবন্ধিত অংশগ্রহণকারী যাচাই' : 'Registered Participant Check'}
+            </span>
+          </div>
+
+          <div className="text-center space-y-2.5">
+            <img
+              src="/apple-touch-icon.png"
+              onError={(ev) => {
+                (ev.currentTarget as HTMLImageElement).src = '/favicon.png';
+              }}
+              alt="PLSC 65 Years Reunion"
+              className="w-16 h-16 mx-auto rounded-2xl object-contain border border-[#c49c6c] bg-white p-1 shadow-sm"
+            />
+            <h2 className="text-xl sm:text-2xl font-black text-[#352116]">
+              {isBn ? 'স্মরণিকা জমা দিন' : 'Submit Souvenir'}
+            </h2>
+            <p className="text-xs sm:text-sm font-semibold text-[#69523f]">
+              {isBn
+                ? 'রেজিস্ট্রেশনের সময় ব্যবহৃত মোবাইল নম্বরটি প্রদান করুন।'
+                : 'Enter the mobile number used during reunion registration.'}
+            </p>
+          </div>
+
+          {!isOnline && (
+            <div className="p-3 rounded-xl bg-amber-100 border border-amber-400 text-amber-950 text-xs font-bold flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                {isBn
+                  ? 'ইন্টারনেট সংযোগ নেই। রেজিস্ট্রেশন যাচাই করতে ইন্টারনেট সংযোগ চালু করুন।'
+                  : 'Offline — connect to the internet to verify registration eligibility.'}
+              </span>
+            </div>
+          )}
+
+          {gateError && (
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs sm:text-sm font-bold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{gateError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleMobileGateSubmit} className="space-y-4">
+            <label className="block space-y-1.5 text-xs font-bold text-[#352116]">
+              <span>
+                {isBn
+                  ? 'রেজিস্ট্রেশনের মোবাইল নম্বর (বাংলা বা ইংরেজি সংখ্যায়)'
+                  : 'Registered Mobile Number (01XXXXXXXXX or +8801XXXXXXXXX)'}
+              </span>
+              <input
+                type="tel"
+                required
+                value={gateMobileInput}
+                onChange={(e) => {
+                  setGateMobileInput(e.target.value);
+                  if (gateError) setGateError(null);
+                }}
+                placeholder="01XXXXXXXXX বা ০১XXXXXXXXX"
+                className="w-full px-4 py-3 rounded-xl border-2 border-[#b89b77] focus:border-[#732824] bg-white text-base font-bold tracking-wide"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={gateBusy}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#732824] hover:bg-[#5c1e1a] text-amber-50 text-sm font-black shadow-md disabled:opacity-60 cursor-pointer"
+            >
+              {gateBusy ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <span>{isBn ? 'যাচাই হচ্ছে...' : 'Checking Registration...'}</span>
+                </>
+              ) : (
+                <>
+                  <span>{isBn ? 'পরবর্তী ধাপে যান' : 'Continue'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </form>
+
+          {gateMatches.length > 1 && (
+            <div className="pt-4 border-t border-[#c49c6c] space-y-2.5">
+              <p className="text-xs font-black text-[#732824]">
+                {isBn
+                  ? 'এই মোবাইল নম্বরের বিপরীতে একাধিক নিবন্ধন পাওয়া গেছে। অনুগ্রহ করে আপনার নাম নির্বাচন করুন:'
+                  : 'Multiple eligible registrations share this mobile number. Select your profile:'}
+              </p>
+              <div className="space-y-2">
+                {gateMatches.map((m) => (
+                  <button
+                    key={m.registrationId}
+                    type="button"
+                    onClick={() => applyVerifiedContributor(m)}
+                    className="w-full text-left p-3.5 rounded-xl bg-white hover:bg-amber-50 border-2 border-[#c49c6c] hover:border-[#732824] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  >
+                    <div>
+                      <p className="text-sm font-black text-[#352116]">{m.fullName}</p>
+                      <p className="text-xs text-[#69523f] font-semibold">
+                        {m.distinctHint || m.sscBatch}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#732824] text-amber-50 text-xs font-bold shrink-0">
+                      <UserCheck className="w-3.5 h-3.5" />
+                      {isBn ? 'নির্বাচন' : 'Select'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const draftStatusUi = (() => {
+      switch (draftStatus) {
+        case 'saving':
+          return {
+            cls: 'bg-amber-100 border-amber-300 text-amber-900',
+            text: isBn ? 'লেখা সংরক্ষণ হচ্ছে...' : 'Saving Draft...',
+          };
+        case 'saved':
+          return {
+            cls: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+            text: isBn ? 'খসড়া এই ডিভাইসে সংরক্ষিত হয়েছে।' : 'Draft Saved on This Device.',
+          };
+        case 'offline_saved':
+          return {
+            cls: 'bg-amber-100 border-amber-400 text-amber-950',
+            text: isBn ? 'ইন্টারনেট নেই — খসড়া সংরক্ষিত আছে।' : 'Offline — Draft Saved Locally.',
+          };
+        case 'restored':
+          return {
+            cls: 'bg-sky-50 border-sky-300 text-sky-900',
+            text: isBn ? 'পূর্বের খসড়া পুনরুদ্ধার করা হয়েছে।' : 'Previous Draft Restored.',
+          };
+        case 'unavailable':
+          return {
+            cls: 'bg-rose-50 border-rose-300 text-rose-800',
+            text: draftStatusDetail || (isBn ? 'লোকাল স্টোরেজ পাওয়া যায়নি।' : 'Local Storage Unavailable.'),
+          };
+        case 'uploading':
+          return {
+            cls: 'bg-amber-100 border-amber-300 text-amber-950',
+            text: isBn ? 'স্মরণিকা জমা হচ্ছে...' : 'Uploading Submission...',
+          };
+        case 'submitted':
+          return {
+            cls: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+            text: isBn ? 'স্মরণিকা সফলভাবে জমা হয়েছে।' : 'Submission Successful.',
+          };
+        case 'failed_preserved':
+          return {
+            cls: 'bg-rose-50 border-rose-300 text-rose-900',
+            text: isBn
+              ? 'জমা ব্যর্থ হয়েছে — আপনার লেখা সংরক্ষিত আছে।'
+              : 'Submission Failed — Draft Preserved.',
+          };
+        default:
+          return {
+            cls: 'bg-white/70 border-[#c49c6c] text-[#69523f]',
+            text: isBn
+              ? 'অটো-সেভ চালু আছে (এই ডিভাইসে সংরক্ষিত হবে)'
+              : 'Local auto-save ready on this device',
+          };
+      }
+    })();
+
     return (
-      <div className="max-w-4xl mx-auto my-5 bg-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl p-5 sm:p-8 shadow-2xl text-[#352116]">
-        <div className="border-b border-[#c49c6c] pb-4 mb-6">
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#732824]">
-            {isBn ? 'রেজিস্ট্রেশন ছাড়াই উন্মুক্ত জমা' : 'OPEN CONTRIBUTION PORTAL'}
-          </span>
+      <div className="max-w-4xl mx-auto my-5 bg-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl p-5 sm:p-8 shadow-2xl text-[#352116] space-y-5">
+        <div className="border-b border-[#c49c6c] pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#732824]">
+              {requireRegisteredMobile
+                ? isBn
+                  ? 'নিবন্ধিত অংশগ্রহণকারী পোর্টাল'
+                  : 'VERIFIED REGISTRATION PORTAL'
+                : isBn
+                  ? 'রেজিস্ট্রেশন ছাড়াই উন্মুক্ত জমা'
+                  : 'OPEN CONTRIBUTION PORTAL'}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold ${
+                isOnline
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-rose-50 border-rose-300 text-rose-800'
+              }`}
+            >
+              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {isOnline ? (isBn ? 'অনলাইন' : 'Online') : isBn ? 'অফলাইন' : 'Offline'}
+            </span>
+          </div>
           <h2 className="text-xl sm:text-2xl font-black text-[#352116] mt-1">
             {isBn ? '৬৫ বছর পূর্তি স্মরণিকায় আপনার লেখা ও স্মৃতি জমা দিন' : 'Submit Your Souvenir Story, Poem, Photo or Audio'}
           </h2>
@@ -943,8 +1803,139 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
           </p>
         </div>
 
+        {/* Verified Registration Pill */}
+        {requireRegisteredMobile && verifiedMatch && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-emerald-950">
+              <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                <strong>{verifiedMatch.fullName}</strong> • {verifiedMatch.mobileNumber}
+                {verifiedMatch.sscBatch ? ` • ${verifiedMatch.sscBatch}` : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleChangeRegisteredMobile}
+              className="px-2.5 py-1 rounded-lg bg-white border border-emerald-400 text-emerald-900 font-bold hover:bg-emerald-100 cursor-pointer"
+            >
+              {isBn ? 'নম্বর পরিবর্তন করুন' : 'Change Number'}
+            </button>
+          </div>
+        )}
+
+        {/* Offline Banner */}
+        {!isOnline && (
+          <div className="p-3.5 rounded-xl bg-amber-100 border-2 border-amber-400 text-amber-950 text-xs sm:text-sm font-bold flex items-start gap-2">
+            <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <p>
+                {isBn
+                  ? 'ইন্টারনেট সংযোগ নেই। আপনার লেখা এই ডিভাইসে সংরক্ষিত হচ্ছে।'
+                  : 'No internet connection. Your writing is being saved on this device.'}
+              </p>
+              <p className="text-[11px] font-medium mt-0.5">
+                {isBn
+                  ? 'ইন্টারনেট ফিরে এলে আপনার লেখা স্বয়ংক্রিয়ভাবে জমা হবে না—অনলাইন হলে নিজে "স্মরণিকা জমা দিন" বাটনে ক্লিক করবেন।'
+                  : 'Your draft will NOT auto-upload when reconnected. Click Submit manually once back online.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Local Draft Recovery Banner */}
+        {pendingRecoveryDraft && (
+          <div className="p-4 sm:p-5 rounded-2xl bg-amber-100 border-2 border-amber-500 shadow-md space-y-3">
+            <div className="flex items-start gap-2.5">
+              <RotateCcw className="w-5 h-5 text-[#732824] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm sm:text-base font-black text-[#352116]">
+                  {isBn
+                    ? 'আপনার পূর্বের অসম্পূর্ণ স্মরণিকা পাওয়া গেছে।'
+                    : 'Your unfinished local Souvenir draft was found.'}
+                </h3>
+                <p className="text-xs text-[#69523f]">
+                  <strong>{isBn ? 'শিরোনাম:' : 'Title:'}</strong>{' '}
+                  {pendingRecoveryDraft.title?.trim() || (isBn ? '(শিরোনামহীন)' : '(Untitled draft)')}
+                  {' • '}
+                  <strong>{isBn ? 'সর্বশেষ সংরক্ষণ:' : 'Last saved:'}</strong>{' '}
+                  {formatDhakaDateTime(pendingRecoveryDraft.savedAt, language)}
+                </p>
+                {(pendingRecoveryDraft.authorPhoto ||
+                  pendingRecoveryDraft.supportingImages?.length > 0 ||
+                  pendingRecoveryDraft.audioItem ||
+                  pendingRecoveryDraft.docItem) && (
+                  <p className="text-[11px] font-semibold text-[#732824]">
+                    {isBn ? 'সংযুক্ত ফাইল রয়েছে: ' : 'Saved attachments: '}
+                    {[
+                      pendingRecoveryDraft.authorPhoto ? (isBn ? 'লেখকের ছবি' : 'Author Photo') : null,
+                      pendingRecoveryDraft.supportingImages?.length
+                        ? `${pendingRecoveryDraft.supportingImages.length} ${isBn ? 'টি ছবি' : 'image(s)'}`
+                        : null,
+                      pendingRecoveryDraft.audioItem ? (isBn ? 'অডিও' : 'Audio') : null,
+                      pendingRecoveryDraft.docItem ? pendingRecoveryDraft.docItem.fileName : null,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleContinueDraft}
+                className="px-3.5 py-2 rounded-xl bg-[#732824] hover:bg-[#5c1e1a] text-amber-50 text-xs font-black cursor-pointer"
+              >
+                {isBn ? 'পূর্বের খসড়া চালিয়ে যান' : 'Continue Previous Draft'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleStartNewOrDiscardDraft(
+                    'নতুন লেখা শুরু করলে পূর্বের অসম্পূর্ণ খসড়াটি মুছে যাবে। আপনি কি নিশ্চিত?',
+                    'Starting a new submission will clear the saved draft. Are you sure?'
+                  )
+                }
+                className="px-3.5 py-2 rounded-xl bg-white border border-[#956741] text-[#352116] text-xs font-bold hover:bg-amber-50 cursor-pointer"
+              >
+                {isBn ? 'নতুন জমা শুরু করুন' : 'Start New Submission'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleStartNewOrDiscardDraft(
+                    'আপনি কি এই অসম্পূর্ণ খসড়াটি স্থায়ীভাবে মুছে ফেলতে নিশ্চিত?',
+                    'Permanently discard this unfinished local draft?'
+                  )
+                }
+                className="px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-xs font-bold hover:bg-rose-100 cursor-pointer"
+              >
+                {isBn ? 'খসড়া বাতিল করুন' : 'Discard Draft'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Auto-Save Status Indicator */}
+        <div className={`px-3.5 py-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${draftStatusUi.cls}`}>
+          <div className="flex items-center gap-2 font-bold">
+            <Save className="w-3.5 h-3.5 shrink-0" />
+            <span>{draftStatusUi.text}</span>
+            {lastDraftSavedAt && (
+              <span className="font-normal opacity-85">
+                ({formatDhakaDateTime(lastDraftSavedAt, language)})
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] opacity-85">
+            {isBn
+              ? 'খসড়া শুধু এই ডিভাইস ও ব্রাউজারে সংরক্ষিত থাকে (ব্রাউজার ডেটা মুছলে বা প্রাইভেট মোডে মুছে যেতে পারে)।'
+              : 'Saved locally on this device/browser only until you click Submit.'}
+          </span>
+        </div>
+
         {submitErr && (
-          <div className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs sm:text-sm font-bold flex items-start gap-2">
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs sm:text-sm font-bold flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{submitErr}</span>
           </div>
@@ -954,14 +1945,22 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
           {/* Contributor Details */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <label className="block space-y-1 text-xs font-bold text-[#352116]">
-              <span>{isBn ? 'আপনার পূর্ণ নাম *' : 'Full Name *'}</span>
+              <span>
+                {isBn ? 'আপনার পূর্ণ নাম *' : 'Full Name *'}{' '}
+                {requireRegisteredMobile && verifiedMatch && (
+                  <span className="text-[10px] text-emerald-700">({isBn ? 'নিবন্ধন থেকে পূরণকৃত' : 'Auto-filled'})</span>
+                )}
+              </span>
               <input
                 type="text"
                 required
+                readOnly={Boolean(requireRegisteredMobile && verifiedMatch)}
                 value={contributorName}
                 onChange={(e) => setContributorName(e.target.value)}
                 placeholder={isBn ? 'যেমন: মো. সাদিকুল ইসলাম' : 'e.g. Md. Sadikul Islam'}
-                className="w-full px-3 py-2.5 rounded-xl border border-[#b89b77] bg-white text-sm font-medium"
+                className={`w-full px-3 py-2.5 rounded-xl border border-[#b89b77] text-sm font-medium ${
+                  requireRegisteredMobile && verifiedMatch ? 'bg-amber-50/70 text-[#352116] cursor-not-allowed' : 'bg-white'
+                }`}
               />
             </label>
 
@@ -969,8 +1968,11 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               <span>{isBn ? 'আপনার পরিচয় *' : 'Contributor Type *'}</span>
               <select
                 value={contributorType}
+                disabled={Boolean(requireRegisteredMobile && verifiedMatch)}
                 onChange={(e) => setContributorType(e.target.value as SouvenirContributorType)}
-                className="w-full px-3 py-2.5 rounded-xl border border-[#b89b77] bg-white text-sm font-medium"
+                className={`w-full px-3 py-2.5 rounded-xl border border-[#b89b77] text-sm font-medium ${
+                  requireRegisteredMobile && verifiedMatch ? 'bg-amber-50/70 text-[#352116] cursor-not-allowed' : 'bg-white'
+                }`}
               >
                 <option value="alumni">{isBn ? 'প্রাক্তন শিক্ষার্থী (Alumni)' : 'Alumni'}</option>
                 <option value="current_student">{isBn ? 'বর্তমান শিক্ষার্থী' : 'Current Student'}</option>
@@ -985,10 +1987,13 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               <span>{isBn ? 'SSC ব্যাচ / পাসের সন / শ্রেণি' : 'SSC Batch / Year / Class'}</span>
               <input
                 type="text"
+                readOnly={Boolean(requireRegisteredMobile && verifiedMatch)}
                 value={sscBatch}
                 onChange={(e) => setSscBatch(e.target.value)}
                 placeholder={isBn ? 'যেমন: SSC 2004 বা শ্রেণি ১০' : 'e.g. SSC 2004 or Class 10'}
-                className="w-full px-3 py-2.5 rounded-xl border border-[#b89b77] bg-white text-sm font-medium"
+                className={`w-full px-3 py-2.5 rounded-xl border border-[#b89b77] text-sm font-medium ${
+                  requireRegisteredMobile && verifiedMatch ? 'bg-amber-50/70 text-[#352116] cursor-not-allowed' : 'bg-white'
+                }`}
               />
             </label>
 
@@ -997,10 +2002,13 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               <input
                 type="tel"
                 required
+                readOnly={Boolean(requireRegisteredMobile && verifiedMatch)}
                 value={mobileNumber}
                 onChange={(e) => setMobileNumber(e.target.value)}
-                placeholder="01XXXXXXXXX"
-                className="w-full px-3 py-2.5 rounded-xl border border-[#b89b77] bg-white text-sm font-medium"
+                placeholder="01XXXXXXXXX বা ০১XXXXXXXXX"
+                className={`w-full px-3 py-2.5 rounded-xl border border-[#b89b77] text-sm font-medium ${
+                  requireRegisteredMobile && verifiedMatch ? 'bg-amber-50/70 text-[#352116] cursor-not-allowed' : 'bg-white'
+                }`}
               />
             </label>
 
@@ -1266,21 +2274,69 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               </span>
             </label>
 
-            {featureFlags.require_captcha_challenge && (
-              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-amber-200">
-                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span className="text-xs font-bold text-[#352116]">
-                  {isBn ? 'স্প্যাম সুরক্ষা যাচাই:' : 'Security check:'} <strong className="text-[#732824]">{captcha.question}</strong>
-                </span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  required
-                  value={captchaAnswer}
-                  onChange={(e) => setCaptchaAnswer(e.target.value)}
-                  placeholder={isBn ? 'উত্তর লিখুন' : 'Answer'}
-                  className="w-28 px-3 py-1.5 rounded-lg border border-[#b89b77] bg-white text-sm font-bold"
-                />
+            {featureFlags.require_captcha_challenge !== false && (
+              <div className="pt-2 border-t border-amber-200 space-y-2">
+                {captchaNotice && (
+                  <p className="text-xs font-bold text-amber-900 bg-amber-100 border border-amber-300 rounded-lg px-3 py-2">
+                    {captchaNotice}
+                  </p>
+                )}
+
+                {(captchaLoading || refreshingCaptcha) && !captcha?.token ? (
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#69523f]">
+                    <RefreshCw className="w-4 h-4 animate-spin text-[#732824]" />
+                    <span>{isBn ? 'নিরাপত্তা যাচাই প্রশ্ন লোড হচ্ছে...' : 'Loading verification challenge...'}</span>
+                  </div>
+                ) : captchaError || !captcha?.token ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-800 font-bold">
+                    <span>
+                      {isBn
+                        ? 'নিরাপত্তা যাচাই প্রশ্ন লোড করা যায়নি (আপনার লেখা ও খসড়া নিরাপদ আছে)।'
+                        : 'Could not load security challenge (your draft remains safe).'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={refreshingCaptcha}
+                      onClick={() => void triggerManualCaptchaRefresh()}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#732824] text-amber-50 font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingCaptcha ? 'animate-spin' : ''}`} />
+                      {isBn ? 'আবার চেষ্টা করুন' : 'Retry'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="text-xs font-bold text-[#352116]">
+                      {isBn ? 'স্প্যাম সুরক্ষা যাচাই:' : 'Security check:'}{' '}
+                      <strong className="text-[#732824] text-sm">{captcha.question}</strong>
+                    </span>
+                    <input
+                      ref={captchaInputRef}
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      value={captchaAnswer}
+                      onChange={(e) => setCaptchaAnswer(e.target.value)}
+                      placeholder={isBn ? 'উত্তর (১২ / 12)' : 'Answer'}
+                      className="w-32 px-3 py-1.5 rounded-lg border border-[#b89b77] bg-white text-sm font-bold"
+                    />
+                    <button
+                      type="button"
+                      disabled={refreshingCaptcha}
+                      onClick={() =>
+                        void triggerManualCaptchaRefresh(
+                          isBn ? 'নতুন প্রশ্ন দেওয়া হয়েছে — অনুগ্রহ করে নতুন উত্তর লিখুন।' : 'Question refreshed — enter the new answer.'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#b89b77] text-xs font-bold text-[#352116] hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+                      title={isBn ? 'নতুন প্রশ্ন নিন' : 'Refresh question'}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingCaptcha ? 'animate-spin' : ''}`} />
+                      <span>{isBn ? 'প্রশ্ন বদলান' : 'New Question'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1352,7 +2408,13 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
 
           <button
             type="submit"
-            disabled={submitBusy || mediaBusy !== null || recording}
+            disabled={
+              submitBusy ||
+              mediaBusy !== null ||
+              recording ||
+              !isOnline ||
+              (featureFlags.require_captcha_challenge !== false && (!captcha?.token || Boolean(captchaError) || captchaLoading))
+            }
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#732824] hover:bg-[#5c1e1a] text-amber-50 text-sm font-black shadow-lg disabled:opacity-50"
           >
             <Send className="w-4 h-4" />

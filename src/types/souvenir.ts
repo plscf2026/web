@@ -192,7 +192,26 @@ export interface SouvenirFeatureFlags {
   contributor_editing_enabled: boolean;
   show_sample_demo_when_empty: boolean;
   require_captcha_challenge: boolean;
+  require_registered_mobile: boolean;
   default_page_number: number;
+}
+
+export interface SouvenirVerificationChallenge {
+  question: string;
+  token: string;
+  issuedAtMs?: number;
+  expiresAtMs?: number;
+  ttlMs?: number;
+}
+
+export interface SouvenirEligibleRegistrationMatch {
+  registrationId: string;
+  fullName: string;
+  mobileNumber: string;
+  sscBatch: string;
+  email: string;
+  contributorType: SouvenirContributorType;
+  distinctHint?: string;
 }
 
 export interface SouvenirMediaPolicy {
@@ -393,6 +412,7 @@ export const DEFAULT_SOUVENIR_FEATURE_FLAGS: SouvenirFeatureFlags = {
   contributor_editing_enabled: true,
   show_sample_demo_when_empty: true,
   require_captcha_challenge: true,
+  require_registered_mobile: false,
   default_page_number: 2,
 };
 

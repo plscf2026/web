@@ -15,6 +15,12 @@ import {
   validateImageFile,
 } from './souvenirMedia';
 import { buildSubmissionsCsvBlob } from '../components/admin/souvenir/souvenirExport';
+import {
+  buildSouvenirDraftScopeKey,
+  hasMeaningfulDraftContent,
+  normalizeSouvenirBdMobile,
+  normalizeSouvenirDigits,
+} from './souvenirDraftStore';
 
 const ROOT = process.cwd();
 
@@ -222,4 +228,65 @@ test('10. Souvenir Staff Portal enforces strict Two-Stage isolation and zero loc
   assert.equal(staffPortalSrc.includes('approve_publish'), false, 'Staff Portal must NEVER render Super Admin approve_publish action');
   assert.ok(migSrc.includes("publication_status = CASE WHEN v_keep_live THEN 'published' ELSE 'waiting_for_publication' END"));
   assert.ok(migSrc.includes("IF p_action NOT IN ('save_edit','approve','reject','request_correction','add_note','start_review') THEN"));
+});
+
+test('11. Bangla digit normalization & Bangladesh mobile number formats handle all inputs consistently', () => {
+  assert.equal(normalizeSouvenirDigits('  ১২  '), '12');
+  assert.equal(normalizeSouvenirDigits('০৯৮৭৬৫৪৩২১'), '0987654321');
+
+  assert.equal(normalizeSouvenirBdMobile('01712345678'), '01712345678');
+  assert.equal(normalizeSouvenirBdMobile('+880 1712-345678'), '01712345678');
+  assert.equal(normalizeSouvenirBdMobile('০১৭১২৩৪৫৬৭৮'), '01712345678');
+  assert.equal(normalizeSouvenirBdMobile('+৮৮০১৭১২-৩৪৫৬৭৮'), '01712345678');
+  assert.equal(normalizeSouvenirBdMobile('008801712345678'), '01712345678');
+});
+
+test('12. IndexedDB local draft scopes isolate contributors and never retain verification/fallback artifacts', () => {
+  const publicScope = buildSouvenirDraftScopeKey(false);
+  const userAScope = buildSouvenirDraftScopeKey(true, '+8801712345678', 'REG-A');
+  const userBScope = buildSouvenirDraftScopeKey(true, '01712345678', 'REG-B');
+  const userCScope = buildSouvenirDraftScopeKey(true, '01812345678', 'REG-C');
+
+  assert.equal(publicScope, 'public:open');
+  assert.notEqual(userAScope, userBScope);
+  assert.notEqual(userAScope, userCScope);
+  assert.notEqual(publicScope, userAScope);
+
+  assert.equal(
+    hasMeaningfulDraftContent(
+      { contributorName: 'Auto User', mobileNumber: '01712345678', sscBatch: 'SSC 2004', title: '', contentPlain: '' },
+      true
+    ),
+    false,
+    'Auto-filled registration fields alone must not trigger unfinished draft recovery'
+  );
+  assert.equal(
+    hasMeaningfulDraftContent(
+      { contributorName: 'Auto User', mobileNumber: '01712345678', sscBatch: 'SSC 2004', title: 'My Memory', contentPlain: '' },
+      true
+    ),
+    true
+  );
+
+  const draftStoreSrc = fs.readFileSync(path.join(ROOT, 'src/utils/souvenirDraftStore.ts'), 'utf8');
+  assert.ok(draftStoreSrc.includes('plscf65_souvenir_local_drafts_v1'));
+  assert.equal(draftStoreSrc.includes('localStorage'), false, 'Media drafts must use IndexedDB, never localStorage');
+});
+
+test('13. Math verification removes fake 2+3 fallback, clears answers on rotation, and enforces backend eligibility', () => {
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
+  const serviceSrc = fs.readFileSync(path.join(ROOT, 'src/services/souvenirService.ts'), 'utf8');
+  const submitSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirSubmitAndTrack.tsx'), 'utf8');
+  const migSrc = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20270509030000_souvenir_access_control_autofill_idempotency.sql'),
+    'utf8'
+  );
+
+  assert.equal(pageSrc.includes('2 + 3 = ?'), false, 'SouvenirPage must never fall back to fake 2 + 3 = ?');
+  assert.equal(serviceSrc.includes('2 + 3 = ?'), false, 'SouvenirService must never return fake 2 + 3 = ?');
+  assert.ok(submitSrc.includes('prevCaptchaTokenRef.current = nextToken'), 'Captcha token rotation must clear old answer');
+  assert.ok(submitSrc.includes('onRefreshCaptchaOnly'), 'Failed captcha load must expose lightweight retry handler');
+  assert.ok(migSrc.includes('CAPTCHA_EXPIRED:'), 'Backend must distinguish expired vs incorrect challenges');
+  assert.ok(migSrc.includes('REGISTRATION_REQUIRED:'), 'Backend must enforce registered mobile mode strictly');
+  assert.ok(migSrc.includes('client_submission_id'), 'Backend must enforce client idempotency key for network retries');
 });
