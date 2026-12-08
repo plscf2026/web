@@ -8,15 +8,47 @@ import {
   SouvenirEdition,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
+  SouvenirNotificationItem,
   SouvenirPageModel,
   SouvenirPageTemplate,
+  SouvenirPermissionDef,
   SouvenirPublicationVersion,
   SouvenirRevision,
+  SouvenirRolePreset,
+  SouvenirStaffActivityItem,
+  SouvenirStaffClassification,
+  SouvenirStaffDashboardStats,
+  SouvenirStaffMember,
+  SouvenirStaffStatus,
   SouvenirStorageAudit,
   SouvenirSubmission,
+  SouvenirWaitingQueueItem,
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
   DEFAULT_SOUVENIR_MEDIA_POLICY,
 } from '../types/souvenir';
+
+async function invokeSouvenirEdge(action: string, payload: Record<string, any> = {}): Promise<any> {
+  const { data, error } = await supabase.functions.invoke('souvenir-api', {
+    body: { action, ...payload },
+  });
+  if (error) {
+    let msg = error.message || 'Souvenir service error';
+    try {
+      const ctx = (error as any).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const body = await ctx.json();
+        if (body?.error) msg = body.error;
+      }
+    } catch {
+      // ignore parse fallback
+    }
+    throw new Error(msg);
+  }
+  if (data && data.error) {
+    throw new Error(data.error);
+  }
+  return data;
+}
 
 export interface PublicSouvenirConfig {
   featureFlags: SouvenirFeatureFlags;
@@ -1209,5 +1241,353 @@ export const SouvenirService = {
       resource_type: 'souvenir_export',
       resource_id: path,
     });
+  },
+
+  // ── GLOBAL REALTIME SYNCHRONIZATION ────────────────────────────────────────
+  subscribeToSouvenirRealtime(channelName: string, onEvent: () => void): () => void {
+    const channel = supabase
+      .channel(`souvenir-sync-${channelName}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'souvenir_submissions' },
+        () => onEvent()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'souvenir_notifications' },
+        () => onEvent()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'souvenir_staff_permissions' },
+        () => onEvent()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'souvenir_staff' },
+        () => onEvent()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'souvenir_page_items' },
+        () => onEvent()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  },
+
+  // ── STAFF LOGIN, PROFILE & FIRST-LOGIN PASSWORD CHANGE ─────────────────────
+  async staffLogin(
+    loginId: string,
+    password: string
+  ): Promise<{ mustChangePassword: boolean }> {
+    const res = await invokeSouvenirEdge('staff_login', {
+      loginId: loginId.trim(),
+      password,
+    });
+    if (!res?.session?.access_token || !res?.session?.refresh_token) {
+      throw new Error('Could not establish staff authentication session.');
+    }
+    const { error: sessErr } = await supabase.auth.setSession({
+      access_token: res.session.access_token,
+      refresh_token: res.session.refresh_token,
+    });
+    if (sessErr) throw new Error(sessErr.message);
+    return { mustChangePassword: Boolean(res.mustChangePassword) };
+  },
+
+  async staffLogout(): Promise<void> {
+    await supabase.auth.signOut().catch(() => undefined);
+  },
+
+  async staffChangeOwnPassword(newPassword: string): Promise<void> {
+    await invokeSouvenirEdge('staff_change_own_password', { newPassword });
+  },
+
+  async staffGetMyProfile(): Promise<SouvenirStaffMember> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_staff_my_profile');
+    if (error) throw new Error(error.message);
+    return data as SouvenirStaffMember;
+  },
+
+  async staffGetDashboardStats(): Promise<SouvenirStaffDashboardStats> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_staff_dashboard_stats');
+    if (error) throw new Error(error.message);
+    return data as SouvenirStaffDashboardStats;
+  },
+
+  async staffListSubmissions(params: {
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    moderationStatus?: string;
+    categoryId?: string;
+    assignedOnly?: boolean;
+  }): Promise<{ total: number; items: SouvenirSubmission[] }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_staff_list_submissions', {
+      p_page: params.page || 1,
+      p_page_size: params.pageSize || 25,
+      p_search: params.search || null,
+      p_moderation_status: params.moderationStatus || null,
+      p_category_id: params.categoryId || null,
+      p_assigned_only: Boolean(params.assignedOnly),
+    });
+    if (error) throw new Error(error.message);
+    return { total: Number(data?.total || 0), items: data?.items || [] };
+  },
+
+  async staffGetSubmissionDetail(submissionId: string): Promise<SouvenirSubmission> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_staff_get_submission', {
+      p_submission_id: submissionId,
+    });
+    if (error) throw new Error(error.message);
+    const raw = data as SouvenirSubmission;
+    const atts = await Promise.all(
+      (raw.attachments || []).map(async (a) => {
+        let signedUrl: string | null = null;
+        let signedThumbnailUrl: string | null = null;
+        if (a.storagePath && a.bucketName) {
+          const { data: s } = await supabase.storage.from(a.bucketName).createSignedUrl(a.storagePath, 600);
+          signedUrl = s?.signedUrl || null;
+        }
+        if (a.thumbnailPath) {
+          const { data: t } = await supabase.storage.from('souvenir-thumbnails').createSignedUrl(a.thumbnailPath, 600);
+          signedThumbnailUrl = t?.signedUrl || null;
+        }
+        return { ...a, signedUrl, signedThumbnailUrl };
+      })
+    );
+    return { ...raw, attachments: atts };
+  },
+
+  async staffReviewAction(params: {
+    submissionId: string;
+    action: 'save_edit' | 'approve' | 'reject' | 'request_correction' | 'add_note' | 'start_review';
+    expectedVersion: number;
+    title?: string;
+    categoryId?: string;
+    contentHtml?: string;
+    contentPlain?: string;
+    reasonOrNote?: string;
+    newAttachments?: Array<Omit<SouvenirAttachment, 'id' | 'signedUrl' | 'signedThumbnailUrl'>>;
+  }): Promise<{ success: boolean; revisionNumber: number; versionStamp: number; keptLivePublished: boolean }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_staff_review_action', {
+      p_submission_id: params.submissionId,
+      p_action: params.action,
+      p_expected_version: params.expectedVersion,
+      p_title: params.title ?? null,
+      p_category_id: params.categoryId ?? null,
+      p_content_html: params.contentHtml ?? null,
+      p_content_plain: params.contentPlain ?? null,
+      p_reason_or_note: params.reasonOrNote || '',
+      p_new_attachments: params.newAttachments || [],
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+
+  async staffListOwnActivity(): Promise<SouvenirStaffActivityItem[]> {
+    const { data, error } = await supabase
+      .from('souvenir_staff_activity')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error) throw new Error(error.message);
+    return (data || []).map((r: any) => ({
+      id: r.id,
+      staffId: r.staff_id,
+      staffName: r.staff_name,
+      classification: r.classification,
+      designation: r.designation,
+      action: r.action,
+      submissionId: r.submission_id,
+      trackingId: r.tracking_id || '',
+      revisionId: r.revision_id,
+      previousState: r.previous_state,
+      newState: r.new_state,
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    }));
+  },
+
+  // ── SUPER ADMIN STAFF DIRECTORY, PERMISSIONS & WORKFLOW RPCs ────────────────
+  async adminListRolesAndPermissions(): Promise<{
+    roles: SouvenirRolePreset[];
+    permissions: SouvenirPermissionDef[];
+    rolePermissions: Array<{ roleId: string; permissionKey: string }>;
+    staffList: Array<{
+      id: string;
+      staffCode: string;
+      fullName: string;
+      classification: SouvenirStaffClassification;
+      designation: string;
+      roleId: string;
+      status: SouvenirStaffStatus;
+    }>;
+  }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_list_roles_and_permissions');
+    if (error) throw new Error(error.message);
+    return data;
+  },
+
+  async adminListStaffDirectory(params: {
+    search?: string;
+    classification?: string;
+    roleId?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  } = {}): Promise<{ total: number; items: SouvenirStaffMember[] }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_staff_directory', {
+      p_search: params.search || null,
+      p_classification: params.classification || null,
+      p_role_id: params.roleId || null,
+      p_status: params.status || null,
+      p_page: params.page || 1,
+      p_page_size: params.pageSize || 25,
+    });
+    if (error) throw new Error(error.message);
+    return { total: Number(data?.total || 0), items: data?.items || [] };
+  },
+
+  async adminCreateStaff(payload: {
+    fullName: string;
+    loginId: string;
+    email?: string;
+    mobileNumber?: string;
+    designation: string;
+    classification: SouvenirStaffClassification;
+    initialPassword: string;
+    roleId: string;
+    permissions?: string[];
+    status?: SouvenirStaffStatus;
+    expiresAt?: string | null;
+  }): Promise<{ staff: any }> {
+    return await invokeSouvenirEdge('admin_create_staff', payload);
+  },
+
+  async adminUpdateStaff(payload: {
+    staffId: string;
+    fullName: string;
+    email?: string;
+    mobileNumber?: string;
+    designation: string;
+    classification: SouvenirStaffClassification;
+    expiresAt?: string | null;
+  }): Promise<void> {
+    await invokeSouvenirEdge('admin_update_staff', payload);
+  },
+
+  async adminResetStaffPassword(staffId: string, newPassword: string): Promise<void> {
+    await invokeSouvenirEdge('admin_reset_staff_password', { staffId, newPassword });
+  },
+
+  async adminSetStaffStatus(staffId: string, status: SouvenirStaffStatus): Promise<void> {
+    await invokeSouvenirEdge('admin_set_staff_status', { staffId, status });
+  },
+
+  async adminRevokeStaffSessions(staffId: string): Promise<void> {
+    await invokeSouvenirEdge('admin_revoke_staff_sessions', { staffId });
+  },
+
+  async adminUpdateStaffPermissions(params: {
+    staffId: string;
+    roleId: string;
+    permissionKeys: string[];
+    adminName: string;
+  }): Promise<void> {
+    const { error } = await supabase.rpc('rpc_souvenir_admin_update_staff_permissions', {
+      p_staff_id: params.staffId,
+      p_role_id: params.roleId,
+      p_permission_keys: params.permissionKeys,
+      p_admin_name: params.adminName,
+    });
+    if (error) throw new Error(error.message);
+  },
+
+  async adminListWaitingQueue(page = 1, pageSize = 50): Promise<{ total: number; items: SouvenirWaitingQueueItem[] }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_waiting_queue', {
+      p_page: page,
+      p_page_size: pageSize,
+    });
+    if (error) throw new Error(error.message);
+    return { total: Number(data?.total || 0), items: data?.items || [] };
+  },
+
+  async adminBulkPublishWaiting(submissionIds: string[], pageId: string | null, adminName: string): Promise<number> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_bulk_publish_waiting', {
+      p_submission_ids: submissionIds,
+      p_page_id: pageId,
+      p_admin_name: adminName,
+    });
+    if (error) throw new Error(error.message);
+    return Number(data?.publishedCount || 0);
+  },
+
+  async adminAssignStaff(params: {
+    staffId: string;
+    submissionIds?: string[];
+    categoryId?: string | null;
+    deadline?: string | null;
+    notes?: string;
+    adminName: string;
+  }): Promise<number> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_assign_staff', {
+      p_staff_id: params.staffId,
+      p_submission_ids: params.submissionIds || null,
+      p_category_id: params.categoryId || null,
+      p_deadline: params.deadline || null,
+      p_notes: params.notes || '',
+      p_admin_name: params.adminName,
+    });
+    if (error) throw new Error(error.message);
+    return Number(data?.assignedCount || 0);
+  },
+
+  async adminListStaffActivity(params: {
+    staffId?: string | null;
+    classification?: string | null;
+    action?: string | null;
+    search?: string | null;
+    page?: number;
+    pageSize?: number;
+  } = {}): Promise<{ total: number; items: SouvenirStaffActivityItem[] }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_admin_staff_activity', {
+      p_staff_id: params.staffId || null,
+      p_classification: params.classification || null,
+      p_action: params.action || null,
+      p_search: params.search || null,
+      p_date_from: null,
+      p_date_to: null,
+      p_page: params.page || 1,
+      p_page_size: params.pageSize || 40,
+    });
+    if (error) throw new Error(error.message);
+    return { total: Number(data?.total || 0), items: data?.items || [] };
+  },
+
+  async adminPermanentDeleteSubmission(submissionId: string, reason: string, adminName: string): Promise<void> {
+    const { error } = await supabase.rpc('rpc_souvenir_admin_permanent_delete', {
+      p_submission_id: submissionId,
+      p_reason: reason,
+      p_admin_name: adminName,
+    });
+    if (error) throw new Error(error.message);
+  },
+
+  async listNotifications(limit = 40): Promise<{ unreadCount: number; items: SouvenirNotificationItem[] }> {
+    const { data, error } = await supabase.rpc('rpc_souvenir_list_notifications', { p_limit: limit });
+    if (error) throw new Error(error.message);
+    return { unreadCount: Number(data?.unreadCount || 0), items: data?.items || [] };
+  },
+
+  async markNotificationsRead(notificationId?: string | null): Promise<void> {
+    const { error } = await supabase.rpc('rpc_souvenir_mark_notifications_read', {
+      p_notification_id: notificationId || null,
+    });
+    if (error) throw new Error(error.message);
   },
 };

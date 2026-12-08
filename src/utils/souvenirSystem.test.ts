@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { PORTAL_ROLE_CONFIGS } from '../types';
+import { resolveRouteFromLocation } from './navigation';
 import {
   extractPlainTextFromHtml,
   formatBytes,
@@ -183,4 +184,42 @@ test('8. Submission Upload shows percentage progress overlay and Thank You celeb
   assert.ok(submitSrc.includes('souvenir-thankyou-card'), 'Completion receipt must render animated Thank You card');
   assert.ok(cssSrc.includes('@keyframes souvenirThankYouPop'), 'Souvenir CSS must define Thank You entrance animation');
   assert.ok(cssSrc.includes('@keyframes souvenirConfettiFloat'), 'Souvenir CSS must define confetti sparkle animation');
+});
+
+test('9. Souvenir Staff Child Routes (/souvenir/staff-login & /souvenir/staff) resolve safely without affecting existing routes', () => {
+  const prevWin = (globalThis as any).window;
+  const mockLocation = (pathname: string, search = '') => {
+    (globalThis as any).window = {
+      location: { pathname, search, hash: '' },
+    };
+    (globalThis as any).sessionStorage = {
+      getItem: () => null,
+      setItem: () => undefined,
+    };
+  };
+
+  try {
+    mockLocation('/souvenir');
+    assert.deepEqual(resolveRouteFromLocation(), { view: 'souvenir', tab: undefined });
+
+    mockLocation('/souvenir/staff-login');
+    assert.deepEqual(resolveRouteFromLocation(), { view: 'souvenir', tab: 'staff-login' });
+
+    mockLocation('/souvenir/staff');
+    assert.deepEqual(resolveRouteFromLocation(), { view: 'souvenir', tab: 'staff' });
+  } finally {
+    (globalThis as any).window = prevWin;
+  }
+});
+
+test('10. Souvenir Staff Portal enforces strict Two-Stage isolation and zero localStorage persistence', () => {
+  const staffPortalSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirStaffPortal.tsx'), 'utf8');
+  const staffLoginSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirStaffLogin.tsx'), 'utf8');
+  const migSrc = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270509000000_souvenir_staff_and_workflow.sql'), 'utf8');
+
+  assert.equal(staffPortalSrc.includes('localStorage'), false, 'Staff Portal must NOT use localStorage');
+  assert.equal(staffLoginSrc.includes('localStorage'), false, 'Staff Login must NOT use localStorage');
+  assert.equal(staffPortalSrc.includes('approve_publish'), false, 'Staff Portal must NEVER render Super Admin approve_publish action');
+  assert.ok(migSrc.includes("publication_status = CASE WHEN v_keep_live THEN 'published' ELSE 'waiting_for_publication' END"));
+  assert.ok(migSrc.includes("IF p_action NOT IN ('save_edit','approve','reject','request_correction','add_note','start_review') THEN"));
 });

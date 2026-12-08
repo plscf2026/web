@@ -232,6 +232,14 @@ export function resolveRouteFromLocation(): ResolvedRoute {
       };
     }
 
+    // Nested souvenir routes: /souvenir, /souvenir/staff-login, /souvenir/staff
+    if (primarySegment === 'souvenir' || primarySegment === 'souvenir-book') {
+      return {
+        view: 'souvenir',
+        tab: subSegment ? subSegment.toLowerCase() : searchParams.get('tab') || undefined,
+      };
+    }
+
     // Nested portal route: /portal/:tab
     if (primarySegment === 'portal') {
       return {

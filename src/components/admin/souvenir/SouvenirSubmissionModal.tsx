@@ -199,12 +199,22 @@ export const SouvenirSubmissionModal: React.FC<SouvenirSubmissionModalProps> = (
       | 'soft_delete'
   ) => {
     if (!sub) return;
-    if ((action === 'reject' || action === 'request_correction') && !reasonText.trim()) {
+    if ((action === 'reject' || action === 'request_correction' || action === 'soft_delete') && !reasonText.trim()) {
       setErrorMsg(
         isBn
-          ? 'অনুগ্রহ করে নিচের বক্সে কারণ বা সংশোধনের নির্দেশনা লিখুন।'
-          : 'Please enter a brief reason or correction note below first.'
+          ? 'অনুগ্রহ করে নিচের বক্সে বাতিল, সংশোধন বা ডিলিটের বাধ্যতামূলক কারণ লিখুন।'
+          : 'Please enter a mandatory reason below for Reject, Correction, or Deletion.'
       );
+      return;
+    }
+    if (
+      action === 'soft_delete' &&
+      !window.confirm(
+        isBn
+          ? `"${sub.title}" রিসাইকেল বিনে পাঠাতে নিশ্চিত? কারণ: ${reasonText.trim()}`
+          : `Move "${sub.title}" to Recycle Bin? Reason: ${reasonText.trim()}`
+      )
+    ) {
       return;
     }
 

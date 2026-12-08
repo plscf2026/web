@@ -8,12 +8,18 @@ export type SouvenirContributorType =
 
 export type SouvenirModerationStatus =
   | 'pending'
+  | 'under_review'
   | 'approved'
   | 'rejected'
   | 'correction_requested'
   | 'archived';
 
-export type SouvenirPublicationStatus = 'unpublished' | 'draft' | 'published';
+export type SouvenirPublicationStatus =
+  | 'unpublished'
+  | 'waiting_for_publication'
+  | 'draft'
+  | 'published'
+  | 'withdrawn';
 
 export type SouvenirAttachmentRole =
   | 'author_photo'
@@ -118,6 +124,14 @@ export interface SouvenirSubmission {
   adminNotes?: string;
   rejectionReason?: string;
   correctionMessage?: string;
+  editorialNotes?: string;
+  approvedByStaffId?: string | null;
+  approvedByStaffName?: string;
+  lastEditedByName?: string;
+  assignedToStaffId?: string | null;
+  reviewDeadline?: string | null;
+  versionStamp?: number;
+  deletedReason?: string;
   reviewedByName?: string | null;
   approvedAt?: string | null;
   publishedAt?: string | null;
@@ -201,7 +215,9 @@ export interface SouvenirDashboardStats {
   totalSubmissions: number;
   newSubmissions: number;
   pendingSubmissions: number;
+  underReviewSubmissions?: number;
   approvedSubmissions: number;
+  waitingForPublication?: number;
   publishedSubmissions: number;
   rejectedSubmissions: number;
   correctionRequested: number;
@@ -209,6 +225,10 @@ export interface SouvenirDashboardStats {
   deletedSubmissions: number;
   todaySubmissions: number;
   unassignedSubmissions: number;
+  activeTeacherStaff?: number;
+  activeStudentStaff?: number;
+  totalStaffAccounts?: number;
+  unreadNotifications?: number;
   totalPages: number;
   totalFiles: number;
   originalBytes: number;
@@ -216,6 +236,119 @@ export interface SouvenirDashboardStats {
   savedBytes: number;
   failedAttachments: number;
   failedJobs: number;
+}
+
+export type SouvenirStaffClassification = 'teacher' | 'student';
+export type SouvenirStaffStatus = 'active' | 'inactive' | 'suspended';
+
+export interface SouvenirRolePreset {
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  descriptionBn: string;
+  descriptionEn: string;
+  classification: 'teacher' | 'student' | 'both';
+  sortOrder: number;
+}
+
+export interface SouvenirPermissionDef {
+  key: string;
+  labelBn: string;
+  labelEn: string;
+  descriptionBn: string;
+  descriptionEn: string;
+  sortOrder: number;
+}
+
+export interface SouvenirStaffMember {
+  id: string;
+  staffCode: string;
+  authUserId?: string;
+  fullName: string;
+  loginId: string;
+  displayEmail: string;
+  mobileNumber: string;
+  designation: string;
+  classification: SouvenirStaffClassification;
+  roleId: string;
+  roleTitleBn: string;
+  roleTitleEn: string;
+  status: SouvenirStaffStatus;
+  mustChangePassword: boolean;
+  expiresAt?: string | null;
+  lastLoginAt?: string | null;
+  lastActivityAt?: string | null;
+  createdAt: string;
+  permissions: string[];
+  reviewedCount?: number;
+  editedCount?: number;
+  approvedCount?: number;
+  rejectedCount?: number;
+}
+
+export interface SouvenirStaffDashboardStats {
+  totalAccessible: number;
+  pendingReview: number;
+  approvedWaitingCount: number;
+  rejectedCount: number;
+  correctionRequested: number;
+  todaySubmissions: number;
+  assignedToMe: number;
+  reviewedByMe: number;
+  approvedByMe: number;
+  rejectedByMe: number;
+  unreadNotifications: number;
+}
+
+export interface SouvenirStaffActivityItem {
+  id: string;
+  staffId?: string | null;
+  staffName: string;
+  classification: string;
+  designation: string;
+  action: string;
+  submissionId?: string | null;
+  trackingId: string;
+  revisionId?: string | null;
+  previousState?: Record<string, any> | null;
+  newState?: Record<string, any> | null;
+  notes: string;
+  createdAt: string;
+}
+
+export interface SouvenirNotificationItem {
+  id: string;
+  eventType: string;
+  titleBn: string;
+  titleEn: string;
+  messageBn: string;
+  messageEn: string;
+  submissionId?: string | null;
+  trackingId: string;
+  isRead: boolean;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface SouvenirWaitingQueueItem {
+  id: string;
+  trackingId: string;
+  contributorName: string;
+  contributorType: SouvenirContributorType;
+  sscBatch: string;
+  title: string;
+  categoryId: string;
+  moderationStatus: SouvenirModerationStatus;
+  publicationStatus: SouvenirPublicationStatus;
+  approvedByStaffId?: string | null;
+  approvedByStaffName: string;
+  approvedAt?: string | null;
+  lastEditedByName: string;
+  assignedPageId?: string | null;
+  displayPosition: number;
+  currentRevisionNumber: number;
+  publishedRevisionNumber?: number | null;
+  createdAt: string;
 }
 
 export interface SouvenirAuditLog {

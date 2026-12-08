@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { BookOpen, PenSquare, SearchCheck } from 'lucide-react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
+import { BookOpen, PenSquare, SearchCheck, ShieldCheck } from 'lucide-react';
 import { Language } from '../types';
 import {
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
@@ -17,6 +17,21 @@ import {
 import { SouvenirSubmitAndTrack } from './souvenir/SouvenirSubmitAndTrack';
 import './souvenir/souvenirBook.css';
 
+const SouvenirStaffLogin = React.lazy(() =>
+  import('./souvenir/SouvenirStaffLogin').then((m) => ({ default: m.SouvenirStaffLogin }))
+);
+const SouvenirStaffPortal = React.lazy(() =>
+  import('./souvenir/SouvenirStaffPortal').then((m) => ({ default: m.SouvenirStaffPortal }))
+);
+
+function detectSouvenirSubRoute(): 'public' | 'staff-login' | 'staff' {
+  if (typeof window === 'undefined') return 'public';
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (path.endsWith('/souvenir/staff-login')) return 'staff-login';
+  if (path.endsWith('/souvenir/staff')) return 'staff';
+  return 'public';
+}
+
 interface SouvenirPageProps {
   language: Language;
 }
@@ -27,7 +42,32 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
   const controllerRef = useRef<SouvenirBookController | null>(null);
   const initialLangRef = useRef<Language>(language);
 
+  const [subRoute, setSubRoute] = useState<'public' | 'staff-login' | 'staff'>(() =>
+    detectSouvenirSubRoute()
+  );
   const [activeSection, setActiveSection] = useState<'read' | 'submit' | 'track'>('read');
+
+  const navigateSouvenirSubRoute = (target: 'public' | 'staff-login' | 'staff') => {
+    setSubRoute(target);
+    if (typeof window !== 'undefined') {
+      const nextPath =
+        target === 'staff-login'
+          ? '/souvenir/staff-login'
+          : target === 'staff'
+            ? '/souvenir/staff'
+            : '/souvenir';
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({ view: 'souvenir', subRoute: target }, '', nextPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  useEffect(() => {
+    const onPop = () => setSubRoute(detectSouvenirSubRoute());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
   const [featureFlags, setFeatureFlags] = useState<SouvenirFeatureFlags>(DEFAULT_SOUVENIR_FEATURE_FLAGS);
   const [mediaPolicy, setMediaPolicy] = useState<SouvenirMediaPolicy>(DEFAULT_SOUVENIR_MEDIA_POLICY);
   const [categories, setCategories] = useState<SouvenirCategory[]>([]);
@@ -71,7 +111,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
 
   useEffect(() => {
     const shell = shellRef.current;
-    if (!shell) return;
+    if (!shell || subRoute !== 'public') return;
 
     // Preload Turn.js silently in the background so opening the book feels instant
     void ensureTurnJs().catch(() => undefined);
@@ -87,11 +127,49 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
       controller.destroy();
       controllerRef.current = null;
     };
-  }, []);
+  }, [subRoute]);
+
+  useEffect(() => {
+    if (subRoute !== 'public') {
+      void SouvenirService.getPublicConfig()
+        .then((cfg) => {
+          setCategories(cfg.categories);
+          setMediaPolicy(cfg.mediaPolicy);
+          setFeatureFlags(cfg.featureFlags);
+        })
+        .catch(() => undefined);
+    }
+  }, [subRoute]);
 
   useEffect(() => {
     controllerRef.current?.setLanguage(language);
   }, [language]);
+
+  if (subRoute === 'staff-login') {
+    return (
+      <Suspense fallback={<div className="p-12 text-center text-sm font-bold">Loading Staff Login...</div>}>
+        <SouvenirStaffLogin
+          language={language === 'bn' ? 'bn' : 'en'}
+          onLoginSuccess={() => navigateSouvenirSubRoute('staff')}
+          onBackToSouvenir={() => navigateSouvenirSubRoute('public')}
+        />
+      </Suspense>
+    );
+  }
+
+  if (subRoute === 'staff') {
+    return (
+      <Suspense fallback={<div className="p-12 text-center text-sm font-bold">Loading Editorial Workspace...</div>}>
+        <SouvenirStaffPortal
+          language={language === 'bn' ? 'bn' : 'en'}
+          categories={categories}
+          mediaPolicy={mediaPolicy}
+          onRequireLogin={() => navigateSouvenirSubRoute('staff-login')}
+          onBackToSouvenir={() => navigateSouvenirSubRoute('public')}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <div
@@ -142,6 +220,15 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             >
               <SearchCheck className="w-4 h-4" />
               <span>{isBn ? 'অবস্থা দেখুন ও সম্পাদনা' : 'Track & Edit'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateSouvenirSubRoute('staff-login')}
+              className="souvenir-section-pill"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{isBn ? 'কর্মী লগইন' : 'Staff Login'}</span>
             </button>
           </nav>
         </div>
