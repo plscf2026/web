@@ -2385,7 +2385,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               !isOnline ||
               (featureFlags.require_captcha_challenge !== false && (!captcha?.token || Boolean(captchaError) || captchaLoading))
             }
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#732824] hover:bg-[#5c1e1a] text-amber-50 text-sm font-black shadow-lg disabled:opacity-50"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#732824] hover:bg-[#5c1e1a] text-white text-sm font-black shadow-lg disabled:opacity-50"
           >
             <Send className="w-4 h-4" />
             {submitBusy
