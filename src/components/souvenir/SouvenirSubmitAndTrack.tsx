@@ -13,7 +13,6 @@ import {
   Search,
   Send,
   ShieldCheck,
-  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -932,7 +931,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       <div className="max-w-4xl mx-auto my-5 bg-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl p-5 sm:p-8 shadow-2xl text-[#352116]">
         <div className="border-b border-[#c49c6c] pb-4 mb-6">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#732824]">
-            <Sparkles className="w-3.5 h-3.5" />
             {isBn ? 'রেজিস্ট্রেশন ছাড়াই উন্মুক্ত জমা' : 'OPEN CONTRIBUTION PORTAL'}
           </span>
           <h2 className="text-xl sm:text-2xl font-black text-[#352116] mt-1">
