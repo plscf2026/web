@@ -114,8 +114,8 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
       setFeatureFlags(cfg.featureFlags);
       setMediaPolicy(cfg.mediaPolicy);
       setCategories(cfg.categories);
-      if (catalog.bookConfig) {
-        setBookConfig(catalog.bookConfig);
+      if (catalog.bookConfig || cfg.bookConfig) {
+        setBookConfig(catalog.bookConfig || cfg.bookConfig || null);
       }
       if (reqId === captchaSeqRef.current) {
         if (cfg.captcha?.token) {
@@ -229,19 +229,37 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     );
   }
 
+  const desktopArtUrl = bookConfig?.desktopArtworkUrl || '/assets/souvenir/cover/desktop-bg.webp';
+  const mobileArtUrl = bookConfig?.mobileArtworkUrl || '/assets/souvenir/cover/mobile-bg.webp';
+  const schoolLogoUrl = bookConfig?.schoolLogoUrl || '/assets/school_logo.png';
+  const customCampusUrl =
+    bookConfig?.schoolPhotoUrl && bookConfig.schoolPhotoUrl !== '/assets/homepage/hero_panorama.jpg'
+      ? bookConfig.schoolPhotoUrl
+      : null;
+
   return (
     <div
       ref={shellRef}
       className="souvenir-book-shell"
       data-book-lang={language}
+      style={
+        {
+          '--cover-desktop-art': `url("${desktopArtUrl}")`,
+          '--cover-mobile-art': `url("${mobileArtUrl}")`,
+        } as React.CSSProperties
+      }
     >
-      {/* Top 3-Section Souvenir Portal Bar */}
+      {/* Top Luxury Navy & Gold Souvenir Portal Navigation */}
       <div className="souvenir-portal-nav">
         <div className="souvenir-portal-nav-inner">
           <div className="souvenir-portal-brand">
+            <span className="souvenir-portal-laurel" aria-hidden="true">❧</span>
             <span className="souvenir-portal-badge">
-              {isBn ? '৬৫ বছর পূর্তি স্মরণিকা' : '65 Years Souvenir'}
+              {isBn
+                ? bookConfig?.anniversaryTitleBn || '৬৫ বছর পূর্তি স্মরণিকা'
+                : bookConfig?.anniversaryTitleEn || '65 Years Souvenir'}
             </span>
+            <span className="souvenir-portal-laurel" aria-hidden="true">❧</span>
             {publishedCount > 0 && (
               <span className="souvenir-portal-live-count">
                 {isBn ? `${publishedCount}টি প্রকাশিত লেখা` : `${publishedCount} published`}
@@ -267,7 +285,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
               className="souvenir-section-pill"
             >
               <BookOpen className="w-4 h-4" />
-              <span>{isBn ? 'প্রকাশিত স্মরণিকা পড়ুন' : 'Read Souvenir'}</span>
+              <span>{isBn ? 'স্মরণিকা পড়ুন' : 'Read Souvenir'}</span>
             </button>
 
             <button
@@ -277,7 +295,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
               className="souvenir-section-pill"
             >
               <SearchCheck className="w-4 h-4" />
-              <span>{isBn ? 'অবস্থা দেখুন ও সম্পাদনা' : 'Track & Edit'}</span>
+              <span>{isBn ? 'অবস্থা ও সম্পাদনা' : 'Track & Edit'}</span>
             </button>
 
             <button
@@ -288,6 +306,20 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
               <ShieldCheck className="w-4 h-4" />
               <span>{isBn ? 'কর্মী লগইন' : 'Staff Login'}</span>
             </button>
+
+            <div
+              className="language cover-language nav-language"
+              role="group"
+              data-label="language"
+              aria-label="Book language"
+            >
+              <button type="button" data-language="bn" aria-pressed={language === 'bn'}>
+                বাংলা
+              </button>
+              <button type="button" data-language="en" aria-pressed={language === 'en'}>
+                EN
+              </button>
+            </div>
           </nav>
         </div>
       </div>
@@ -344,119 +376,151 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
           <div className="souvenir-stage-wrap" hidden={activeSection !== 'read'}>
         <section
           data-sb-id="cover"
-          className="cover"
+          className="cover cover-heritage-stage"
           aria-labelledby="souvenir-cover-title"
         >
-          <div className="cover-board" aria-hidden="true" />
-          <div className="cover-frame" aria-hidden="true" />
-          <div className="spine" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-            <i />
-          </div>
-          <div className="hinges" aria-hidden="true">
-            <i />
-            <i />
-          </div>
-          <div className="corner-guards" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
+          {/* Layer 1 & 2: Responsive Textured Parchment + Watercolor Campus Board */}
+          <div className="cover-board cover-art-board" aria-hidden="true">
+            <div className="cover-art-canvas" />
+            {customCampusUrl && (
+              <div className="cover-custom-campus">
+                <img src={customCampusUrl} alt="" />
+              </div>
+            )}
           </div>
 
-          <div className="cover-content">
-            <div
-              className="language cover-language"
-              role="group"
-              data-label="language"
-              aria-label="Book language"
-            >
-              <button type="button" data-language="bn" aria-pressed={language === 'bn'}>
-                বাংলা
-              </button>
-              <button type="button" data-language="en" aria-pressed={language === 'en'}>
-                English
-              </button>
+          {/* Layer 4: Realistic 3D Navy Leather Book Spine (Always visible Desktop & Mobile) */}
+          <div className="spine navy-leather-spine" aria-hidden="true">
+            <div className="spine-grain" />
+            <div className="spine-stitching" />
+            <div className="spine-bands">
+              <div className="spine-ornament">❖</div>
+              <i className="spine-band" />
+              <div className="spine-ornament">❦</div>
+              <i className="spine-band" />
+              <div className="spine-ornament">❖</div>
+              <i className="spine-band" />
+              <div className="spine-ornament">❦</div>
+              <i className="spine-band" />
+              <div className="spine-ornament">❖</div>
+              <i className="spine-band" />
+              <div className="spine-ornament">❦</div>
+            </div>
+          </div>
+
+          {/* Layer 5–7: Mobile Corner Crest + Original Logo + Live HTML Title & Actions */}
+          <div className="cover-content cover-layered-content">
+            {/* Mobile-only top-left curved navy corner ribbon crest */}
+            <div className="cover-mobile-corner-crest" aria-hidden="true">
+              <span className="corner-65">65</span>
+              <span className="corner-sub">Years Souvenir</span>
+              <span className="corner-est">{bookConfig?.anniversaryEstEn || 'ESTD. 1962'}</span>
             </div>
 
-            <div className="cover-ornament" aria-hidden="true">
-              <span />❦<span />
-            </div>
-            <p className="cover-heritage-badge">
-              {bookConfig?.emblemBadgeText || '65 YEARS OF HERITAGE • EST. 1962'}
-            </p>
-            <h1 id="souvenir-cover-title" data-t={bookConfig ? undefined : 'title'}>
-              {bookConfig
-                ? isBn
-                  ? bookConfig.coverTitleBn
-                  : bookConfig.coverTitleEn
-                : 'স্মরণিকা গ্রন্থ'}
-            </h1>
-            <p className="cover-subtitle" data-t={bookConfig ? undefined : 'subtitle'}>
-              {bookConfig
-                ? isBn
-                  ? bookConfig.coverSubtitleBn
-                  : bookConfig.coverSubtitleEn
-                : 'The Grand Souvenir Book'}
-            </p>
-            <p className="cover-motto">
-              {bookConfig
-                ? isBn
-                  ? bookConfig.mottoBn
-                  : bookConfig.mottoEn
-                : isBn
-                  ? 'ঐতিহ্যের সোপানে প্রাণের মিলন'
-                  : 'Vintage Soul. Modern Expression.'}
-            </p>
-            <div className="wax-seal cover-seal" aria-hidden="true">
+            {/* Layer 5: Original Unaltered Official School Logo */}
+            <div className="cover-official-logo-wrap">
               <img
-                src="/apple-touch-icon.png"
-                alt=""
-                className="cover-crest-img"
-                onError={(ev) => {
-                  (ev.currentTarget as HTMLImageElement).style.display = 'none';
-                }}
+                src={schoolLogoUrl}
+                alt="Police Lines School & College, Faridpur — Official Seal"
+                className="cover-official-logo"
               />
             </div>
-            <p
-              data-sb-id="cover-entry-count"
-              className="cover-count"
-              aria-live="polite"
-            />
-            <div className="cover-actions">
+
+            {/* Desktop Anniversary Laurel Block */}
+            <div className="cover-desktop-anniversary">
+              <div className="anniversary-row">
+                <span className="laurel-wing" aria-hidden="true">🌿</span>
+                <div className="anniversary-text-col">
+                  <span className="anniversary-years-headline">
+                    {isBn ? '৬৫ বছর' : '65 Years'}
+                  </span>
+                  <span className="anniversary-years-sub">
+                    — ({bookConfig?.reunionYear || '1962 — 2027'}) —
+                  </span>
+                </div>
+                <span className="laurel-wing flipped" aria-hidden="true">🌿</span>
+              </div>
+            </div>
+
+            {/* Layer 6: Split Serif + Calligraphy Main Title & Ribbon */}
+            <div className="cover-title-stack">
+              <h1 id="souvenir-cover-title" className="cover-split-heading">
+                <span className="title-line-top">
+                  {bookConfig?.coverTitleEn && bookConfig.coverTitleEn !== 'The Grand Souvenir Book'
+                    ? bookConfig.coverTitleEn
+                    : 'The Grand'}
+                </span>
+                {(!bookConfig?.coverTitleEn || bookConfig.coverTitleEn === 'The Grand Souvenir Book') && (
+                  <span className="title-line-script">Souvenir Book</span>
+                )}
+              </h1>
+
+              <div className="cover-ribbon-wrap">
+                <span className="cover-ribbon-banner">
+                  <span aria-hidden="true" className="ribbon-arrow">→</span>
+                  <span>{bookConfig?.coverTitleBn || 'স্মরণিকা গ্রন্থ'}</span>
+                  <span aria-hidden="true" className="ribbon-arrow">←</span>
+                </span>
+                <span className="cover-ribbon-quill" aria-hidden="true">✒</span>
+              </div>
+              <p className="cover-institution-line">
+                {isBn
+                  ? bookConfig?.coverSubtitleBn || 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর • ১৯৬২–২০২৭'
+                  : bookConfig?.coverSubtitleEn || 'Police Lines School & College, Faridpur'}
+              </p>
+            </div>
+
+            {/* Clear architectural viewport spacing over campus watercolor & Shaheed Minar */}
+            <div className="cover-courtyard-window" aria-hidden="true" />
+
+            {/* Layer 7: Live Memory Counter + Functional Gold & Ivory Action Pills */}
+            <div className="cover-lower-interactive">
+              <div className="cover-counter-divider">
+                <span className="counter-rule" aria-hidden="true" />
+                <div className="counter-core">
+                  <BookOpen className="w-4 h-4 counter-book-icon" aria-hidden="true" />
+                  <p
+                    data-sb-id="cover-entry-count"
+                    className="cover-count"
+                    aria-live="polite"
+                  />
+                </div>
+                <span className="counter-rule" aria-hidden="true" />
+              </div>
+
+              <div className="cover-actions">
+                <button
+                  type="button"
+                  className="button cover-primary cover-gold-pill"
+                  data-open="reader"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  <span data-t="open">{isBn ? 'বই খুলুন' : 'Open the Book'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="button cover-secondary cover-ivory-pill"
+                  data-open="writer"
+                >
+                  <PenSquare className="w-4 h-4" />
+                  <span data-t="write">{isBn ? 'স্মৃতি লিখুন' : 'Write a Memory'}</span>
+                </button>
+              </div>
+
               <button
                 type="button"
-                className="button cover-primary"
-                data-open="reader"
-                data-t="open"
+                className="sample-link cover-sample-cta"
+                data-open="sample"
+                data-t="sampleOpen"
               >
-                Open the book
-              </button>
-              <button
-                type="button"
-                className="button cover-secondary"
-                data-open="writer"
-                data-t="write"
-              >
-                Write a memory
+                {isBn ? 'নমুনা ২০টি স্মৃতি দেখুন ›' : 'Preview 20 sample memories ›'}
               </button>
             </div>
-            <button
-              type="button"
-              className="sample-link"
-              data-open="sample"
-              data-t="sampleOpen"
-            >
-              Preview 20 sample memories
-            </button>
           </div>
 
           <button
             type="button"
-            className="clasp"
+            className="clasp cover-brass-clasp"
             data-open="reader"
             data-label="unlock"
             aria-label="Unlatch and open the book"

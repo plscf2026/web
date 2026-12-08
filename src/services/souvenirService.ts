@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { validateAndCompressImage } from '../utils/souvenirMedia';
 import {
   SouvenirAttachment,
   SouvenirAuditLog,
@@ -6,6 +7,7 @@ import {
   SouvenirCategory,
   SouvenirChapterModel,
   SouvenirContributorType,
+  SouvenirCoverSnapshot,
   SouvenirDashboardStats,
   SouvenirEdition,
   SouvenirEligibleRegistrationMatch,
@@ -61,6 +63,7 @@ async function invokeSouvenirEdge(action: string, payload: Record<string, any> =
 export interface PublicSouvenirConfig {
   featureFlags: SouvenirFeatureFlags;
   mediaPolicy: SouvenirMediaPolicy;
+  bookConfig?: SouvenirBookPresentationConfig | null;
   categories: SouvenirCategory[];
   captcha: SouvenirVerificationChallenge | null;
 }
@@ -276,6 +279,9 @@ export const SouvenirService = {
         ...DEFAULT_SOUVENIR_MEDIA_POLICY,
         ...(data?.mediaPolicy || {}),
       },
+      bookConfig: data?.bookConfig && Object.keys(data.bookConfig).length
+        ? (data.bookConfig as SouvenirBookPresentationConfig)
+        : null,
       categories: Array.isArray(data?.categories)
         ? data.categories.map(mapCategoryRow)
         : [],
@@ -1341,7 +1347,13 @@ export const SouvenirService = {
   },
 
   async adminSaveSettings(
-    key: 'souvenir_feature_flags' | 'souvenir_media_policy' | 'souvenir_admin_preferences' | 'souvenir_book_presentation',
+    key:
+      | 'souvenir_feature_flags'
+      | 'souvenir_media_policy'
+      | 'souvenir_admin_preferences'
+      | 'souvenir_book_presentation'
+      | 'souvenir_book_presentation_draft'
+      | 'souvenir_book_presentation_history',
     value: Record<string, any>,
     adminName: string
   ): Promise<void> {
@@ -1359,6 +1371,100 @@ export const SouvenirService = {
       resource_id: key,
       new_state: value,
     });
+  },
+
+  async adminFetchCoverManager(): Promise<{
+    published: SouvenirBookPresentationConfig | null;
+    draft: SouvenirBookPresentationConfig | null;
+    history: SouvenirCoverSnapshot[];
+  }> {
+    const { data, error } = await supabase
+      .from('souvenir_settings')
+      .select('key, value')
+      .in('key', [
+        'souvenir_book_presentation',
+        'souvenir_book_presentation_draft',
+        'souvenir_book_presentation_history',
+      ]);
+    if (error) throw new Error(error.message);
+    const map = Object.fromEntries((data || []).map((r: any) => [r.key, r.value]));
+    const published = (map.souvenir_book_presentation as SouvenirBookPresentationConfig) || null;
+    const draft = (map.souvenir_book_presentation_draft as SouvenirBookPresentationConfig) || published;
+    const history = Array.isArray(map.souvenir_book_presentation_history?.snapshots)
+      ? (map.souvenir_book_presentation_history.snapshots as SouvenirCoverSnapshot[])
+      : [];
+    return { published, draft, history };
+  },
+
+  async adminSaveCoverDraft(
+    config: SouvenirBookPresentationConfig,
+    adminName: string
+  ): Promise<void> {
+    await this.adminSaveSettings('souvenir_book_presentation_draft', config, adminName);
+  },
+
+  async adminPublishCover(
+    config: SouvenirBookPresentationConfig,
+    label: string,
+    adminName: string
+  ): Promise<SouvenirCoverSnapshot[]> {
+    const { published, history } = await this.adminFetchCoverManager();
+    const nextHistory = [...history];
+    if (published) {
+      nextHistory.unshift({
+        id: randomPathId(),
+        label: label.trim() || `Published before ${new Date().toISOString().slice(0, 10)}`,
+        savedAt: new Date().toISOString(),
+        savedByName: adminName,
+        config: published,
+      });
+    }
+    const trimmedHistory = nextHistory.slice(0, 15);
+    await Promise.all([
+      this.adminSaveSettings('souvenir_book_presentation', config, adminName),
+      this.adminSaveSettings('souvenir_book_presentation_draft', config, adminName),
+      this.adminSaveSettings(
+        'souvenir_book_presentation_history',
+        { snapshots: trimmedHistory },
+        adminName
+      ),
+    ]);
+    return trimmedHistory;
+  },
+
+  async adminUploadCoverAsset(
+    kind: 'desktop' | 'mobile' | 'logo' | 'photo',
+    file: File
+  ): Promise<string> {
+    if (kind === 'logo' && file.type === 'image/png') {
+      if (file.size > 8 * 1024 * 1024) {
+        throw new Error('Logo PNG file must be under 8 MB.');
+      }
+      const path = `${kind}/${Date.now()}-${sanitizeFileSegment(file.name)}`;
+      const { error } = await supabase.storage
+        .from('souvenir-cover-assets')
+        .upload(path, file, { upsert: true, contentType: 'image/png' });
+      if (error) throw new Error(error.message);
+      const { data } = supabase.storage.from('souvenir-cover-assets').getPublicUrl(path);
+      return data.publicUrl;
+    }
+
+    const compressed = await validateAndCompressImage(file, {
+      ...DEFAULT_SOUVENIR_MEDIA_POLICY,
+      image_max_dimension: kind === 'desktop' ? 1920 : kind === 'mobile' ? 1400 : 1200,
+      image_webp_quality: 86,
+      retain_print_quality_originals: false,
+    });
+    const path = `${kind}/${Date.now()}-${randomPathId()}.webp`;
+    const { error } = await supabase.storage
+      .from('souvenir-cover-assets')
+      .upload(path, compressed.primaryBlob, {
+        upsert: true,
+        contentType: compressed.mimeType,
+      });
+    if (error) throw new Error(error.message);
+    const { data } = supabase.storage.from('souvenir-cover-assets').getPublicUrl(path);
+    return data.publicUrl;
   },
 
   async adminFetchAuditLogs(limit = 100): Promise<SouvenirAuditLog[]> {
