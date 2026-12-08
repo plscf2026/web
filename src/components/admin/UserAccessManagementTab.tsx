@@ -49,6 +49,12 @@ import {
 import { GlobalPagination } from '../common/GlobalPagination';
 import { paginate } from '../../utils/pagination';
 
+const SouvenirStaffManagementPanel = React.lazy(() =>
+  import('./souvenir/SouvenirStaffManagementPanel').then((m) => ({
+    default: m.SouvenirStaffManagementPanel,
+  }))
+);
+
 interface UserAccessManagementTabProps {
   currentAdmin: AdminAccount;
   language: Language;
@@ -98,6 +104,7 @@ export const UserAccessManagementTab: React.FC<UserAccessManagementTabProps> = (
   // Modals
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UnifiedSystemUser | null>(null);
+  const [accessSubModule, setAccessSubModule] = useState<'system' | 'souvenir_staff'>('system');
   const [statusConfirmUser, setStatusConfirmUser] = useState<{
     user: UnifiedSystemUser;
     targetStatus: UserStatus;
@@ -915,6 +922,50 @@ export const UserAccessManagementTab: React.FC<UserAccessManagementTabProps> = (
 
   return (
     <div className="space-y-8">
+      {isSuperAdmin && (
+        <div className="bg-white rounded-2xl p-2 border border-slate-200 shadow-xs inline-flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setAccessSubModule('system')}
+            className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              accessSubModule === 'system'
+                ? 'bg-slate-900 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {language === 'bn' ? 'মূল সিস্টেম ইউজার (Admin / Finance / Gate)' : 'Core System Users & Access'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAccessSubModule('souvenir_staff')}
+            className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              accessSubModule === 'souvenir_staff'
+                ? 'bg-[#732824] text-amber-50 shadow-sm'
+                : 'text-[#732824] bg-amber-50 hover:bg-amber-100 border border-amber-200'
+            }`}
+          >
+            {language === 'bn'
+              ? 'স্মরণিকা কর্মী ব্যবস্থাপনা — Souvenir Staff Management'
+              : 'Souvenir Staff Management — স্মরণিকা কর্মী ব্যবস্থাপনা'}
+          </button>
+        </div>
+      )}
+
+      {isSuperAdmin && accessSubModule === 'souvenir_staff' ? (
+        <React.Suspense
+          fallback={
+            <div className="p-8 text-center text-xs font-bold text-slate-500">
+              Loading Souvenir Staff Management...
+            </div>
+          }
+        >
+          <SouvenirStaffManagementPanel
+            language={language === 'bn' ? 'bn' : 'en'}
+            adminName={currentAdmin?.fullName || currentAdmin?.username || 'Super Admin'}
+          />
+        </React.Suspense>
+      ) : (
+        <>
       {/* ========================================================================= */}
       {/* 1. TOP HEADER & TELEMETRY BANNER                                         */}
       {/* ========================================================================= */}
@@ -2941,6 +2992,8 @@ export const UserAccessManagementTab: React.FC<UserAccessManagementTabProps> = (
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

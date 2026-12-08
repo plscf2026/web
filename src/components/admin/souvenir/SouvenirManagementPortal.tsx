@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Bell,
   BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
   Edit3,
   Eye,
@@ -21,10 +24,14 @@ import {
   Monitor,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Settings,
   Smartphone,
+  Trash2,
+  UserCheck,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -38,14 +45,18 @@ import {
   SouvenirEdition,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
+  SouvenirNotificationItem,
   SouvenirPageModel,
+  SouvenirStaffActivityItem,
   SouvenirStorageAudit,
   SouvenirSubmission,
+  SouvenirWaitingQueueItem,
 } from '../../../types/souvenir';
 import { AdminListFilters, SouvenirService } from '../../../services/souvenirService';
 import { formatBytes, formatDhakaDateTime, sanitizeSouvenirHtml } from '../../../utils/souvenirMedia';
 import { SouvenirSubmissionModal } from './SouvenirSubmissionModal';
 import { SouvenirLayoutManager } from './SouvenirLayoutManager';
+import { SouvenirStaffManagementPanel } from './SouvenirStaffManagementPanel';
 import {
   buildExcelSpreadsheetBlob,
   buildStorageReportCsv,
@@ -56,14 +67,18 @@ import {
 
 type PortalSection =
   | 'dashboard'
+  | 'waiting_queue'
   | 'pending'
   | 'all'
   | 'approved'
   | 'published'
   | 'rejected'
   | 'correction'
+  | 'recycle_bin'
   | 'layout'
   | 'preview'
+  | 'staff_management'
+  | 'staff_activity'
   | 'storage'
   | 'reports'
   | 'settings'
@@ -102,6 +117,22 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCategory, setBulkCategory] = useState('');
   const [bulkPageId, setBulkPageId] = useState('');
+  const [bulkStaffId, setBulkStaffId] = useState('');
+  const [bulkDeadline, setBulkDeadline] = useState('');
+
+  // Staff Directory Quick List, Waiting Queue, Staff Activity, & Global Notifications
+  const [staffOptions, setStaffOptions] = useState<Array<{ id: string; staffCode: string; fullName: string; classification: string }>>([]);
+  const [waitingItems, setWaitingItems] = useState<SouvenirWaitingQueueItem[]>([]);
+  const [waitingSelected, setWaitingSelected] = useState<string[]>([]);
+  const [waitingTargetPageId, setWaitingTargetPageId] = useState('');
+  const [staffActivityRows, setStaffActivityRows] = useState<SouvenirStaffActivityItem[]>([]);
+  const [actFilterStaffId, setActFilterStaffId] = useState('');
+  const [actFilterAction, setActFilterAction] = useState('');
+  const [actFilterClass, setActFilterClass] = useState('');
+  const [actSearch, setActSearch] = useState('');
+  const [notifications, setNotifications] = useState<SouvenirNotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotifBell, setShowNotifBell] = useState(false);
 
   // Modal & Secondary data state
   const [activeSubId, setActiveSubId] = useState<string | null>(null);
@@ -122,11 +153,13 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
 
   const loadBootstrapData = async () => {
     try {
-      const [s, cats, layoutWs, sett] = await Promise.all([
+      const [s, cats, layoutWs, sett, rpMeta, notifRes] = await Promise.all([
         SouvenirService.adminGetDashboardStats(),
         SouvenirService.adminFetchCategories(),
         SouvenirService.adminFetchLayoutWorkspace(),
         SouvenirService.adminFetchSettings(),
+        SouvenirService.adminListRolesAndPermissions().catch(() => ({ staffList: [] })),
+        SouvenirService.listNotifications(35).catch(() => ({ unreadCount: 0, items: [] })),
       ]);
       setStats(s);
       setCategories(cats);
@@ -134,6 +167,9 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
       setEdition(layoutWs.edition);
       setFlags(sett.featureFlags);
       setMediaPolicy(sett.mediaPolicy);
+      setStaffOptions((rpMeta as any).staffList || []);
+      setNotifications((notifRes as any).items || []);
+      setUnreadCount(Number((notifRes as any).unreadCount || 0));
 
       const map = new Map<string, SouvenirSubmission[]>();
       for (const item of layoutWs.items) {
@@ -164,7 +200,33 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
   useEffect(() => {
     loadBootstrapData();
     loadSubmissionsList({ page: 1, pageSize: 25, sortBy: 'created_desc' });
+    const unsub = SouvenirService.subscribeToSouvenirRealtime('super-admin-portal', () => {
+      void loadBootstrapData();
+      if (section === 'waiting_queue') {
+        void SouvenirService.adminListWaitingQueue(1, 50).then((r) => setWaitingItems(r.items));
+      } else if (['pending', 'all', 'approved', 'published', 'rejected', 'correction', 'recycle_bin'].includes(section)) {
+        void loadSubmissionsList();
+      }
+    });
+    return unsub;
   }, []);
+
+  const loadWaitingQueue = async () => {
+    const res = await SouvenirService.adminListWaitingQueue(1, 100);
+    setWaitingItems(res.items || []);
+  };
+
+  const loadStaffActivity = async () => {
+    const res = await SouvenirService.adminListStaffActivity({
+      staffId: actFilterStaffId || null,
+      classification: actFilterClass || null,
+      action: actFilterAction || null,
+      search: actSearch.trim() || null,
+      page: 1,
+      pageSize: 60,
+    });
+    setStaffActivityRows(res.items || []);
+  };
 
   const switchSection = async (next: PortalSection, presetFilters?: Partial<AdminListFilters>) => {
     setSection(next);
@@ -178,13 +240,19 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
     }
     if (next === 'rejected') {
       base.moderationStatus = 'rejected';
-      base.includeDeleted = true;
     }
     if (next === 'correction') base.moderationStatus = 'correction_requested';
+    if (next === 'recycle_bin') {
+      base.includeDeleted = true;
+    }
 
-    if (['pending', 'all', 'approved', 'published', 'rejected', 'correction'].includes(next)) {
+    if (['pending', 'all', 'approved', 'published', 'rejected', 'correction', 'recycle_bin'].includes(next)) {
       setFilters(base);
       await loadSubmissionsList(base);
+    } else if (next === 'waiting_queue') {
+      await loadWaitingQueue();
+    } else if (next === 'staff_activity') {
+      await loadStaffActivity();
     } else if (next === 'storage') {
       const audit = await SouvenirService.adminComputeStorageAudit();
       setStorageAudit(audit);
@@ -198,18 +266,22 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
 
   const navItems: Array<{ id: PortalSection; labelBn: string; labelEn: string; icon: any; badge?: number }> = [
     { id: 'dashboard', labelBn: 'ড্যাশবোর্ড', labelEn: 'Dashboard', icon: LayoutDashboard },
+    { id: 'waiting_queue', labelBn: 'প্রকাশনার অপেক্ষায়', labelEn: 'Waiting Queue', icon: Clock, badge: stats?.waitingForPublication },
     { id: 'pending', labelBn: 'নতুন জমা', labelEn: 'New Pending', icon: Inbox, badge: stats?.pendingSubmissions },
     { id: 'all', labelBn: 'সকল স্মরণিকা', labelEn: 'All Submissions', icon: Layers, badge: stats?.totalSubmissions },
     { id: 'approved', labelBn: 'অনুমোদিত', labelEn: 'Approved', icon: CheckCircle2, badge: stats?.approvedSubmissions },
     { id: 'published', labelBn: 'প্রকাশিত', labelEn: 'Published', icon: Globe, badge: stats?.publishedSubmissions },
     { id: 'rejected', labelBn: 'বাতিলকৃত', labelEn: 'Rejected', icon: XCircle, badge: stats?.rejectedSubmissions },
     { id: 'correction', labelBn: 'সংশোধন প্রয়োজন', labelEn: 'Corrections', icon: MessageSquareWarning, badge: stats?.correctionRequested },
+    { id: 'recycle_bin', labelBn: 'রিসাইকেল বিন', labelEn: 'Recycle Bin', icon: Trash2, badge: stats?.deletedSubmissions },
     { id: 'layout', labelBn: 'পেজ সাজান', labelEn: 'Page & Layout', icon: FolderKanban },
     { id: 'preview', labelBn: 'প্রিভিউ', labelEn: 'Preview', icon: Eye },
+    { id: 'staff_management', labelBn: 'স্মরণিকা কর্মী ব্যবস্থাপনা', labelEn: 'Souvenir Staff', icon: Users, badge: stats?.totalStaffAccounts },
+    { id: 'staff_activity', labelBn: 'কর্মী কার্যক্রম', labelEn: 'Staff Activity', icon: Activity },
     { id: 'storage', labelBn: 'স্টোরেজ', labelEn: 'Storage', icon: HardDrive },
     { id: 'reports', labelBn: 'রিপোর্ট', labelEn: 'Reports & Export', icon: FileSpreadsheet },
     { id: 'settings', labelBn: 'সেটিংস', labelEn: 'Settings', icon: Settings },
-    { id: 'audit', labelBn: 'কার্যক্রমের ইতিহাস', labelEn: 'Audit History', icon: History },
+    { id: 'audit', labelBn: 'অডিট ইতিহাস', labelEn: 'Audit History', icon: History },
   ];
 
   const handleBulkRun = async (
@@ -443,6 +515,65 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
               {uiLang === 'bn' ? 'English UI' : 'বাংলা ইন্টারফেস'}
             </button>
 
+            {/* Notification Bell */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowNotifBell((v) => !v)}
+                className="relative p-2 rounded-xl bg-white/10 hover:bg-white/20 text-amber-50 border border-white/15 cursor-pointer"
+                aria-label="Souvenir Notifications"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 px-1.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+              {showNotifBell && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white text-slate-900 border-2 border-amber-300 rounded-2xl shadow-2xl p-3 space-y-2 z-50">
+                  <div className="flex items-center justify-between border-b pb-2 text-xs font-black">
+                    <span>{isBn ? 'স্মরণিকা বিজ্ঞপ্তি' : 'Souvenir Notifications'}</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await SouvenirService.markNotificationsRead(null);
+                        setUnreadCount(0);
+                        setNotifications((p) => p.map((x) => ({ ...x, isRead: true })));
+                      }}
+                      className="text-[#732824] hover:underline cursor-pointer"
+                    >
+                      {isBn ? 'সব পঠিত' : 'Mark all read'}
+                    </button>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-1.5">
+                    {notifications.length === 0 ? (
+                      <p className="text-xs text-slate-500 text-center py-4">{isBn ? 'কোনো নতুন বিজ্ঞপ্তি নেই' : 'No notifications'}</p>
+                    ) : (
+                      notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={async () => {
+                            if (!n.isRead) await SouvenirService.markNotificationsRead(n.id);
+                            setShowNotifBell(false);
+                            if (n.submissionId) setActiveSubId(n.submissionId);
+                            void loadBootstrapData();
+                          }}
+                          className={`w-full text-left p-2 rounded-xl border text-xs cursor-pointer ${
+                            n.isRead ? 'bg-slate-50 border-slate-200' : 'bg-amber-50 border-amber-300 font-bold'
+                          }`}
+                        >
+                          <p>{isBn ? n.titleBn : n.titleEn}</p>
+                          <p className="text-[11px] text-slate-600 font-normal">{isBn ? n.messageBn : n.messageEn}</p>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Guided Tour & Help Button */}
             <button
               type="button"
@@ -584,21 +715,24 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
       {/* ── SECTION 1: SMART DASHBOARD ──────────────────────────────────────── */}
       {section === 'dashboard' && (
         <div className="space-y-5">
-          {/* 12 Clickable Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+          {/* 15 Clickable Summary Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {[
-              { labelBn: 'মোট জমা', labelEn: 'Total Submissions', val: stats?.totalSubmissions ?? 0, target: 'all' as PortalSection, tone: 'slate' },
-              { labelBn: 'অপেক্ষমাণ (Pending)', labelEn: 'Pending Review', val: stats?.pendingSubmissions ?? 0, target: 'pending' as PortalSection, tone: 'amber' },
-              { labelBn: 'অনুমোদিত', labelEn: 'Approved', val: stats?.approvedSubmissions ?? 0, target: 'approved' as PortalSection, tone: 'sky' },
-              { labelBn: 'প্রকাশিত (Live)', labelEn: 'Published Live', val: stats?.publishedSubmissions ?? 0, target: 'published' as PortalSection, tone: 'emerald' },
-              { labelBn: 'বাতিলকৃত', labelEn: 'Rejected', val: stats?.rejectedSubmissions ?? 0, target: 'rejected' as PortalSection, tone: 'rose' },
-              { labelBn: 'সংশোধন প্রয়োজন', labelEn: 'Correction Needed', val: stats?.correctionRequested ?? 0, target: 'correction' as PortalSection, tone: 'indigo' },
-              { labelBn: 'আজকের জমা', labelEn: "Today's", val: stats?.todaySubmissions ?? 0, target: 'all' as PortalSection, tone: 'teal' },
-              { labelBn: 'পৃষ্ঠা বরাদ্দ বাকি', labelEn: 'Unassigned', val: stats?.unassignedSubmissions ?? 0, target: 'layout' as PortalSection, tone: 'orange' },
-              { labelBn: 'মোট পৃষ্ঠা', labelEn: 'Total Pages', val: stats?.totalPages ?? pages.length, target: 'layout' as PortalSection, tone: 'purple' },
-              { labelBn: 'মোট ফাইল', labelEn: 'Files Stored', val: stats?.totalFiles ?? 0, target: 'storage' as PortalSection, tone: 'slate' },
-              { labelBn: 'স্টোরেজ ব্যবহার', labelEn: 'Storage Used', val: formatBytes(stats?.compressedBytes ?? 0), target: 'storage' as PortalSection, tone: 'cyan' },
-              { labelBn: 'সাশ্রয়কৃত স্পেস', labelEn: 'Compression Saved', val: formatBytes(stats?.savedBytes ?? 0), target: 'storage' as PortalSection, tone: 'emerald' },
+              { labelBn: 'মোট জমা', labelEn: 'Total Submissions', val: stats?.totalSubmissions ?? 0, target: 'all' as PortalSection },
+              { labelBn: 'নতুন অপেক্ষমাণ', labelEn: 'New Pending', val: stats?.pendingSubmissions ?? 0, target: 'pending' as PortalSection },
+              { labelBn: 'পর্যালোচনায় আছে', labelEn: 'Under Review', val: stats?.underReviewSubmissions ?? 0, target: 'all' as PortalSection },
+              { labelBn: 'প্রকাশনার অপেক্ষায়', labelEn: 'Waiting Publication', val: stats?.waitingForPublication ?? 0, target: 'waiting_queue' as PortalSection },
+              { labelBn: 'অনুমোদিত মোট', labelEn: 'Approved Total', val: stats?.approvedSubmissions ?? 0, target: 'approved' as PortalSection },
+              { labelBn: 'প্রকাশিত (Live)', labelEn: 'Published Live', val: stats?.publishedSubmissions ?? 0, target: 'published' as PortalSection },
+              { labelBn: 'বাতিলকৃত', labelEn: 'Rejected', val: stats?.rejectedSubmissions ?? 0, target: 'rejected' as PortalSection },
+              { labelBn: 'সংশোধন প্রয়োজন', labelEn: 'Correction Needed', val: stats?.correctionRequested ?? 0, target: 'correction' as PortalSection },
+              { labelBn: 'সক্রিয় শিক্ষক কর্মী', labelEn: 'Active Teachers', val: stats?.activeTeacherStaff ?? 0, target: 'staff_management' as PortalSection },
+              { labelBn: 'সক্রিয় শিক্ষার্থী কর্মী', labelEn: 'Active Students', val: stats?.activeStudentStaff ?? 0, target: 'staff_management' as PortalSection },
+              { labelBn: 'পৃষ্ঠা বরাদ্দ বাকি', labelEn: 'Unassigned', val: stats?.unassignedSubmissions ?? 0, target: 'layout' as PortalSection },
+              { labelBn: 'মোট পৃষ্ঠা', labelEn: 'Total Pages', val: stats?.totalPages ?? pages.length, target: 'layout' as PortalSection },
+              { labelBn: 'মোট ফাইল', labelEn: 'Files Stored', val: stats?.totalFiles ?? 0, target: 'storage' as PortalSection },
+              { labelBn: 'স্টোরেজ ব্যবহার', labelEn: 'Storage Used', val: formatBytes(stats?.compressedBytes ?? 0), target: 'storage' as PortalSection },
+              { labelBn: 'সাশ্রয়কৃত স্পেস', labelEn: 'Storage Savings', val: formatBytes(stats?.savedBytes ?? 0), target: 'storage' as PortalSection },
             ].map((card, i) => (
               <button
                 key={i}
@@ -622,19 +756,27 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
             <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
+                onClick={() => switchSection('staff_management')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black"
+              >
+                <Users className="w-4 h-4" />
+                {isBn ? 'স্মরণিকা কর্মী তৈরি / অনুমতি' : 'Create / Manage Souvenir Staff'}
+              </button>
+              <button
+                type="button"
+                onClick={() => switchSection('waiting_queue')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black"
+              >
+                <Clock className="w-4 h-4" />
+                {isBn ? 'প্রকাশনার অপেক্ষায় কিউ দেখুন' : 'View Waiting Queue'}
+              </button>
+              <button
+                type="button"
                 onClick={() => switchSection('pending')}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black"
               >
                 <Inbox className="w-4 h-4" />
                 {isBn ? 'নতুন জমা দেখুন' : 'Review New Submissions'}
-              </button>
-              <button
-                type="button"
-                onClick={() => switchSection('approved')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                {isBn ? 'স্মরণিকা অনুমোদন করুন' : 'Approve Souvenirs'}
               </button>
               <button
                 type="button"
@@ -646,11 +788,11 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
               </button>
               <button
                 type="button"
-                onClick={() => switchSection('published')}
+                onClick={() => switchSection('staff_activity')}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-black"
               >
-                <Eye className="w-4 h-4" />
-                {isBn ? 'প্রকাশিত স্মরণিকা দেখুন' : 'View Published'}
+                <Activity className="w-4 h-4" />
+                {isBn ? 'কর্মীদের কার্যক্রম দেখুন' : 'View Staff Activity'}
               </button>
               <button
                 type="button"
@@ -658,7 +800,7 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black"
               >
                 <Download className="w-4 h-4" />
-                {isBn ? 'প্রিন্ট-রেডি PDF রিপোর্ট ডাউনলোড করুন' : 'Download Souvenir PDF'}
+                {isBn ? 'প্রিন্ট-রেডি PDF ডাউনলোড' : 'Download Souvenir PDF'}
               </button>
             </div>
           </div>
@@ -723,7 +865,7 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
       )}
 
       {/* ── SECTIONS 2–7: SMART SEARCH, FILTERING & MODERATION TABLES ───────── */}
-      {['pending', 'all', 'approved', 'published', 'rejected', 'correction'].includes(section) && (
+      {['pending', 'all', 'approved', 'published', 'rejected', 'correction', 'recycle_bin'].includes(section) && (
         <div className="space-y-4">
           {/* Search & Combinable Filters Card */}
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
@@ -965,6 +1107,51 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
                     </button>
                   )}
                 </div>
+                <div className="inline-flex items-center gap-1">
+                  <select
+                    value={bulkStaffId}
+                    onChange={(e) => setBulkStaffId(e.target.value)}
+                    className="px-2 py-1 rounded-lg text-xs text-slate-900 bg-white"
+                  >
+                    <option value="">{isBn ? 'কর্মী নির্ধারণ...' : 'Assign staff...'}</option>
+                    {staffOptions.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.fullName} ({st.classification})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={bulkDeadline}
+                    onChange={(e) => setBulkDeadline(e.target.value)}
+                    className="px-2 py-1 rounded-lg text-xs text-slate-900 bg-white"
+                    title="Optional Review Deadline"
+                  />
+                  {bulkStaffId && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const cnt = await SouvenirService.adminAssignStaff({
+                            staffId: bulkStaffId,
+                            submissionIds: selectedIds,
+                            deadline: bulkDeadline ? new Date(bulkDeadline).toISOString() : null,
+                            adminName,
+                          });
+                          setBanner({ type: 'ok', msg: `${cnt}টি স্মরণিকা নির্বাচিত কর্মীকে দায়িত্ব দেওয়া হয়েছে।` });
+                          setBulkStaffId('');
+                          setSelectedIds([]);
+                          await loadSubmissionsList();
+                        } catch (err: any) {
+                          setBanner({ type: 'err', msg: err?.message || 'Assignment failed' });
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-500 text-xs font-bold"
+                    >
+                      Assign
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => handleExport('filtered_csv')}
@@ -1080,14 +1267,47 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
                             {formatDhakaDateTime(r.createdAt, uiLang)}
                           </td>
                           <td className="p-3 text-right whitespace-nowrap space-x-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setActiveSubId(r.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              {isBn ? 'দেখুন ও সম্পাদনা' : 'Review'}
-                            </button>
+                            {section === 'recycle_bin' && r.isDeleted ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await SouvenirService.adminModeratePublish(r.id, 'restore', { adminName });
+                                    setBanner({ type: 'ok', msg: 'Restored from Recycle Bin.' });
+                                    await Promise.all([loadBootstrapData(), loadSubmissionsList()]);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  {isBn ? 'পুনরুদ্ধার' : 'Restore'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const reason = window.prompt(
+                                      isBn ? 'স্থায়ীভাবে মুছে ফেলার বাধ্যতামূলক কারণ লিখুন:' : 'Enter mandatory permanent deletion reason:'
+                                    );
+                                    if (!reason || !reason.trim()) return;
+                                    await SouvenirService.adminPermanentDeleteSubmission(r.id, reason.trim(), adminName);
+                                    setBanner({ type: 'ok', msg: 'Permanently deleted.' });
+                                    await Promise.all([loadBootstrapData(), loadSubmissionsList()]);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-bold"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  {isBn ? 'স্থায়ীভাবে মুছুন' : 'Purge'}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setActiveSubId(r.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                {isBn ? 'দেখুন ও সম্পাদনা' : 'Review'}
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1590,6 +1810,254 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── SECTION: APPROVED — WAITING FOR PUBLICATION QUEUE ───────────────── */}
+      {section === 'waiting_queue' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <h3 className="text-base sm:text-lg font-black text-slate-900">
+                {isBn ? 'অনুমোদিত — প্রকাশনার অপেক্ষায় (Waiting Queue)' : 'Approved — Waiting for Publication'}
+              </h3>
+              <p className="text-xs text-slate-600">
+                {isBn
+                  ? 'শিক্ষক ও শিক্ষার্থী কর্মীদের অনুমোদিত লেখাসমূহ এখানে জমা আছে। আপনার চূড়ান্ত প্রকাশনার আগ পর্যন্ত এগুলো জনসম্মুখে দেখা যাবে না।'
+                  : 'Submissions approved by teachers/students await your final page placement & publication here.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={waitingTargetPageId}
+                onChange={(e) => setWaitingTargetPageId(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+              >
+                <option value="">{isBn ? 'বর্তমান / ডিফল্ট পৃষ্ঠায়' : 'Auto / Existing Page'}</option>
+                {pages.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {isBn ? `পৃষ্ঠা ${p.pageNumber}: ${p.titleBn}` : `Page ${p.pageNumber}: ${p.titleEn}`}
+                  </option>
+                ))}
+              </select>
+              {waitingSelected.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const cnt = await SouvenirService.adminBulkPublishWaiting(waitingSelected, waitingTargetPageId || null, adminName);
+                    setWaitingSelected([]);
+                    setBanner({ type: 'ok', msg: `${cnt}টি স্মরণিকা সরাসরি প্রকাশিত হয়েছে!` });
+                    await Promise.all([loadBootstrapData(), loadWaitingQueue()]);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black"
+                >
+                  {isBn ? `নির্বাচিত ${waitingSelected.length}টি প্রকাশ করুন` : `Bulk Publish (${waitingSelected.length})`}
+                </button>
+              )}
+              <button type="button" onClick={() => void loadWaitingQueue()} className="p-2 rounded-xl border text-xs">
+                <RefreshCw className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {waitingItems.length === 0 ? (
+            <p className="py-10 text-center text-xs font-bold text-slate-500">
+              {isBn ? 'প্রকাশনার অপেক্ষায় কোনো স্মরণিকা নেই।' : 'No approved submissions currently waiting for publication.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b text-slate-500 font-black uppercase text-[10px]">
+                    <th className="p-2.5">
+                      <input
+                        type="checkbox"
+                        checked={waitingItems.length > 0 && waitingSelected.length === waitingItems.length}
+                        onChange={(e) => setWaitingSelected(e.target.checked ? waitingItems.map((i) => i.id) : [])}
+                      />
+                    </th>
+                    <th className="p-2.5">{isBn ? 'শিরোনাম ও লেখক' : 'Title & Contributor'}</th>
+                    <th className="p-2.5">{isBn ? 'অনুমোদনকারী' : 'Approved By'}</th>
+                    <th className="p-2.5">{isBn ? 'সময় (ঢাকা)' : 'Approved Time'}</th>
+                    <th className="p-2.5">{isBn ? 'অবস্থা' : 'Stage'}</th>
+                    <th className="p-2.5 text-right">{isBn ? 'কার্যক্রম' : 'Actions'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {waitingItems.map((w) => (
+                    <tr key={w.id} className="hover:bg-amber-50/40">
+                      <td className="p-2.5">
+                        <input
+                          type="checkbox"
+                          checked={waitingSelected.includes(w.id)}
+                          onChange={(e) =>
+                            setWaitingSelected((prev) => (e.target.checked ? [...prev, w.id] : prev.filter((id) => id !== w.id)))
+                          }
+                        />
+                      </td>
+                      <td className="p-2.5">
+                        <p className="font-black text-slate-900">{w.title}</p>
+                        <p className="text-[11px] text-slate-500 font-mono">
+                          {w.trackingId} · {w.contributorName} {w.sscBatch ? `(${w.sscBatch})` : ''}
+                        </p>
+                      </td>
+                      <td className="p-2.5 font-bold text-indigo-700">{w.approvedByStaffName}</td>
+                      <td className="p-2.5 text-slate-500">
+                        {w.approvedAt ? formatDhakaDateTime(w.approvedAt, uiLang) : '—'}
+                      </td>
+                      <td className="p-2.5">
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">
+                          Waiting for Publication
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setActiveSubId(w.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold hover:bg-slate-100"
+                        >
+                          {isBn ? 'পর্যালোচনা / তুলনা' : 'Review / Diff'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await SouvenirService.adminModeratePublish(w.id, 'approve_publish', {
+                              pageId: waitingTargetPageId || w.assignedPageId || null,
+                              reason: 'Published from Waiting Queue',
+                              adminName,
+                            });
+                            setBanner({ type: 'ok', msg: `"${w.title}" প্রকাশিত হয়েছে!` });
+                            await Promise.all([loadBootstrapData(), loadWaitingQueue()]);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black"
+                        >
+                          {isBn ? 'প্রকাশ করুন (Publish)' : 'Publish Now'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── SECTION: SOUVENIR STAFF MANAGEMENT (SHARED MODULE) ─────────────── */}
+      {section === 'staff_management' && (
+        <div className="space-y-4">
+          <SouvenirStaffManagementPanel language={uiLang} adminName={adminName} />
+
+          {/* Category-Wide Staff Assignment Box */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+            <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-[#732824]" />
+              {isBn ? 'বিভাগভিত্তিক কর্মী দায়িত্ব বণ্টন (Category Assignment)' : 'Category-Based Staff Assignment'}
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <select
+                id="cat-assign-staff"
+                value={bulkStaffId}
+                onChange={(e) => setBulkStaffId(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
+              >
+                <option value="">{isBn ? 'কর্মী নির্বাচন করুন...' : 'Select Staff Member...'}</option>
+                {staffOptions.map((st) => (
+                  <option key={st.id} value={st.id}>{st.fullName} ({st.classification})</option>
+                ))}
+              </select>
+              <select
+                id="cat-assign-cat"
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
+              >
+                <option value="">{isBn ? 'স্মরণিকা বিভাগ নির্বাচন...' : 'Select Category...'}</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>{isBn ? c.nameBn : c.nameEn}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!bulkStaffId || !bulkCategory}
+                onClick={async () => {
+                  await SouvenirService.adminAssignStaff({
+                    staffId: bulkStaffId,
+                    categoryId: bulkCategory,
+                    adminName,
+                  });
+                  setBanner({ type: 'ok', msg: isBn ? 'বিভাগভিত্তিক দায়িত্ব প্রদান সম্পন্ন হয়েছে।' : 'Category assigned cleanly.' });
+                }}
+                className="px-4 py-2 rounded-xl bg-[#732824] text-white font-black disabled:opacity-40"
+              >
+                {isBn ? 'বিভাগের দায়িত্ব দিন' : 'Assign Category'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── SECTION: STAFF ACTIVITY DASHBOARD ───────────────────────────────── */}
+      {section === 'staff_activity' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <h3 className="text-base font-black text-slate-900">
+              {isBn ? 'শিক্ষক ও শিক্ষার্থী কর্মীদের কার্যক্রম ড্যাশবোর্ড' : 'Souvenir Staff Activity Monitoring'}
+            </h3>
+            <button type="button" onClick={() => void loadStaffActivity()} className="px-3 py-1.5 rounded-xl border text-xs font-bold">
+              <RefreshCw className="w-3.5 h-3.5 inline mr-1" /> Refresh
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+            <select value={actFilterStaffId} onChange={(e) => setActFilterStaffId(e.target.value)} className="px-2.5 py-2 rounded-xl border bg-white font-bold">
+              <option value="">All Staff</option>
+              {staffOptions.map((st) => (
+                <option key={st.id} value={st.id}>{st.fullName}</option>
+              ))}
+            </select>
+            <select value={actFilterClass} onChange={(e) => setActFilterClass(e.target.value)} className="px-2.5 py-2 rounded-xl border bg-white font-bold">
+              <option value="">All Classifications</option>
+              <option value="teacher">Teacher</option>
+              <option value="student">Student</option>
+            </select>
+            <select value={actFilterAction} onChange={(e) => setActFilterAction(e.target.value)} className="px-2.5 py-2 rounded-xl border bg-white font-bold">
+              <option value="">All Actions</option>
+              <option value="STAFF_LOGIN">Login</option>
+              <option value="STAFF_EDIT">Edit Content</option>
+              <option value="STAFF_APPROVE">Approve</option>
+              <option value="STAFF_REJECT">Reject</option>
+              <option value="STAFF_CORRECTION">Request Correction</option>
+            </select>
+            <div className="flex gap-1">
+              <input value={actSearch} onChange={(e) => setActSearch(e.target.value)} placeholder="Search Tracking ID / Staff..." className="flex-1 px-2.5 py-2 rounded-xl border" />
+              <button type="button" onClick={() => void loadStaffActivity()} className="px-3 py-2 rounded-xl bg-[#732824] text-white font-bold">Go</button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto max-h-[520px]">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b text-slate-500 font-black">
+                  <th className="p-2.5">Time (Dhaka)</th>
+                  <th className="p-2.5">Staff Member</th>
+                  <th className="p-2.5">Action</th>
+                  <th className="p-2.5">Submission</th>
+                  <th className="p-2.5">Notes / Revision</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {staffActivityRows.map((a) => (
+                  <tr key={a.id} className="hover:bg-slate-50">
+                    <td className="p-2.5 text-slate-500 whitespace-nowrap">{formatDhakaDateTime(a.createdAt, uiLang)}</td>
+                    <td className="p-2.5 font-bold">{a.staffName} <span className="text-[10px] text-slate-500">({a.classification})</span></td>
+                    <td className="p-2.5 font-mono font-bold text-[#732824]">{a.action}</td>
+                    <td className="p-2.5 font-mono">{a.trackingId || '—'}</td>
+                    <td className="p-2.5 text-slate-600">{a.notes || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

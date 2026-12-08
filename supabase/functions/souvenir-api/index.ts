@@ -895,6 +895,142 @@ serve(async (req) => {
       );
     }
 
+    // 7b. Dedicated Souvenir Staff Login (Login ID or Email -> Supabase Auth signInWithPassword)
+    if (action === 'staff_login') {
+      const rawLoginId = sanitizePlainText(payload.loginId, 120).trim();
+      const rawPassword = String(payload.password ?? '');
+      if (!rawLoginId || !rawPassword) {
+        return jsonResponse({ error: 'Login ID and password are required.' }, 400, headers);
+      }
+
+      const clientIp = req.headers.get('x-forwarded-for') || 'unknown';
+      const allowedIp = await checkRateLimit(supabase, `staff_login_ip:${clientIp}`, 30, 600);
+      if (!allowedIp) {
+        return jsonResponse({ error: 'Too many login attempts. Please wait a few minutes.' }, 429, headers);
+      }
+
+      const lowerLogin = rawLoginId.toLowerCase();
+      const { data: staffRow } = await supabase
+        .from('souvenir_staff')
+        .select('*')
+        .or(`login_id.ilike.${lowerLogin},display_email.ilike.${lowerLogin},auth_email.ilike.${lowerLogin}`)
+        .maybeSingle();
+
+      if (!staffRow) {
+        return jsonResponse({ error: 'Invalid Login ID or password.' }, 401, headers);
+      }
+      if (staffRow.locked_until && new Date(staffRow.locked_until).getTime() > Date.now()) {
+        return jsonResponse({ error: 'Account temporarily locked due to failed attempts. Try again in 15 minutes.' }, 423, headers);
+      }
+      if (staffRow.status !== 'active') {
+        return jsonResponse({ error: `Your staff account is ${staffRow.status}. Please contact Super Admin.` }, 403, headers);
+      }
+      if (staffRow.expires_at && new Date(staffRow.expires_at).getTime() <= Date.now()) {
+        return jsonResponse({ error: 'Your staff account access has expired. Contact Super Admin.' }, 403, headers);
+      }
+
+      const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || Deno.env.get('SUPABASE_PUBLISHABLE_KEY') || serviceKey;
+      const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false } });
+      const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
+        email: staffRow.auth_email,
+        password: rawPassword,
+      });
+
+      if (signInErr || !signInData?.session) {
+        const nextFails = Number(staffRow.failed_login_attempts || 0) + 1;
+        await supabase
+          .from('souvenir_staff')
+          .update({
+            failed_login_attempts: nextFails,
+            locked_until: nextFails >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null,
+          })
+          .eq('id', staffRow.id);
+        return jsonResponse({ error: 'Invalid Login ID or password.' }, 401, headers);
+      }
+
+      await Promise.all([
+        supabase
+          .from('souvenir_staff')
+          .update({
+            failed_login_attempts: 0,
+            locked_until: null,
+            last_login_at: new Date().toISOString(),
+            last_activity_at: new Date().toISOString(),
+          })
+          .eq('id', staffRow.id),
+        supabase.from('souvenir_staff_activity').insert({
+          staff_id: staffRow.id,
+          staff_name: staffRow.full_name,
+          classification: staffRow.classification,
+          designation: staffRow.designation,
+          action: 'STAFF_LOGIN',
+          notes: 'Signed in via Souvenir Staff Portal',
+        }),
+      ]);
+
+      return jsonResponse(
+        {
+          success: true,
+          session: {
+            access_token: signInData.session.access_token,
+            refresh_token: signInData.session.refresh_token,
+          },
+          mustChangePassword: Boolean(staffRow.must_change_password),
+        },
+        200,
+        headers
+      );
+    }
+
+    // 7c. Authenticated Staff Own Password Change (Mandatory on First Login)
+    if (action === 'staff_change_own_password') {
+      const callerUser = await getAuthenticatedUser(supabase, authHeader);
+      if (!callerUser) {
+        return jsonResponse({ error: 'Authentication required.' }, 401, headers);
+      }
+      const newPassword = String(payload.newPassword ?? '');
+      if (newPassword.length < 8) {
+        return jsonResponse({ error: 'New password must be at least 8 characters long.' }, 400, headers);
+      }
+
+      const { data: staffRow } = await supabase
+        .from('souvenir_staff')
+        .select('*')
+        .eq('auth_user_id', callerUser.id)
+        .maybeSingle();
+
+      if (!staffRow || staffRow.status !== 'active') {
+        return jsonResponse({ error: 'Active Souvenir Staff account required.' }, 403, headers);
+      }
+      if (staffRow.expires_at && new Date(staffRow.expires_at).getTime() <= Date.now()) {
+        return jsonResponse({ error: 'Account access expired.' }, 403, headers);
+      }
+
+      const { error: pwErr } = await supabase.auth.admin.updateUserById(callerUser.id, {
+        password: newPassword,
+      });
+      if (pwErr) {
+        return jsonResponse({ error: pwErr.message || 'Could not update password.' }, 500, headers);
+      }
+
+      await Promise.all([
+        supabase
+          .from('souvenir_staff')
+          .update({ must_change_password: false, last_activity_at: new Date().toISOString() })
+          .eq('id', staffRow.id),
+        supabase.from('souvenir_staff_activity').insert({
+          staff_id: staffRow.id,
+          staff_name: staffRow.full_name,
+          classification: staffRow.classification,
+          designation: staffRow.designation,
+          action: 'STAFF_PASSWORD_CHANGED',
+          notes: 'Staff completed password update',
+        }),
+      ]);
+
+      return jsonResponse({ success: true }, 200, headers);
+    }
+
     // ── STRICT SUPER ADMIN ONLY ENDPOINTS ───────────────────────────────────────
     const adminCheck = await verifySuperAdmin(supabase, authHeader);
     if (!adminCheck.ok) {
@@ -1162,6 +1298,254 @@ serve(async (req) => {
       });
 
       return jsonResponse({ success: true, removed }, 200, headers);
+    }
+
+    // ── SUPER ADMIN EXCLUSIVE SOUVENIR STAFF ACCOUNT PROVISIONING ─────────────
+    if (action === 'admin_create_staff') {
+      const fullName = sanitizePlainText(payload.fullName, 120);
+      const rawLoginId = sanitizePlainText(payload.loginId, 40).toLowerCase().replace(/[^a-z0-9._-]/g, '');
+      const displayEmail = sanitizePlainText(payload.email, 140).toLowerCase();
+      const mobileNumber = normalizeMobile(payload.mobileNumber || '');
+      const designation = sanitizePlainText(payload.designation, 120);
+      const classification = payload.classification === 'student' ? 'student' : 'teacher';
+      const roleId = sanitizePlainText(payload.roleId || (classification === 'student' ? 'student_editor' : 'teacher_editor'), 60);
+      const status = ['active', 'inactive', 'suspended'].includes(payload.status) ? payload.status : 'active';
+      const expiresAt = payload.expiresAt ? new Date(payload.expiresAt).toISOString() : null;
+      const initialPassword = String(payload.initialPassword ?? '');
+      const customPerms: string[] | null = Array.isArray(payload.permissions) ? payload.permissions : null;
+
+      if (!fullName || rawLoginId.length < 3) {
+        return jsonResponse({ error: 'Full name and Login ID (min 3 chars) are required.' }, 400, headers);
+      }
+      if (initialPassword.length < 8) {
+        return jsonResponse({ error: 'Initial password must be at least 8 characters.' }, 400, headers);
+      }
+
+      const authEmail =
+        displayEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(displayEmail)
+          ? displayEmail
+          : `${rawLoginId}.souvenir@staff.plscf65.online`;
+
+      // Guard: never collide with existing admin_accounts or staff_accounts!
+      const [{ data: existingAdmin }, { data: existingGateStaff }, { data: existingDup }] = await Promise.all([
+        supabase.from('admin_accounts').select('id').eq('email', authEmail).maybeSingle(),
+        supabase.from('staff_accounts').select('id').eq('email', authEmail).maybeSingle(),
+        supabase.from('souvenir_staff').select('id').or(`login_id.eq.${rawLoginId},auth_email.eq.${authEmail}`).maybeSingle(),
+      ]);
+      if (existingAdmin || existingGateStaff) {
+        return jsonResponse({ error: 'This email belongs to an existing system admin/gate staff account. Use a separate email or Souvenir Login ID.' }, 409, headers);
+      }
+      if (existingDup) {
+        return jsonResponse({ error: 'A Souvenir Staff account with this Login ID or Email already exists.' }, 409, headers);
+      }
+
+      const { data: createdAuth, error: authCreateErr } = await supabase.auth.admin.createUser({
+        email: authEmail,
+        password: initialPassword,
+        email_confirm: true,
+        ban_duration: status === 'active' ? 'none' : '876000h',
+        user_metadata: {
+          full_name: fullName,
+          souvenir_staff: true,
+          login_id: rawLoginId,
+          must_change_password: true,
+        },
+      });
+      if (authCreateErr || !createdAuth?.user) {
+        return jsonResponse({ error: authCreateErr?.message || 'Failed to create Auth user.' }, 500, headers);
+      }
+
+      const staffCode = `SUV-STF-${randomCode(5)}`;
+      const { data: staffRow, error: staffInsErr } = await supabase
+        .from('souvenir_staff')
+        .insert({
+          staff_code: staffCode,
+          auth_user_id: createdAuth.user.id,
+          full_name: fullName,
+          login_id: rawLoginId,
+          auth_email: authEmail,
+          display_email: displayEmail || authEmail,
+          mobile_number: mobileNumber,
+          designation: designation || (classification === 'teacher' ? 'Teacher Editor' : 'Student Editor'),
+          classification,
+          role_id: roleId,
+          status,
+          must_change_password: true,
+          expires_at: expiresAt,
+          created_by: adminCheck.user.id,
+          created_by_name: adminName,
+        })
+        .select('*')
+        .single();
+
+      if (staffInsErr || !staffRow) {
+        await supabase.auth.admin.deleteUser(createdAuth.user.id);
+        return jsonResponse({ error: staffInsErr?.message || 'Could not create staff profile.' }, 500, headers);
+      }
+
+      if (customPerms) {
+        const { data: allPerms } = await supabase.from('souvenir_permissions').select('key');
+        const permSet = new Set(customPerms);
+        const rows = (allPerms || []).map((p: any) => ({
+          staff_id: staffRow.id,
+          permission_key: p.key,
+          granted: permSet.has(p.key),
+          updated_by: adminCheck.user.id,
+        }));
+        if (rows.length) await supabase.from('souvenir_staff_permissions').insert(rows);
+      }
+
+      await Promise.all([
+        supabase.from('souvenir_notifications').insert({
+          recipient_type: 'staff',
+          recipient_staff_id: staffRow.id,
+          event_type: 'ACCOUNT_CREATED',
+          title_bn: 'স্মরণিকা সম্পাদনা পোর্টালে স্বাগতম',
+          title_en: 'Welcome to Souvenir Editorial Portal',
+          message_bn: `${adminName} আপনার জন্য (${staffCode}) অ্যাকাউন্ট তৈরি করেছেন। প্রথম লগইনে পাসওয়ার্ড পরিবর্তন করুন।`,
+          message_en: `${adminName} created your editorial staff account (${staffCode}). Please change your temporary password on first login.`,
+          created_by_name: adminName,
+        }),
+        supabase.from('souvenir_audit_logs').insert({
+          actor_type: 'super_admin',
+          actor_id: adminCheck.user.id,
+          actor_name: adminName,
+          action: 'CREATE_SOUVENIR_STAFF',
+          resource_type: 'souvenir_staff',
+          resource_id: staffRow.id,
+          new_state: {
+            staffCode,
+            fullName,
+            loginId: rawLoginId,
+            classification,
+            roleId,
+            status,
+          },
+        }),
+      ]);
+
+      return jsonResponse({ success: true, staff: staffRow }, 201, headers);
+    }
+
+    if (action === 'admin_update_staff') {
+      const staffId = sanitizePlainText(payload.staffId, 60);
+      const { data: existing } = await supabase.from('souvenir_staff').select('*').eq('id', staffId).maybeSingle();
+      if (!existing) return jsonResponse({ error: 'Staff account not found.' }, 404, headers);
+
+      const fullName = sanitizePlainText(payload.fullName || existing.full_name, 120);
+      const displayEmail = sanitizePlainText(payload.email ?? existing.display_email, 140).toLowerCase();
+      const mobileNumber = normalizeMobile(payload.mobileNumber ?? existing.mobile_number);
+      const designation = sanitizePlainText(payload.designation ?? existing.designation, 120);
+      const classification = payload.classification === 'student' ? 'student' : 'teacher';
+      const expiresAt = payload.expiresAt ? new Date(payload.expiresAt).toISOString() : null;
+
+      await supabase
+        .from('souvenir_staff')
+        .update({
+          full_name: fullName,
+          display_email: displayEmail,
+          mobile_number: mobileNumber,
+          designation,
+          classification,
+          expires_at: expiresAt,
+        })
+        .eq('id', staffId);
+
+      await supabase.from('souvenir_audit_logs').insert({
+        actor_type: 'super_admin',
+        actor_id: adminCheck.user.id,
+        actor_name: adminName,
+        action: 'UPDATE_SOUVENIR_STAFF',
+        resource_type: 'souvenir_staff',
+        resource_id: staffId,
+        previous_state: { fullName: existing.full_name, designation: existing.designation, classification: existing.classification },
+        new_state: { fullName, designation, classification },
+      });
+
+      return jsonResponse({ success: true }, 200, headers);
+    }
+
+    if (action === 'admin_reset_staff_password') {
+      const staffId = sanitizePlainText(payload.staffId, 60);
+      const newPassword = String(payload.newPassword ?? '');
+      if (newPassword.length < 8) {
+        return jsonResponse({ error: 'New password must be at least 8 characters.' }, 400, headers);
+      }
+
+      const { data: st } = await supabase.from('souvenir_staff').select('*').eq('id', staffId).maybeSingle();
+      if (!st) return jsonResponse({ error: 'Staff account not found.' }, 404, headers);
+
+      const { error: pwErr } = await supabase.auth.admin.updateUserById(st.auth_user_id, {
+        password: newPassword,
+      });
+      if (pwErr) return jsonResponse({ error: pwErr.message }, 500, headers);
+
+      await supabase.auth.admin.signOut(st.auth_user_id).catch(() => undefined);
+      await Promise.all([
+        supabase.from('souvenir_staff').update({ must_change_password: true }).eq('id', staffId),
+        supabase.from('souvenir_audit_logs').insert({
+          actor_type: 'super_admin',
+          actor_id: adminCheck.user.id,
+          actor_name: adminName,
+          action: 'RESET_SOUVENIR_STAFF_PASSWORD',
+          resource_type: 'souvenir_staff',
+          resource_id: staffId,
+          new_state: { mustChangePassword: true },
+        }),
+      ]);
+
+      return jsonResponse({ success: true }, 200, headers);
+    }
+
+    if (action === 'admin_set_staff_status') {
+      const staffId = sanitizePlainText(payload.staffId, 60);
+      const nextStatus = ['active', 'inactive', 'suspended'].includes(payload.status) ? payload.status : null;
+      if (!nextStatus) return jsonResponse({ error: 'Invalid status' }, 400, headers);
+
+      const { data: st } = await supabase.from('souvenir_staff').select('*').eq('id', staffId).maybeSingle();
+      if (!st) return jsonResponse({ error: 'Staff account not found.' }, 404, headers);
+
+      await supabase.auth.admin.updateUserById(st.auth_user_id, {
+        ban_duration: nextStatus === 'active' ? 'none' : '876000h',
+      });
+      if (nextStatus !== 'active') {
+        await supabase.auth.admin.signOut(st.auth_user_id).catch(() => undefined);
+      }
+
+      await Promise.all([
+        supabase.from('souvenir_staff').update({ status: nextStatus }).eq('id', staffId),
+        supabase.from('souvenir_audit_logs').insert({
+          actor_type: 'super_admin',
+          actor_id: adminCheck.user.id,
+          actor_name: adminName,
+          action: 'SET_SOUVENIR_STAFF_STATUS',
+          resource_type: 'souvenir_staff',
+          resource_id: staffId,
+          previous_state: { status: st.status },
+          new_state: { status: nextStatus },
+        }),
+      ]);
+
+      return jsonResponse({ success: true }, 200, headers);
+    }
+
+    if (action === 'admin_revoke_staff_sessions') {
+      const staffId = sanitizePlainText(payload.staffId, 60);
+      const { data: st } = await supabase.from('souvenir_staff').select('auth_user_id, full_name').eq('id', staffId).maybeSingle();
+      if (!st) return jsonResponse({ error: 'Staff account not found.' }, 404, headers);
+
+      await supabase.auth.admin.signOut(st.auth_user_id).catch(() => undefined);
+      await supabase.from('souvenir_audit_logs').insert({
+        actor_type: 'super_admin',
+        actor_id: adminCheck.user.id,
+        actor_name: adminName,
+        action: 'REVOKE_SOUVENIR_STAFF_SESSIONS',
+        resource_type: 'souvenir_staff',
+        resource_id: staffId,
+        new_state: { fullName: st.full_name },
+      });
+
+      return jsonResponse({ success: true }, 200, headers);
     }
 
     return jsonResponse({ error: `Unknown action: ${action}` }, 400, headers);
