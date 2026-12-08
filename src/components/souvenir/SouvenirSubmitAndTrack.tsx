@@ -7,7 +7,6 @@ import {
   Copy,
   Edit3,
   FileAudio,
-  FileText,
   ImagePlus,
   KeyRound,
   Lock,
@@ -57,7 +56,6 @@ import {
   sanitizeSouvenirHtml,
   validateAndCompressAudio,
   validateAndCompressImage,
-  validateDocumentFile,
   ValidatedDocumentOutcome,
 } from '../../utils/souvenirMedia';
 import { SouvenirRichEditor } from './SouvenirRichEditor';
@@ -576,20 +574,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       setAudioItem(compressed);
     } catch (err: any) {
       setSubmitErr(err?.message || 'Audio validation/compression failed');
-    } finally {
-      setMediaBusy(null);
-    }
-  };
-
-  const handleSelectDocument = async (file: File | null) => {
-    if (!file) return;
-    setSubmitErr(null);
-    setMediaBusy('document');
-    try {
-      const doc = await validateDocumentFile(file, mediaPolicy);
-      setDocItem(doc);
-    } catch (err: any) {
-      setSubmitErr(err?.message || 'Document validation failed');
     } finally {
       setMediaBusy(null);
     }
@@ -2166,11 +2150,11 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               )}
             </div>
 
-            {/* Audio Recording & Document Upload */}
+            {/* Audio Recording & File Upload */}
             <div className="bg-white/85 rounded-xl border border-[#c9ae87] p-4 space-y-3">
               <h3 className="text-xs font-black uppercase text-[#732824] flex items-center gap-1.5">
                 <FileAudio className="w-4 h-4" />
-                {isBn ? 'অডিও স্মৃতি এবং PDF / DOCX ডকুমেন্ট' : 'Audio Memory & PDF / DOCX Documents'}
+                {isBn ? 'অডিও স্মৃতি' : 'Audio Memory'}
               </h3>
 
               <div className="flex flex-wrap gap-2">
@@ -2204,20 +2188,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
                     accept="audio/*"
                     onChange={(e) => {
                       handleSelectAudio(e.target.files?.[0] || null);
-                      e.target.value = '';
-                    }}
-                    className="hidden"
-                  />
-                </label>
-
-                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-xs font-bold cursor-pointer">
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'PDF / DOCX ফাইল' : 'PDF / DOCX'}</span>
-                  <input
-                    type="file"
-                    accept=".pdf,.docx,.doc"
-                    onChange={(e) => {
-                      handleSelectDocument(e.target.files?.[0] || null);
                       e.target.value = '';
                     }}
                     className="hidden"
