@@ -1589,3 +1589,41 @@
   }
   .souvenir-book-shell .edge-stack { transition: none; }
 }
+
+@keyframes souvenirThankYouPop {
+  0% { opacity: 0; transform: scale(0.75) translateY(10px); }
+  65% { opacity: 1; transform: scale(1.06) translateY(-2px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes souvenirConfettiFloat {
+  0% { opacity: 0; transform: translateY(12px) scale(0.6) rotate(0deg); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-28px) scale(1.15) rotate(140deg); }
+}
+
+@keyframes souvenirShimmerSlide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+.souvenir-book-shell .souvenir-thankyou-card {
+  animation: souvenirThankYouPop .55s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.souvenir-book-shell .souvenir-thankyou-badge {
+  animation: souvenirThankYouPop .6s .1s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+.souvenir-book-shell .souvenir-confetti-dot {
+  animation: souvenirConfettiFloat 2.1s ease-out infinite;
+}
+
+.souvenir-book-shell .souvenir-progress-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: souvenirShimmerSlide 1.3s linear infinite;
+}

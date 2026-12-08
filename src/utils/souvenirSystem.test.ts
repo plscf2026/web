@@ -174,3 +174,13 @@ test('7. Deep Link & Share Copy Link opens exact Souvenir Book page cleanly', ()
   assert.ok(initBookSrc.includes('navigator.clipboard?.writeText'), 'Share button must copy the deep link to clipboard reliably');
   assert.ok(initBookSrc.includes('viewOnPage'), 'Entry view must include View on Book Page control');
 });
+
+test('8. Submission Upload shows percentage progress overlay and Thank You celebration animation', () => {
+  const submitSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirSubmitAndTrack.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
+
+  assert.ok(submitSrc.includes('uploadProgress.percent'), 'Submission flow must render live percentage progress');
+  assert.ok(submitSrc.includes('souvenir-thankyou-card'), 'Completion receipt must render animated Thank You card');
+  assert.ok(cssSrc.includes('@keyframes souvenirThankYouPop'), 'Souvenir CSS must define Thank You entrance animation');
+  assert.ok(cssSrc.includes('@keyframes souvenirConfettiFloat'), 'Souvenir CSS must define confetti sparkle animation');
+});

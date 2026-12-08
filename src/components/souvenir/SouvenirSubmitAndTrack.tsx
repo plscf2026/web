@@ -125,8 +125,22 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
 
   const [mediaBusy, setMediaBusy] = useState<string | null>(null);
   const [submitBusy, setSubmitBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    percent: number;
+    stageBn: string;
+    stageEn: string;
+  }>({
+    percent: 0,
+    stageBn: 'প্রস্তুত হচ্ছে...',
+    stageEn: 'Preparing upload...',
+  });
   const [submitErr, setSubmitErr] = useState<string | null>(null);
-  const [receipt, setReceipt] = useState<{ trackingId: string; editToken: string } | null>(null);
+  const [receipt, setReceipt] = useState<{
+    trackingId: string;
+    editToken: string;
+    contributorName?: string;
+    title?: string;
+  } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // ── TRACK & EDIT STATE ──────────────────────────────────────────────────────
@@ -431,14 +445,25 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     }
   };
 
-  const uploadPreparedAttachments = async (images: PendingImageUpload[]) => {
+  const uploadPreparedAttachments = async (
+    images: PendingImageUpload[],
+    onStepDone?: (completedUnits: number, stageBn: string, stageEn: string) => void
+  ) => {
     const metadataList: Array<Omit<SouvenirAttachment, 'id' | 'signedUrl' | 'signedThumbnailUrl'>> = [];
-    for (const img of images) {
+    let unitsDone = 0;
+    for (let idx = 0; idx < images.length; idx++) {
+      const img = images[idx];
       const storagePath = await SouvenirService.uploadFileToPrivateBucket(
         'souvenir-images',
         img.compressed.primaryBlob,
         img.compressed.fileName,
         img.compressed.mimeType
+      );
+      unitsDone += 1;
+      onStepDone?.(
+        unitsDone,
+        `ছবি আপলোড হচ্ছে (${idx + 1}/${images.length})...`,
+        `Uploading image (${idx + 1}/${images.length})...`
       );
       const thumbnailPath = await SouvenirService.uploadFileToPrivateBucket(
         'souvenir-thumbnails',
@@ -499,20 +524,41 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     }
 
     setSubmitBusy(true);
+    const allImgs: PendingImageUpload[] = [
+      ...(authorPhoto ? [authorPhoto] : []),
+      ...supportingImages,
+    ];
+    const totalUploadUnits = Math.max(
+      1,
+      allImgs.length + (audioItem ? 1 : 0) + (docItem ? 1 : 0) + 1
+    );
+    const setStagePct = (unitsDone: number, stageBn: string, stageEn: string) => {
+      const pct = Math.min(92, Math.max(8, Math.round((unitsDone / totalUploadUnits) * 88) + 6));
+      setUploadProgress({ percent: pct, stageBn, stageEn });
+    };
+    setUploadProgress({
+      percent: 8,
+      stageBn: allImgs.length > 0 ? 'ছবি ও ফাইল প্রস্তুত করা হচ্ছে...' : 'তথ্য যাচাই করা হচ্ছে...',
+      stageEn: allImgs.length > 0 ? 'Preparing photos & media...' : 'Validating submission...',
+    });
+
+    let dbTickTimer: number | null = null;
     try {
-      const allImgs: PendingImageUpload[] = [
-        ...(authorPhoto ? [authorPhoto] : []),
-        ...supportingImages,
-      ];
-      const uploadedAttachments = await uploadPreparedAttachments(allImgs);
+      const uploadedAttachments = await uploadPreparedAttachments(allImgs, (done, bn, en) =>
+        setStagePct(done, bn, en)
+      );
+      let unitsCompleted = allImgs.length;
 
       if (audioItem) {
+        setStagePct(unitsCompleted, 'ভয়েস অডিও স্টোরেজে আপলোড হচ্ছে...', 'Uploading voice recording...');
         const audioPath = await SouvenirService.uploadFileToPrivateBucket(
           'souvenir-audio',
           audioItem.blob,
           audioItem.fileName,
           audioItem.mimeType
         );
+        unitsCompleted += 1;
+        setStagePct(unitsCompleted, 'ভয়েস অডিও সংরক্ষণ সম্পন্ন ✓', 'Voice audio uploaded ✓');
         uploadedAttachments.push({
           attachmentRole: 'audio',
           bucketName: 'souvenir-audio',
@@ -529,12 +575,15 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       }
 
       if (docItem) {
+        setStagePct(unitsCompleted, 'PDF / DOCX ডকুমেন্ট আপলোড হচ্ছে...', 'Uploading document file...');
         const docPath = await SouvenirService.uploadFileToPrivateBucket(
           'souvenir-documents',
           docItem.file,
           docItem.fileName,
           docItem.mimeType
         );
+        unitsCompleted += 1;
+        setStagePct(unitsCompleted, 'ডকুমেন্ট আপলোড সম্পন্ন ✓', 'Document uploaded ✓');
         uploadedAttachments.push({
           attachmentRole: 'document',
           bucketName: 'souvenir-documents',
@@ -549,13 +598,26 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         });
       }
 
+      setUploadProgress({
+        percent: 90,
+        stageBn: 'গ্লোবাল ডাটাবেজে স্মরণিকা সংরক্ষণ হচ্ছে...',
+        stageEn: 'Saving contribution to global database...',
+      });
+      dbTickTimer = window.setInterval(() => {
+        setUploadProgress((prev) =>
+          prev.percent < 97 ? { ...prev, percent: prev.percent + 1 } : prev
+        );
+      }, 220);
+
+      const submittedAuthor = contributorName.trim();
+      const submittedTitle = title.trim();
       const res = await SouvenirService.submitContribution({
-        contributorName: contributorName.trim(),
+        contributorName: submittedAuthor,
         contributorType,
         sscBatch: sscBatch.trim(),
         mobileNumber: mobileNumber.trim(),
         email: email.trim(),
-        title: title.trim(),
+        title: submittedTitle,
         categoryId,
         contentHtml: sanitizeSouvenirHtml(contentHtml),
         contentPlain: extractPlainTextFromHtml(contentHtml),
@@ -566,7 +628,26 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         captchaToken: captcha.token,
       });
 
-      setReceipt({ trackingId: res.trackingId, editToken: res.editToken });
+      if (dbTickTimer) {
+        window.clearInterval(dbTickTimer);
+        dbTickTimer = null;
+      }
+      setUploadProgress({
+        percent: 100,
+        stageBn: 'সফলভাবে সংরক্ষিত হয়েছে! ✓',
+        stageEn: 'Upload & Save Complete! ✓',
+      });
+      await new Promise((r) => window.setTimeout(r, 450));
+
+      setReceipt({
+        trackingId: res.trackingId,
+        editToken: res.editToken,
+        contributorName: submittedAuthor,
+        title: submittedTitle,
+      });
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
       // Clear form cleanly
       setContributorName('');
       setSscBatch('');
@@ -583,6 +664,10 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       setDocItem(null);
       await onRefreshConfig();
     } catch (err: any) {
+      if (dbTickTimer) {
+        window.clearInterval(dbTickTimer);
+        dbTickTimer = null;
+      }
       if (String(err?.message || '').startsWith('DUPLICATE_SUBMISSION:')) {
         const dupId = err.message.split('DUPLICATE_SUBMISSION:')[1];
         setSubmitErr(
@@ -595,6 +680,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       }
       await onRefreshConfig();
     } finally {
+      if (dbTickTimer) window.clearInterval(dbTickTimer);
       setSubmitBusy(false);
     }
   };
@@ -717,20 +803,62 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
 
     if (receipt) {
       return (
-        <div className="max-w-2xl mx-auto my-6 bg-[#fdf6e6] border-2 border-[#8c5d37] rounded-2xl p-6 sm:p-8 shadow-xl text-[#352116] space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <CheckCircle2 className="w-7 h-7" />
-            </div>
-            <div>
-              <h2 className="text-xl font-black text-emerald-900">
-                {isBn ? 'আপনার স্মরণিকা সফলভাবে জমা হয়েছে!' : 'Souvenir Submitted Successfully!'}
-              </h2>
-              <p className="text-xs sm:text-sm text-[#69523f]">
-                {isBn
-                  ? 'অবস্থা: Pending (সুপার অ্যাডমিন অনুমোদনের পর ওয়েবসাইটে প্রকাশিত হবে)'
-                  : 'Status: Pending Review (Will appear publicly once approved & published by Super Admin)'}
-              </p>
+        <div className="souvenir-thankyou-card max-w-2xl mx-auto my-6 bg-gradient-to-b from-[#fffaf0] to-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl p-6 sm:p-8 shadow-2xl text-[#352116] space-y-5 relative overflow-hidden">
+          {/* Celebratory Floating Confetti Banner */}
+          <div className="relative rounded-2xl bg-gradient-to-br from-emerald-800 via-emerald-700 to-[#5e2720] text-white p-5 sm:p-6 overflow-hidden shadow-lg">
+            <span
+              aria-hidden="true"
+              className="souvenir-confetti-dot absolute left-6 top-4 text-amber-300 text-lg"
+            >
+              ✦
+            </span>
+            <span
+              aria-hidden="true"
+              className="souvenir-confetti-dot absolute right-8 top-5 text-emerald-200 text-base"
+              style={{ animationDelay: '0.35s' }}
+            >
+              ★
+            </span>
+            <span
+              aria-hidden="true"
+              className="souvenir-confetti-dot absolute left-1/3 bottom-3 text-amber-200 text-sm"
+              style={{ animationDelay: '0.7s' }}
+            >
+              ❦
+            </span>
+            <span
+              aria-hidden="true"
+              className="souvenir-confetti-dot absolute right-1/4 bottom-4 text-yellow-300 text-base"
+              style={{ animationDelay: '1.05s' }}
+            >
+              ✨
+            </span>
+
+            <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left relative z-10">
+              <div className="souvenir-thankyou-badge w-16 h-16 rounded-full bg-white/15 border-2 border-amber-300 text-amber-200 flex items-center justify-center shrink-0 shadow-inner">
+                <CheckCircle2 className="w-10 h-10 text-emerald-200" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-[11px] font-black uppercase tracking-widest text-amber-200">
+                  {isBn
+                    ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর • ৬৫ বছর পূর্তি স্মরণিকা'
+                    : 'PLSC Faridpur • 65 Years Anniversary Souvenir'}
+                </p>
+                <h2 className="text-xl sm:text-2xl font-black text-white leading-snug">
+                  {isBn
+                    ? 'অসংখ্য ধন্যবাদ! আপনার স্মরণিকা সফলভাবে জমা হয়েছে 🎉'
+                    : 'Thank You! Your Souvenir Was Submitted Successfully 🎉'}
+                </h2>
+                <p className="text-xs sm:text-sm text-emerald-100 leading-relaxed">
+                  {receipt.contributorName
+                    ? isBn
+                      ? `প্রিয় ${receipt.contributorName}, আপনার মূল্যবান স্মৃতি ও লেখা আমাদের সংগ্রহে পৌঁছেছে। সুপার অ্যাডমিন যাচাই ও অনুমোদনের পর এটি ডিজিটাল ও মুদ্রিত স্মরণিকায় প্রকাশিত হবে।`
+                      : `Dear ${receipt.contributorName}, your cherished contribution is safely stored. It will be published after Super Admin review & approval.`
+                    : isBn
+                      ? 'আপনার লেখা ও ফাইলসমূহ নিরাপদে সংরক্ষিত হয়েছে। সুপার অ্যাডমিন অনুমোদনের পর ওয়েবসাইটে প্রকাশিত হবে।'
+                      : 'Your writing & media are safely stored and awaiting Super Admin review.'}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1159,6 +1287,71 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
             )}
           </div>
 
+          {submitBusy && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed inset-0 z-50 bg-[#24130bb8] backdrop-blur-sm flex items-center justify-center p-4"
+            >
+              <div className="w-full max-w-md bg-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl p-6 sm:p-7 shadow-2xl text-center space-y-4">
+                <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+                  <svg className="w-24 h-24 -rotate-90" viewBox="0 0 96 96">
+                    <circle
+                      cx="48"
+                      cy="48"
+                      r="40"
+                      stroke="#e5d3b3"
+                      strokeWidth="8"
+                      fill="none"
+                    />
+                    <circle
+                      cx="48"
+                      cy="48"
+                      r="40"
+                      stroke={uploadProgress.percent >= 100 ? '#059669' : '#732824'}
+                      strokeWidth="8"
+                      strokeLinecap="round"
+                      fill="none"
+                      strokeDasharray={251.3}
+                      strokeDashoffset={251.3 * (1 - uploadProgress.percent / 100)}
+                      style={{ transition: 'stroke-dashoffset 260ms ease, stroke 260ms ease' }}
+                    />
+                  </svg>
+                  <span className="absolute text-xl font-black tabular-nums text-[#352116]">
+                    {uploadProgress.percent}%
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="text-base sm:text-lg font-black text-[#352116]">
+                    {isBn ? 'স্মরণিকা আপলোড হচ্ছে...' : 'Uploading Your Souvenir...'}
+                  </h3>
+                  <p className="text-xs sm:text-sm font-semibold text-[#732824]">
+                    {isBn ? uploadProgress.stageBn : uploadProgress.stageEn}
+                  </p>
+                </div>
+
+                <div className="w-full h-3 rounded-full bg-[#e6d6bc] overflow-hidden relative">
+                  <div
+                    className={`h-full rounded-full relative souvenir-progress-shimmer ${
+                      uploadProgress.percent >= 100 ? 'bg-emerald-600' : 'bg-[#732824]'
+                    }`}
+                    style={{
+                      width: `${uploadProgress.percent}%`,
+                      transition: 'width 260ms ease',
+                    }}
+                  />
+                </div>
+
+                <p className="text-[11px] text-[#69523f]">
+                  {isBn
+                    ? 'অনুগ্রহ করে পেজটি বন্ধ করবেন না বা রিলোড দেবেন না।'
+                    : 'Please keep this page open until saving finishes.'}
+                </p>
+              </div>
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={submitBusy || mediaBusy !== null || recording}
@@ -1167,8 +1360,8 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
             <Send className="w-4 h-4" />
             {submitBusy
               ? isBn
-                ? 'ডাটাবেজ ও স্টোরেজে সংরক্ষণ হচ্ছে...'
-                : 'Uploading & Saving to Database...'
+                ? `আপলোড হচ্ছে (${uploadProgress.percent}%)...`
+                : `Uploading (${uploadProgress.percent}%)...`
               : isBn
                 ? 'স্মরণিকা জমা দিন'
                 : 'Submit Souvenir Contribution'}
