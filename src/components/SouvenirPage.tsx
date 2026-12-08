@@ -1,13 +1,15 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { BookOpen, PenSquare, SearchCheck, ShieldCheck } from 'lucide-react';
+import { BookOpen, PenSquare, RotateCcw, SearchCheck, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { Language } from '../types';
 import {
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
   DEFAULT_SOUVENIR_MEDIA_POLICY,
+  DEFAULT_SOUVENIR_READER_SETTINGS,
   SouvenirBookPresentationConfig,
   SouvenirCategory,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
+  SouvenirReaderSettings,
   SouvenirVerificationChallenge,
 } from '../types/souvenir';
 import { SouvenirService } from '../services/souvenirService';
@@ -79,6 +81,10 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
   const captchaSeqRef = useRef(0);
   const [publishedCount, setPublishedCount] = useState<number>(0);
   const [bookConfig, setBookConfig] = useState<SouvenirBookPresentationConfig | null>(null);
+  const [readerSettings, setReaderSettings] = useState<SouvenirReaderSettings>(
+    DEFAULT_SOUVENIR_READER_SETTINGS
+  );
+  const bgFetchAbortRef = useRef<AbortController | null>(null);
 
   const refreshCaptchaOnly = async (): Promise<SouvenirVerificationChallenge | null> => {
     const reqId = ++captchaSeqRef.current;
@@ -106,14 +112,21 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     const reqId = ++captchaSeqRef.current;
     setCaptchaLoading(true);
     setCaptchaError(null);
+    bgFetchAbortRef.current?.abort();
+    const bgAbort = new AbortController();
+    bgFetchAbortRef.current = bgAbort;
     try {
       const [cfg, catalog] = await Promise.all([
         SouvenirService.getPublicConfig(),
-        SouvenirService.getPublicCatalog({ page: 1, pageSize: 150 }),
+        SouvenirService.getPublicCatalog({ page: 1, pageSize: 200 }),
       ]);
       setFeatureFlags(cfg.featureFlags);
       setMediaPolicy(cfg.mediaPolicy);
       setCategories(cfg.categories);
+      if (cfg.readerSettings) {
+        setReaderSettings(cfg.readerSettings);
+        controllerRef.current?.setReaderSettings(cfg.readerSettings);
+      }
       if (catalog.bookConfig || cfg.bookConfig) {
         setBookConfig(catalog.bookConfig || cfg.bookConfig || null);
       }
@@ -126,13 +139,30 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
           setCaptchaError('Verification challenge could not be loaded.');
         }
       }
-      setPublishedCount(catalog.items.length);
+      setPublishedCount(Math.max(catalog.total, catalog.items.length));
 
       controllerRef.current?.setPublishedCatalog(
         catalog,
         cfg.categories,
         cfg.featureFlags.show_sample_demo_when_empty
       );
+
+      // Lazily stream remaining published pages in background when > 200 entries exist
+      if (catalog.total > catalog.items.length) {
+        const totalPages = Math.ceil(catalog.total / 200);
+        void (async () => {
+          for (let pg = 2; pg <= Math.min(totalPages, 30); pg += 1) {
+            if (bgAbort.signal.aborted) return;
+            try {
+              const nextBatch = await SouvenirService.getPublicCatalog({ page: pg, pageSize: 200 });
+              if (bgAbort.signal.aborted || nextBatch.items.length === 0) break;
+              controllerRef.current?.appendPublishedItems(nextBatch.items);
+            } catch {
+              break;
+            }
+          }
+        })();
+      }
 
       // Deep link support for sharing or audio QR codes: ?read=SUV-2027-XXXXXX
       if (typeof window !== 'undefined') {
@@ -170,6 +200,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     void refreshConfigAndCatalog();
 
     return () => {
+      bgFetchAbortRef.current?.abort();
       controller.destroy();
       controllerRef.current = null;
     };
@@ -280,9 +311,15 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
 
             <button
               type="button"
-              onClick={() => setActiveSection('read')}
+              onClick={() => {
+                setActiveSection('read');
+                window.requestAnimationFrame(() => {
+                  controllerRef.current?.openReader();
+                });
+              }}
               aria-pressed={activeSection === 'read'}
               className="souvenir-section-pill"
+              data-nav-read-souvenir="true"
             >
               <BookOpen className="w-4 h-4" />
               <span>{isBn ? 'স্মরণিকা পড়ুন' : 'Read Souvenir'}</span>
@@ -529,49 +566,78 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
           </button>
         </section>
 
-        <div data-sb-id="interior" className="interior" hidden>
+        <div
+          data-sb-id="interior"
+          className="interior"
+          data-minimal-controls={readerSettings.minimal_reading_controls ? 'true' : 'false'}
+          hidden
+        >
+          {/* Floating / Safe-Area Top-Right Luxury Navy & Gold Close Book Button */}
+          <button
+            type="button"
+            data-sb-id="immersive-close-x"
+            className="immersive-close-x"
+            aria-label="Close Book"
+            title="Close Book"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+
           <header className="toolbar">
-            <button
-              type="button"
-              data-sb-id="close-book"
-              className="button bar-button"
-              data-label="close"
-              aria-label="Return to the cover"
-            >
-              <span aria-hidden="true">←</span>
-              <span data-t="backCover">Cover</span>
-            </button>
-
-            <nav className="view-nav" data-label="bookNav" aria-label="Book views">
+            <div className="toolbar-primary-group">
               <button
                 type="button"
-                data-sb-id="reader-tab"
+                data-sb-id="close-book"
                 className="button bar-button"
-                data-tab="reader"
-                aria-pressed="true"
-                data-t="read"
+                data-label="close"
+                aria-label="Return to the cover"
               >
-                Read the book
+                <span aria-hidden="true">←</span>
+                <span data-t="backCover">Cover</span>
               </button>
+
+              <nav className="view-nav" data-label="bookNav" aria-label="Book views">
+                <button
+                  type="button"
+                  data-sb-id="reader-tab"
+                  className="button bar-button"
+                  data-tab="reader"
+                  aria-pressed="true"
+                  data-t="read"
+                >
+                  Read the book
+                </button>
+                <button
+                  type="button"
+                  data-sb-id="writer-tab"
+                  className="button bar-button"
+                  data-tab="writer"
+                  aria-pressed="false"
+                  data-t="write"
+                >
+                  Write a memory
+                </button>
+              </nav>
+
               <button
                 type="button"
-                data-sb-id="writer-tab"
-                className="button bar-button"
-                data-tab="writer"
-                aria-pressed="false"
-                data-t="write"
+                data-sb-id="reader-controls-toggle"
+                className="button bar-button minimal-tools-toggle"
+                aria-expanded="false"
+                aria-label={isBn ? 'পাঠ্য নিয়ন্ত্রণ' : 'Reader controls'}
+                title={isBn ? 'পাঠ্য নিয়ন্ত্রণ' : 'Reader controls'}
               >
-                Write a memory
+                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
               </button>
-            </nav>
+            </div>
 
-            <div className="toolbar-right">
+            <div className="toolbar-right" data-sb-id="toolbar-secondary-tools">
               <button
                 type="button"
                 data-sb-id="zoom-out"
                 className="button bar-button icon-button"
-                aria-label={isBn ? 'লেখা ছোট করুন' : 'Zoom out'}
-                title={isBn ? 'লেখা ছোট করুন' : 'Zoom out'}
+                aria-label={isBn ? 'জুম কমান' : 'Zoom out'}
+                title={isBn ? 'জুম কমান' : 'Zoom out'}
               >
                 A-
               </button>
@@ -579,15 +645,26 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
                 type="button"
                 data-sb-id="zoom-in"
                 className="button bar-button icon-button"
-                aria-label={isBn ? 'লেখা বড় করুন' : 'Zoom in'}
-                title={isBn ? 'লেখা বড় করুন' : 'Zoom in'}
+                aria-label={isBn ? 'জুম বাড়ান' : 'Zoom in'}
+                title={isBn ? 'জুম বাড়ান' : 'Zoom in'}
               >
                 A+
               </button>
               <button
                 type="button"
+                data-sb-id="zoom-reset"
+                className="button bar-button icon-button"
+                aria-label={isBn ? 'স্বাভাবিক মাপ' : 'Reset zoom'}
+                title={isBn ? 'স্বাভাবিক মাপ' : 'Reset zoom'}
+                hidden
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span data-sb-id="zoom-readout">100%</span>
+              </button>
+              <button
+                type="button"
                 data-sb-id="fullscreen-btn"
-                className="button bar-button"
+                className="button bar-button toolbar-fullscreen-btn"
                 data-t="fullscreenEnter"
                 aria-label="Fullscreen"
               >
@@ -621,6 +698,28 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
 
           <section data-sb-id="reader" className="reader-el">
             <div
+              data-sb-id="continue-reading-banner"
+              className="continue-reading-banner"
+              role="region"
+              aria-live="polite"
+              hidden
+            >
+              <p data-sb-id="continue-reading-msg" className="continue-reading-msg" />
+              <div className="continue-reading-actions">
+                <button
+                  type="button"
+                  data-sb-id="continue-reading-resume"
+                  className="button parchment-button continue-btn-primary"
+                />
+                <button
+                  type="button"
+                  data-sb-id="continue-reading-restart"
+                  className="button bar-button continue-btn-secondary"
+                />
+              </div>
+            </div>
+
+            <div
               data-sb-id="sample-notice"
               className="sample-notice"
               tabIndex={-1}
@@ -636,7 +735,11 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
                 className="edge-stack left-edge"
                 aria-hidden="true"
               />
-              <div data-sb-id="book" data-souvenir-book="true" />
+              <div data-sb-id="reader-zoom-viewport" className="reader-zoom-viewport">
+                <div data-sb-id="reader-zoom-surface" className="reader-zoom-surface">
+                  <div data-sb-id="book" data-souvenir-book="true" />
+                </div>
+              </div>
               <div
                 data-sb-id="right-edge-stack"
                 className="edge-stack right-edge"

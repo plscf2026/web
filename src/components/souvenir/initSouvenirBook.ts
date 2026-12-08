@@ -1,20 +1,28 @@
 import { BOOK_DEMO } from './souvenirDemoData';
 import {
+  DEFAULT_SOUVENIR_READER_SETTINGS,
   SouvenirBookPresentationConfig,
   SouvenirCategory,
   SouvenirChapterModel,
   SouvenirPageAssignmentMeta,
   SouvenirPageModel,
   SouvenirPageTemplate,
+  SouvenirReaderSettings,
   SouvenirSubmission,
   SouvenirVisualTheme,
 } from '../../types/souvenir';
-import { PublicSouvenirCatalogResponse } from '../../services/souvenirService';
+import { PublicSouvenirCatalogResponse, SouvenirService } from '../../services/souvenirService';
 import { resolvePlayableAudioUrl, sanitizeSouvenirHtml } from '../../utils/souvenirMedia';
 import {
   extractTextSlice,
   getTemplateMeta,
 } from '../../utils/souvenirEditorialEngine';
+import {
+  clampZoomScale,
+  computePinchDistance,
+  computeReaderLayoutDimensions,
+  computeVisibleHydrationWindow,
+} from '../../utils/souvenirReaderViewport';
 
 export type BookLanguage = 'bn' | 'en';
 
@@ -88,11 +96,15 @@ interface PhotoDragState {
 
 export interface SouvenirBookController {
   setLanguage: (lang: BookLanguage) => void;
+  setReaderSettings: (settings: SouvenirReaderSettings) => void;
+  openReader: (target?: 'reader' | 'sample') => void;
+  closeReader: () => void;
   setPublishedCatalog: (
     catalog: PublicSouvenirCatalogResponse,
     categories: SouvenirCategory[],
     showSampleWhenEmpty?: boolean
   ) => void;
+  appendPublishedItems: (moreItems: SouvenirSubmission[]) => void;
   openEntryByTrackingId: (trackingId: string) => void;
   destroy: () => void;
 }
@@ -549,7 +561,21 @@ export function initSouvenirBook(
   let publishedChapters: SouvenirChapterModel[] = [];
   let publishedAssignments: SouvenirPageAssignmentMeta[] = [];
   let bookConfig: SouvenirBookPresentationConfig | null = null;
+  let readerSettings: SouvenirReaderSettings = { ...DEFAULT_SOUVENIR_READER_SETTINGS };
   let zoomScale = 1;
+  let visualZoom = 1;
+  let panX = 0;
+  let panY = 0;
+  let savedScrollY = 0;
+  let lastTriggerEl: HTMLElement | null = null;
+  let pushedReaderHistory = false;
+  let ignorePopstateOnce = false;
+  let continueBannerDismissed = false;
+  let progressSaveTimer: number | undefined;
+  let hydratedFolios = new Set<number>();
+  let pageShells: HTMLElement[] = [];
+  const preloadedMedia = new Set<string>();
+  const rawSubmissionsById = new Map<string, SouvenirSubmission>();
   let showSampleFallback = true;
   let activeCategoryMap = new Map(CATEGORIES);
   let photos: string[] = [];
@@ -2266,6 +2292,75 @@ export function initSouvenirBook(
     return page;
   }
 
+  function renderLazyPageShell(model: PageModel, index: number): HTMLElement {
+    const tpl: SouvenirPageTemplate = model.layoutTemplate || 'classic_multi_story';
+    const theme: SouvenirVisualTheme = model.visualTheme || 'heritage_ivory';
+    const page = element(
+      'section',
+      `folio-page parchment tpl-page-${tpl} theme-${theme} kind-${model.pageKind || 'editorial'} is-lazy-shell`
+    );
+    page.dataset.folioIndex = String(index + 1);
+    page.dataset.hydrated = '0';
+    const skeleton = element('div', 'page-inner lazy-page-skeleton');
+    const heading = element('div', 'page-heading');
+    heading.append(element('h2', '', model.sampleHeading || t('leaves')));
+    const shimmer = element('div', 'lazy-skeleton-lines');
+    shimmer.innerHTML = '<span></span><span></span><span></span>';
+    const pnum = element('span', 'page-num', toRoman(index + 1));
+    skeleton.append(heading, shimmer, pnum);
+    page.append(skeleton);
+    return page;
+  }
+
+  function hydrateFolioWindow(visibleFolios: number[]): void {
+    if (destroyed || pages.length === 0) return;
+    const windowSet = computeVisibleHydrationWindow(visibleFolios, pages.length, 3);
+    for (const folio of windowSet) {
+      const idx = folio - 1;
+      const shell = pageShells[idx];
+      const model = pages[idx];
+      if (!shell || !model) continue;
+      if (shell.dataset.hydrated !== '1') {
+        const rendered = renderPage(model, idx);
+        shell.className = rendered.className;
+        shell.replaceChildren(...Array.from(rendered.childNodes));
+        shell.dataset.hydrated = '1';
+        hydratedFolios.add(folio);
+      }
+      // Preload nearby photos for smooth next/previous page flips
+      if (model.type === 'memories') {
+        for (const item of model.items) {
+          const url = item.thumbnails?.[0] || item.photos?.[0];
+          if (url && !preloadedMedia.has(url)) {
+            preloadedMedia.add(url);
+            const pre = new Image();
+            pre.decoding = 'async';
+            pre.src = url;
+          }
+        }
+      }
+    }
+
+    // Release far-away heavy DOM on very large 40+ page editions to keep mobile RAM low
+    if (pages.length > 40) {
+      const center = visibleFolios[0] || currentFolio;
+      for (const folio of Array.from(hydratedFolios)) {
+        if (Math.abs(folio - center) > 12) {
+          const idx = folio - 1;
+          const shell = pageShells[idx];
+          const model = pages[idx];
+          if (shell && model && shell.dataset.hydrated === '1') {
+            const lazy = renderLazyPageShell(model, idx);
+            shell.className = lazy.className;
+            shell.replaceChildren(...Array.from(lazy.childNodes));
+            shell.dataset.hydrated = '0';
+            hydratedFolios.delete(folio);
+          }
+        }
+      }
+    }
+  }
+
   function buildLivePages(width: number, height: number): PageModel[] {
     const result: PageModel[] = [];
 
@@ -2436,6 +2531,10 @@ export function initSouvenirBook(
       .filter((page) => page >= 1 && page <= pages.length);
     const first = visible[0] || currentFolio;
     const last = visible[visible.length - 1] || currentFolio;
+    hydrateFolioWindow(visible.length > 0 ? visible : [currentFolio]);
+    if (!isSample && entries.length > 0 && (currentFolio > 1 || continueBannerDismissed)) {
+      saveCurrentFolioProgress(currentFolio, pages.length);
+    }
     const folioNode = qs('folio');
     folioNode.textContent = first === last ? toRoman(first) : `${toRoman(first)}–${toRoman(last)}`;
     folioNode.setAttribute(
@@ -2525,18 +2624,30 @@ export function initSouvenirBook(
       pendingFocusEntryId = null;
     }
     if (desktop) replacement.append(element('div', 'parchment sheet-spacer'));
-    pages.forEach((page, index) => replacement.append(renderPage(page, index)));
+    const useLazyShells = pages.length > 36;
+    hydratedFolios = new Set<number>();
+    const initialWindow = computeVisibleHydrationWindow([currentFolio], pages.length, 3);
+    pageShells = pages.map((page, index) => {
+      if (!useLazyShells || initialWindow.has(index + 1)) {
+        const node = renderPage(page, index);
+        node.dataset.hydrated = '1';
+        hydratedFolios.add(index + 1);
+        return node;
+      }
+      return renderLazyPageShell(page, index);
+    });
+    pageShells.forEach((node) => replacement.append(node));
     currentFolio = Math.min(Math.max(currentFolio, 1), pages.length);
     engine = jQueryFn(replacement);
-    const quickTurn = reducedMotion?.matches;
+    const quickTurn = Boolean(reducedMotion?.matches) || !readerSettings.page_turn_animation;
     engine.turn({
       width,
       height,
       display: desktop ? 'double' : 'single',
       page: toPhysical(currentFolio),
-      duration: quickTurn ? 1 : 660,
+      duration: quickTurn ? 1 : 620,
       gradients: true,
-      elevation: 68,
+      elevation: 64,
       turnCorners: 'bl,br',
       when: {
         turning(event: any, physical: number) {
@@ -2544,13 +2655,15 @@ export function initSouvenirBook(
             event.preventDefault();
             return;
           }
+          const targetFolio = Math.max(1, Math.min(pages.length, physical - Number(desktop)));
+          hydrateFolioWindow([targetFolio]);
           const direction = physical > toPhysical(currentFolio) ? 1 : -1;
           turning = true;
           window.clearTimeout(navigationTimer);
           navigationTimer = window.setTimeout(() => {
             turning = false;
             syncReader();
-          }, 1100);
+          }, quickTurn ? 80 : 950);
           playBookRecording(pageFlipAudio, {
             rate: quickTurn ? 1.35 : 1.16,
             fallback: quickTurn ? 'quick' : 'turn',
@@ -2565,6 +2678,7 @@ export function initSouvenirBook(
       },
     });
     syncReader();
+    void checkAndOfferContinueReading();
   }
 
   function openEntryPageInBook(entry: SouvenirEntry): void {
@@ -2594,18 +2708,241 @@ export function initSouvenirBook(
     engine.turn(direction);
   }
 
+  function setVisualZoom(nextScale: number, nextPanX = panX, nextPanY = panY): void {
+    if (!readerSettings.zoom_controls && nextScale !== 1) return;
+    visualZoom = clampZoomScale(nextScale);
+    if (visualZoom <= 1.01) {
+      visualZoom = 1;
+      panX = 0;
+      panY = 0;
+    } else {
+      const maxX = Math.max(0, (stage.clientWidth * (visualZoom - 1)) / 2 + 24);
+      const maxY = Math.max(0, (stage.clientHeight * (visualZoom - 1)) / 2 + 24);
+      panX = Math.max(-maxX, Math.min(maxX, nextPanX));
+      panY = Math.max(-maxY, Math.min(maxY, nextPanY));
+    }
+    const surface = root.querySelector<HTMLElement>('[data-sb-id="reader-zoom-surface"]');
+    if (surface) {
+      surface.style.setProperty('--reader-scale', String(visualZoom));
+      surface.style.setProperty('--reader-pan-x', `${Math.round(panX)}px`);
+      surface.style.setProperty('--reader-pan-y', `${Math.round(panY)}px`);
+      surface.classList.toggle('is-zoomed', visualZoom > 1.01);
+    }
+    stage.classList.toggle('is-zoomed', visualZoom > 1.01);
+    const resetBtn = root.querySelector<HTMLButtonElement>('[data-sb-id="zoom-reset"]');
+    const readout = root.querySelector<HTMLElement>('[data-sb-id="zoom-readout"]');
+    if (resetBtn) resetBtn.hidden = visualZoom <= 1.01;
+    if (readout) readout.textContent = `${Math.round(visualZoom * 100)}%`;
+  }
+
+  function saveCurrentFolioProgress(folio: number, total: number): void {
+    if (isSample || !readerSettings.continue_reading_enabled || folio < 1) return;
+    try {
+      window.sessionStorage?.setItem('plsc_souvenir_reader_session_folio', String(folio));
+    } catch {
+      // ignore storage errors in private contexts
+    }
+    window.clearTimeout(progressSaveTimer);
+    progressSaveTimer = window.setTimeout(() => {
+      void SouvenirService.computeReaderVisitorKey().then((vKey) => {
+        if (vKey) {
+          void SouvenirService.saveReadingProgress(vKey, folio, total).catch(() => undefined);
+        }
+      });
+    }, 550);
+  }
+
+  async function checkAndOfferContinueReading(): Promise<void> {
+    const banner = root.querySelector<HTMLElement>('[data-sb-id="continue-reading-banner"]');
+    if (!banner) return;
+    if (!readerSettings.continue_reading_enabled || continueBannerDismissed || isSample || entries.length === 0 || pages.length <= 1 || currentFolio > 1) {
+      banner.hidden = true;
+      return;
+    }
+    let savedFolio = 0;
+    try {
+      const vKey = await SouvenirService.computeReaderVisitorKey();
+      if (vKey) {
+        const remote = await SouvenirService.getReadingProgress(vKey);
+        if (remote?.found && remote.lastFolio > 1) savedFolio = remote.lastFolio;
+      }
+      if (!savedFolio) {
+        const sessionVal = Number(window.sessionStorage?.getItem('plsc_souvenir_reader_session_folio') || '0');
+        if (sessionVal > 1) savedFolio = sessionVal;
+      }
+    } catch {
+      savedFolio = 0;
+    }
+    if (destroyed || savedFolio <= 1 || savedFolio > pages.length) {
+      banner.hidden = true;
+      return;
+    }
+    const msgNode = root.querySelector<HTMLElement>('[data-sb-id="continue-reading-msg"]');
+    const resumeBtn = root.querySelector<HTMLButtonElement>('[data-sb-id="continue-reading-resume"]');
+    const restartBtn = root.querySelector<HTMLButtonElement>('[data-sb-id="continue-reading-restart"]');
+    if (!msgNode || !resumeBtn || !restartBtn) return;
+    msgNode.textContent =
+      language === 'bn'
+        ? `আপনি সর্বশেষ ${num(savedFolio)} নম্বর পৃষ্ঠায় ছিলেন। সেখান থেকে পড়া শুরু করবেন?`
+        : `You were last on page ${savedFolio}. Continue from there?`;
+    resumeBtn.textContent = language === 'bn' ? 'পড়া চালিয়ে যান' : 'Continue Reading';
+    restartBtn.textContent = language === 'bn' ? 'শুরু থেকে পড়ুন' : 'Start from Beginning';
+    banner.dataset.savedFolio = String(savedFolio);
+    banner.hidden = false;
+  }
+
+  function setBackgroundSiteInert(lock: boolean): void {
+    if (typeof document === 'undefined') return;
+    const html = document.documentElement;
+    const body = document.body;
+    if (lock) {
+      if (html.getAttribute('data-souvenir-reader-immersive') !== 'true') {
+        html.dataset.sbPrevOverflow = html.style.overflow || '';
+        body.dataset.sbPrevOverflow = body.style.overflow || '';
+        body.dataset.sbPrevOverscroll = body.style.overscrollBehavior || '';
+      }
+      html.setAttribute('data-souvenir-reader-immersive', 'true');
+      html.style.overflow = 'hidden';
+      body.style.overflow = 'hidden';
+      body.style.overscrollBehavior = 'none';
+      interior.classList.add('is-immersive-reader');
+      const appShell = document.getElementById('root')?.firstElementChild;
+      if (appShell) {
+        Array.from(appShell.children).forEach((child) => {
+          if (child.tagName.toLowerCase() !== 'main') {
+            const el = child as HTMLElement & { inert: boolean };
+            el.dataset.sbPrevVis = el.style.visibility || '';
+            el.style.visibility = 'hidden';
+            el.style.pointerEvents = 'none';
+            el.inert = true;
+            el.setAttribute('aria-hidden', 'true');
+            el.setAttribute('data-sb-bg-hidden', 'true');
+          }
+        });
+      }
+      const portalNav = root.querySelector<HTMLElement>('.souvenir-portal-nav');
+      if (portalNav) {
+        portalNav.dataset.sbPrevVis = portalNav.style.visibility || '';
+        portalNav.style.visibility = 'hidden';
+        portalNav.style.pointerEvents = 'none';
+        (portalNav as HTMLElement & { inert: boolean }).inert = true;
+        portalNav.setAttribute('aria-hidden', 'true');
+      }
+      (cover as HTMLElement & { inert: boolean }).inert = true;
+      cover.setAttribute('aria-hidden', 'true');
+    } else {
+      if (html.getAttribute('data-souvenir-reader-immersive') === 'true') {
+        html.style.overflow = html.dataset.sbPrevOverflow || '';
+        body.style.overflow = body.dataset.sbPrevOverflow || '';
+        body.style.overscrollBehavior = body.dataset.sbPrevOverscroll || '';
+        delete html.dataset.sbPrevOverflow;
+        delete body.dataset.sbPrevOverflow;
+        delete body.dataset.sbPrevOverscroll;
+      }
+      html.removeAttribute('data-souvenir-reader-immersive');
+      interior.classList.remove('is-immersive-reader');
+      document.querySelectorAll<HTMLElement>('[data-sb-bg-hidden="true"]').forEach((el) => {
+        el.style.visibility = el.dataset.sbPrevVis || '';
+        el.style.pointerEvents = '';
+        delete el.dataset.sbPrevVis;
+        (el as HTMLElement & { inert: boolean }).inert = false;
+        el.removeAttribute('aria-hidden');
+        el.removeAttribute('data-sb-bg-hidden');
+      });
+      const portalNav = root.querySelector<HTMLElement>('.souvenir-portal-nav');
+      if (portalNav) {
+        portalNav.style.visibility = portalNav.dataset.sbPrevVis || '';
+        portalNav.style.pointerEvents = '';
+        delete portalNav.dataset.sbPrevVis;
+        (portalNav as HTMLElement & { inert: boolean }).inert = false;
+        portalNav.removeAttribute('aria-hidden');
+      }
+      (cover as HTMLElement & { inert: boolean }).inert = false;
+      cover.removeAttribute('aria-hidden');
+    }
+  }
+
+  function openImmersiveOverlay(): void {
+    if (!readerSettings.immersive_mobile_reader) {
+      setBackgroundSiteInert(false);
+      return;
+    }
+    if (document.documentElement.getAttribute('data-souvenir-reader-immersive') !== 'true') {
+      savedScrollY = window.scrollY || window.pageYOffset || 0;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && root.contains(activeEl) && !interior.contains(activeEl)) {
+        lastTriggerEl = activeEl;
+      } else {
+        lastTriggerEl =
+          cover.querySelector<HTMLElement>('.cover-primary') ||
+          root.querySelector<HTMLElement>('[data-nav-read-souvenir="true"]');
+      }
+    }
+    setBackgroundSiteInert(true);
+    if (!pushedReaderHistory && typeof window !== 'undefined' && window.history?.pushState) {
+      pushedReaderHistory = true;
+      window.history.pushState({ souvenirReaderOpen: true }, '');
+    }
+  }
+
+  function closeReaderOverlay(options?: { fromPopstate?: boolean }): void {
+    setVisualZoom(1, 0, 0);
+    const wasImmersive =
+      document.documentElement.getAttribute('data-souvenir-reader-immersive') === 'true' ||
+      interior.classList.contains('is-immersive-reader');
+    const restoreScroll = savedScrollY;
+    const focusBackEl = lastTriggerEl;
+
+    if (wasImmersive) {
+      setBackgroundSiteInert(false);
+    }
+
+    if (!options?.fromPopstate && pushedReaderHistory && typeof window !== 'undefined') {
+      if (window.history.state && (window.history.state as { souvenirReaderOpen?: boolean }).souvenirReaderOpen) {
+        ignorePopstateOnce = true;
+        window.history.back();
+      }
+      pushedReaderHistory = false;
+    } else {
+      pushedReaderHistory = false;
+    }
+
+    showMode('cover');
+
+    if (wasImmersive) {
+      window.scrollTo({ top: restoreScroll, behavior: 'instant' as ScrollBehavior });
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: restoreScroll, behavior: 'instant' as ScrollBehavior });
+        if (focusBackEl && focusBackEl.isConnected) {
+          focusBackEl.focus({ preventScroll: true });
+        } else {
+          cover.querySelector<HTMLElement>('.cover-primary')?.focus({ preventScroll: true });
+        }
+      });
+    } else {
+      cover.querySelector<HTMLElement>('.cover-primary')?.focus({ preventScroll: true });
+    }
+  }
+
   function readerDimensions() {
-    const width = Math.max(240, stage.clientWidth || Math.min(window.innerWidth - 32, 1450));
-    return {
-      width,
-      height: stage.clientHeight || Math.max(405, window.innerHeight - 190),
-      doublePage: window.innerWidth >= 720,
-    };
+    const stageW = stage.clientWidth || Math.min(window.innerWidth - 16, 1450);
+    const stageH = stage.clientHeight || Math.max(360, window.innerHeight - 135);
+    return computeReaderLayoutDimensions(
+      stageW,
+      stageH,
+      window.innerWidth,
+      window.innerHeight,
+      readerSettings
+    );
   }
 
   function showMode(target: 'cover' | 'reader' | 'writer' | 'sample'): void {
     if (destroyed) return;
     if (target === 'writer' && callbacks?.onRequestSubmitMode) {
+      if (document.documentElement.getAttribute('data-souvenir-reader-immersive') === 'true') {
+        setBackgroundSiteInert(false);
+        pushedReaderHistory = false;
+      }
       callbacks.onRequestSubmitMode();
       return;
     }
@@ -2629,20 +2966,36 @@ export function initSouvenirBook(
     qs('sample-notice').hidden = mode !== 'reader' || !showingSampleMemories();
     qs('reader-tab').setAttribute('aria-pressed', String(mode === 'reader' && !isSample));
     qs('writer-tab').setAttribute('aria-pressed', String(mode === 'writer'));
+
     if (mode === 'reader') {
-      const dimensions = readerDimensions();
-      layoutSize = JSON.stringify(dimensions);
-      if ((window as unknown as { jQuery?: any }).jQuery?.fn?.turn) {
-        rebuildFixedPageLayout(dimensions);
-      } else {
-        void ensureTurnJs().then(() => {
-          if (!destroyed && mode === 'reader') {
-            const latestDimensions = readerDimensions();
-            layoutSize = JSON.stringify(latestDimensions);
-            rebuildFixedPageLayout(latestDimensions);
-          }
-        });
-      }
+      setVisualZoom(1, 0, 0);
+      openImmersiveOverlay();
+      interior.setAttribute('data-minimal-controls', readerSettings.minimal_reading_controls ? 'true' : 'false');
+      const zoomInBtn = root.querySelector<HTMLElement>('[data-sb-id="zoom-in"]');
+      const zoomOutBtn = root.querySelector<HTMLElement>('[data-sb-id="zoom-out"]');
+      if (zoomInBtn) zoomInBtn.hidden = !readerSettings.zoom_controls;
+      if (zoomOutBtn) zoomOutBtn.hidden = !readerSettings.zoom_controls;
+
+      window.requestAnimationFrame(() => {
+        if (destroyed || mode !== 'reader') return;
+        const dimensions = readerDimensions();
+        interior.setAttribute('data-device-class', dimensions.deviceClass);
+        interior.setAttribute('data-page-mode', dimensions.doublePage ? 'double' : 'single');
+        layoutSize = JSON.stringify(dimensions);
+        if ((window as unknown as { jQuery?: any }).jQuery?.fn?.turn) {
+          rebuildFixedPageLayout(dimensions);
+        } else {
+          void ensureTurnJs().then(() => {
+            if (!destroyed && mode === 'reader') {
+              const latestDimensions = readerDimensions();
+              interior.setAttribute('data-device-class', latestDimensions.deviceClass);
+              interior.setAttribute('data-page-mode', latestDimensions.doublePage ? 'double' : 'single');
+              layoutSize = JSON.stringify(latestDimensions);
+              rebuildFixedPageLayout(latestDimensions);
+            }
+          });
+        }
+      });
     } else if (target === 'writer') {
       updateForm();
     }
@@ -2653,6 +3006,12 @@ export function initSouvenirBook(
     if (target === 'writer' && callbacks?.onRequestSubmitMode) {
       callbacks.onRequestSubmitMode();
       return;
+    }
+    if ((target === 'reader' || target === 'sample') && readerSettings.immersive_mobile_reader) {
+      lastTriggerEl =
+        (document.activeElement as HTMLElement | null) ||
+        cover.querySelector<HTMLElement>('.cover-primary');
+      savedScrollY = window.scrollY || window.pageYOffset || 0;
     }
     opening = true;
     const vendorPromise = target === 'reader' || target === 'sample' ? ensureTurnJs().catch(() => null) : null;
@@ -2667,10 +3026,14 @@ export function initSouvenirBook(
       cover.classList.remove('is-opening');
       opening = false;
       showMode(target);
-      const focusTarget = target === 'sample' ? qs('sample-notice') : qs(`${target}-tab`);
-      focusTarget.focus();
+      const focusTarget =
+        target === 'sample'
+          ? qs('sample-notice')
+          : root.querySelector<HTMLElement>('[data-sb-id="immersive-close-x"]') || qs(`${target}-tab`);
+      focusTarget.focus({ preventScroll: true });
     };
-    const delay = reducedMotion?.matches ? 0 : 825;
+    const quickOpen = Boolean(reducedMotion?.matches) || !readerSettings.page_turn_animation;
+    const delay = quickOpen ? 0 : 480;
     coverTimer = window.setTimeout(() => {
       if (vendorPromise) {
         void vendorPromise.then(finish);
@@ -2682,40 +3045,132 @@ export function initSouvenirBook(
 
   function initPageCornerDragPhysics(): void {
     let gesture: { id: number; x: number; y: number } | null = null;
+    let panOrigin: { id: number; startX: number; startY: number; basePanX: number; basePanY: number } | null = null;
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let pinchedThisTouch = false;
+    let lastTapAt = 0;
+    let lastTapPos = { x: 0, y: 0 };
+
     stage.addEventListener(
       'pointerdown',
       (event) => {
-        if (!event.isPrimary || event.button !== 0 || (event.target as HTMLElement | null)?.closest('button')) {
+        if ((event.target as HTMLElement | null)?.closest('button, a, select, input, textarea')) {
           return;
         }
+        activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+        if (activePointers.size === 2 && readerSettings.zoom_controls) {
+          const pts = Array.from(activePointers.values());
+          pinchStartDist = computePinchDistance(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+          pinchStartScale = visualZoom;
+          pinchedThisTouch = true;
+          gesture = null;
+          panOrigin = null;
+          return;
+        }
+
+        if (!event.isPrimary || event.button !== 0) return;
+
+        // Double-tap zoom toggle (1.0x <-> 1.65x) on non-interactive reading surface
+        const now = Date.now();
+        if (
+          mode === 'reader' &&
+          readerSettings.zoom_controls &&
+          now - lastTapAt < 300 &&
+          Math.hypot(event.clientX - lastTapPos.x, event.clientY - lastTapPos.y) < 28
+        ) {
+          lastTapAt = 0;
+          pinchedThisTouch = true;
+          gesture = null;
+          panOrigin = null;
+          if (visualZoom > 1.05) {
+            setVisualZoom(1, 0, 0);
+          } else {
+            const bounds = stage.getBoundingClientRect();
+            const offsetX = bounds.width / 2 - (event.clientX - bounds.left);
+            const offsetY = bounds.height / 2 - (event.clientY - bounds.top);
+            setVisualZoom(1.65, offsetX * 0.55, offsetY * 0.55);
+          }
+          return;
+        }
+        lastTapAt = now;
+        lastTapPos = { x: event.clientX, y: event.clientY };
+
+        if (visualZoom > 1.02) {
+          panOrigin = {
+            id: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            basePanX: panX,
+            basePanY: panY,
+          };
+          gesture = null;
+          return;
+        }
+
         const bounds = stage.getBoundingClientRect();
         const x = event.clientX - bounds.left;
         const y = event.clientY - bounds.top;
-        if (y > bounds.height - 105 && (x < 105 || x > bounds.width - 105)) return;
+        if (y > bounds.height - 96 && (x < 96 || x > bounds.width - 96)) return;
         gesture = { id: event.pointerId, x: event.clientX, y: event.clientY };
       },
       { signal }
     );
+
     window.addEventListener(
-      'pointerup',
+      'pointermove',
       (event) => {
-        if (gesture?.id !== event.pointerId) return;
-        const distance = event.clientX - gesture.x;
-        const rise = event.clientY - gesture.y;
-        gesture = null;
-        if (mode === 'reader' && Math.abs(distance) > 54 && Math.abs(distance) > Math.abs(rise) * 1.3) {
-          step(distance < 0 ? 'next' : 'previous');
+        if (!activePointers.has(event.pointerId)) return;
+        activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+        if (activePointers.size === 2 && pinchStartDist > 10 && readerSettings.zoom_controls) {
+          const pts = Array.from(activePointers.values());
+          const curDist = computePinchDistance(pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+          setVisualZoom(pinchStartScale * (curDist / pinchStartDist));
+          return;
+        }
+
+        if (panOrigin?.id === event.pointerId && visualZoom > 1.02) {
+          const dx = event.clientX - panOrigin.startX;
+          const dy = event.clientY - panOrigin.startY;
+          setVisualZoom(visualZoom, panOrigin.basePanX + dx, panOrigin.basePanY + dy);
         }
       },
       { signal }
     );
-    window.addEventListener(
-      'pointercancel',
-      () => {
+
+    const endPointer = (event: PointerEvent, allowSwipe: boolean) => {
+      activePointers.delete(event.pointerId);
+      if (panOrigin?.id === event.pointerId) panOrigin = null;
+      if (activePointers.size < 2) {
+        pinchStartDist = 0;
+      }
+      if (gesture?.id === event.pointerId) {
+        const distance = event.clientX - gesture.x;
+        const rise = event.clientY - gesture.y;
         gesture = null;
-      },
-      { signal }
-    );
+        if (
+          allowSwipe &&
+          !pinchedThisTouch &&
+          mode === 'reader' &&
+          readerSettings.swipe_navigation &&
+          visualZoom <= 1.02 &&
+          !turning &&
+          Math.abs(distance) > 50 &&
+          Math.abs(distance) > Math.abs(rise) * 1.25
+        ) {
+          step(distance < 0 ? 'next' : 'previous');
+        }
+      }
+      if (activePointers.size === 0) {
+        pinchedThisTouch = false;
+      }
+    };
+
+    window.addEventListener('pointerup', (event) => endPointer(event, true), { signal });
+    window.addEventListener('pointercancel', (event) => endPointer(event, false), { signal });
   }
 
   root.addEventListener(
@@ -2747,8 +3202,64 @@ export function initSouvenirBook(
   qs('close-book').addEventListener(
     'click',
     () => {
-      showMode('cover');
-      cover.querySelector<HTMLElement>('.cover-primary')?.focus();
+      closeReaderOverlay();
+    },
+    { signal }
+  );
+
+  root.querySelector('[data-sb-id="immersive-close-x"]')?.addEventListener(
+    'click',
+    () => {
+      closeReaderOverlay();
+    },
+    { signal }
+  );
+
+  root.querySelector<HTMLButtonElement>('[data-sb-id="reader-controls-toggle"]')?.addEventListener(
+    'click',
+    (event) => {
+      const btn = event.currentTarget as HTMLButtonElement;
+      const expanded = btn.getAttribute('aria-expanded') === 'true';
+      btn.setAttribute('aria-expanded', String(!expanded));
+      interior.classList.toggle('show-secondary-tools', !expanded);
+    },
+    { signal }
+  );
+
+  root.querySelector('[data-sb-id="continue-reading-resume"]')?.addEventListener(
+    'click',
+    () => {
+      const banner = root.querySelector<HTMLElement>('[data-sb-id="continue-reading-banner"]');
+      const target = Number(banner?.dataset.savedFolio || '0');
+      continueBannerDismissed = true;
+      if (banner) banner.hidden = true;
+      if (target > 1) navigateTo(target);
+    },
+    { signal }
+  );
+
+  root.querySelector('[data-sb-id="continue-reading-restart"]')?.addEventListener(
+    'click',
+    () => {
+      const banner = root.querySelector<HTMLElement>('[data-sb-id="continue-reading-banner"]');
+      continueBannerDismissed = true;
+      if (banner) banner.hidden = true;
+      saveCurrentFolioProgress(1, pages.length);
+      navigateTo(1);
+    },
+    { signal }
+  );
+
+  window.addEventListener(
+    'popstate',
+    () => {
+      if (ignorePopstateOnce) {
+        ignorePopstateOnce = false;
+        return;
+      }
+      if (mode === 'reader') {
+        closeReaderOverlay({ fromPopstate: true });
+      }
     },
     { signal }
   );
@@ -2901,11 +3412,22 @@ export function initSouvenirBook(
   );
 
   const applyZoom = (delta: number) => {
-    zoomScale = Math.min(1.25, Math.max(0.88, Number((zoomScale + delta).toFixed(2))));
+    if (!readerSettings.zoom_controls) return;
+    zoomScale = Math.min(1.25, Math.max(0.92, Number((zoomScale + delta * 0.3).toFixed(2))));
     root.style.setProperty('--book-zoom', String(zoomScale));
+    setVisualZoom(visualZoom + delta);
   };
-  root.querySelector('[data-sb-id="zoom-in"]')?.addEventListener('click', () => applyZoom(0.08), { signal });
-  root.querySelector('[data-sb-id="zoom-out"]')?.addEventListener('click', () => applyZoom(-0.08), { signal });
+  root.querySelector('[data-sb-id="zoom-in"]')?.addEventListener('click', () => applyZoom(0.2), { signal });
+  root.querySelector('[data-sb-id="zoom-out"]')?.addEventListener('click', () => applyZoom(-0.2), { signal });
+  root.querySelector('[data-sb-id="zoom-reset"]')?.addEventListener(
+    'click',
+    () => {
+      zoomScale = 1;
+      root.style.setProperty('--book-zoom', '1');
+      setVisualZoom(1, 0, 0);
+    },
+    { signal }
+  );
 
   form.addEventListener('submit', (e) => saveEntry(e as SubmitEvent), { signal });
   voiceButton.addEventListener(
@@ -3065,6 +3587,11 @@ export function initSouvenirBook(
       if (mode !== 'reader' || dialog.open || sampleIndex.open || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
+      if (event.key === 'Escape' && mode === 'reader') {
+        event.preventDefault();
+        closeReaderOverlay();
+        return;
+      }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
         step(event.key === 'ArrowLeft' ? 'previous' : 'next');
@@ -3079,6 +3606,8 @@ export function initSouvenirBook(
       const dimensions = readerDimensions();
       const signature = JSON.stringify(dimensions);
       if (signature === layoutSize) return;
+      interior.setAttribute('data-device-class', dimensions.deviceClass);
+      interior.setAttribute('data-page-mode', dimensions.doublePage ? 'double' : 'single');
       layoutSize = signature;
       rebuildFixedPageLayout(dimensions);
     });
@@ -3100,6 +3629,27 @@ export function initSouvenirBook(
       renderLanguage();
       if (mode === 'reader') rebuildFixedPageLayout();
     },
+    setReaderSettings(nextSettings: SouvenirReaderSettings) {
+      if (destroyed) return;
+      readerSettings = { ...DEFAULT_SOUVENIR_READER_SETTINGS, ...nextSettings };
+      if (mode === 'reader') {
+        if (!readerSettings.immersive_mobile_reader) {
+          setBackgroundSiteInert(false);
+        } else {
+          openImmersiveOverlay();
+        }
+        rebuildFixedPageLayout();
+      }
+    },
+    openReader(target: 'reader' | 'sample' = 'reader') {
+      if (destroyed) return;
+      if (mode === 'reader' && (target === 'sample') === isSample) return;
+      openCover(target);
+    },
+    closeReader() {
+      if (destroyed || mode === 'cover') return;
+      closeReaderOverlay();
+    },
     setPublishedCatalog(
       catalog: PublicSouvenirCatalogResponse,
       categoriesList: SouvenirCategory[],
@@ -3118,7 +3668,11 @@ export function initSouvenirBook(
         }
         activeCategoryMap = nextCats;
       }
-      entries = (catalog.items || []).map(mapBackendSubmissionToEntry);
+      rawSubmissionsById.clear();
+      for (const item of catalog.items || []) {
+        rawSubmissionsById.set(item.id, item);
+      }
+      entries = Array.from(rawSubmissionsById.values()).map(mapBackendSubmissionToEntry);
       renderCounter();
       if (mode === 'reader') rebuildFixedPageLayout();
       if (pendingOpenTrackingId) {
@@ -3126,6 +3680,20 @@ export function initSouvenirBook(
         pendingOpenTrackingId = null;
         this.openEntryByTrackingId(idToOpen);
       }
+    },
+    appendPublishedItems(moreItems: SouvenirSubmission[]) {
+      if (destroyed || !moreItems.length) return;
+      let added = false;
+      for (const item of moreItems) {
+        if (!rawSubmissionsById.has(item.id)) {
+          rawSubmissionsById.set(item.id, item);
+          added = true;
+        }
+      }
+      if (!added) return;
+      entries = Array.from(rawSubmissionsById.values()).map(mapBackendSubmissionToEntry);
+      renderCounter();
+      if (mode === 'reader') rebuildFixedPageLayout();
     },
     openEntryByTrackingId(trackingId: string) {
       if (destroyed || !trackingId) return;
@@ -3148,6 +3716,8 @@ export function initSouvenirBook(
       abortController.abort();
       window.clearTimeout(navigationTimer);
       window.clearTimeout(coverTimer);
+      window.clearTimeout(progressSaveTimer);
+      setBackgroundSiteInert(false);
       stopVoiceRecording();
       stopPaperSounds();
       if (audioCtx && audioCtx.state !== 'closed') {

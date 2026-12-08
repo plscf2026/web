@@ -1690,15 +1690,30 @@
 }
 
 /* Opening Welcome + Editorial Foreword */
+.souvenir-book-shell .kind-opening .page-content,
+.souvenir-book-shell .kind-divider .page-content,
+.souvenir-book-shell .kind-closing .page-content {
+  display: flex;
+  flex-direction: column;
+  grid-template-rows: none;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .live-memory-page .page-content,
+.souvenir-book-shell .interior.is-immersive-reader .sample-page:not(.kind-opening):not(.kind-divider):not(.kind-closing) .page-content {
+  max-height: none;
+}
+
 .souvenir-book-shell .heritage-opening-spread {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 0.9rem;
-  padding: 0.85rem;
+  gap: clamp(0.55rem, 1.8vh, 1.1rem);
+  padding: clamp(0.75rem, 2.5vmin, 1.35rem);
   border: 1px solid rgba(182, 154, 105, 0.55);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(217, 200, 170, 0.16));
-  height: 100%;
+  min-height: 100%;
+  overflow-y: auto;
 }
 
 .souvenir-book-shell .heritage-crest-rule {
@@ -2628,4 +2643,320 @@
   background: radial-gradient(circle at 35% 30%, #fff0bb 0%, #c89747 58%, #6c4a1d 100%);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
 }
+
+/* ============================================================================
+   IMMERSIVE FULL-SCREEN DIGITAL FLIPBOOK READER OVERLAY & GESTURES
+   ============================================================================ */
+
+.souvenir-book-shell .interior.is-immersive-reader {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding:
+    max(8px, env(safe-area-inset-top))
+    max(10px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom))
+    max(10px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 15%, #14324f 0%, #091928 62%, #040b14 100%);
+}
+
+/* Top-Right Navy & Gold Close Book (X) Button — Always Accessible >= 44x44px */
+.souvenir-book-shell .immersive-close-x {
+  display: none;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .immersive-close-x {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1.5px solid #e4c17a;
+  background: linear-gradient(180deg, #102d47 0%, #071929 100%);
+  color: #f6e0b3;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 200, 0.2),
+    0 6px 18px rgba(0, 0, 0, 0.52);
+  transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .immersive-close-x:hover {
+  filter: brightness(1.14);
+  border-color: #fff0c6;
+  transform: scale(1.04);
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .toolbar {
+  flex: none;
+  margin-bottom: 0;
+  padding: 5px 54px 5px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 180, 106, 0.35);
+  background: linear-gradient(180deg, rgba(16, 43, 69, 0.94), rgba(9, 25, 42, 0.96));
+  color: #f5dfb0;
+  box-shadow: 0 4px 14px rgba(2, 8, 16, 0.45);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.souvenir-book-shell .toolbar-primary-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.souvenir-book-shell .minimal-tools-toggle {
+  display: none;
+}
+
+/* Collapse secondary toolbar controls cleanly into expandable bar on compact mobile */
+@media (max-width: 767px) {
+  .souvenir-book-shell .interior[data-minimal-controls="true"] .minimal-tools-toggle {
+    display: inline-flex;
+    min-width: 40px;
+    min-height: 36px;
+  }
+
+  .souvenir-book-shell .interior[data-minimal-controls="true"]:not(.show-secondary-tools) .toolbar-right {
+    display: none;
+  }
+
+  .souvenir-book-shell .interior.show-secondary-tools .toolbar-right {
+    width: 100%;
+    padding-top: 4px;
+    border-top: 1px solid rgba(217, 180, 106, 0.22);
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .souvenir-book-shell .interior.is-immersive-reader .toolbar-fullscreen-btn {
+    display: none;
+  }
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .reader-el {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .reader-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(2px, 0.8vw, 10px);
+  background: radial-gradient(ellipse at center, rgba(61, 35, 22, 0.65) 0%, rgba(11, 27, 43, 0.35) 100%);
+  border: 1px solid rgba(217, 180, 106, 0.24);
+  border-radius: 10px;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.souvenir-book-shell .reader-zoom-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.souvenir-book-shell .reader-zoom-surface {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  transform: translate3d(var(--reader-pan-x, 0px), var(--reader-pan-y, 0px), 0) scale(var(--reader-scale, 1));
+  transition: transform 0.14s ease-out;
+  will-change: transform;
+}
+
+.souvenir-book-shell .reader-zoom-surface.is-zoomed {
+  transition: none;
+  cursor: grab;
+}
+
+.souvenir-book-shell .reader-zoom-surface.is-zoomed:active {
+  cursor: grabbing;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader [data-souvenir-book] {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  box-shadow: 0 14px 36px rgba(2, 7, 14, 0.65);
+}
+
+.souvenir-book-shell .interior[data-page-mode="single"] [data-souvenir-book] {
+  border-left: 5px solid #163653;
+  border-radius: 4px 10px 10px 4px;
+}
+
+.souvenir-book-shell .interior[data-page-mode="double"] [data-souvenir-book] {
+  border-radius: 6px;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .edge-stack {
+  display: none;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .reader-footer {
+  flex: none;
+  margin-top: 0;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 180, 106, 0.3);
+  background: linear-gradient(180deg, rgba(16, 43, 69, 0.92), rgba(8, 22, 37, 0.96));
+  flex-wrap: wrap;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .parchment-button {
+  min-height: 36px;
+  font-size: 0.82rem;
+}
+
+.souvenir-book-shell .interior.is-immersive-reader .page-nav .turn-button {
+  min-height: 38px;
+  padding-inline: 12px;
+}
+
+@media (max-width: 767px) {
+  .souvenir-book-shell .interior.is-immersive-reader {
+    padding:
+      max(4px, env(safe-area-inset-top))
+      max(4px, env(safe-area-inset-right))
+      max(4px, env(safe-area-inset-bottom))
+      max(4px, env(safe-area-inset-left));
+    gap: 4px;
+  }
+
+  .souvenir-book-shell .interior.is-immersive-reader .toolbar {
+    padding: 4px 50px 4px 6px;
+    border-radius: 8px;
+  }
+
+  .souvenir-book-shell .interior.is-immersive-reader .reader-stage {
+    padding: 2px;
+    border-radius: 8px;
+  }
+
+  .souvenir-book-shell .interior.is-immersive-reader .reader-footer {
+    padding: 4px 6px;
+    gap: 6px;
+    border-radius: 8px;
+  }
+
+  .souvenir-book-shell .interior.is-immersive-reader .jump-page-select {
+    max-width: 125px;
+    padding: 4px 6px;
+    font-size: 0.74rem;
+  }
+
+  .souvenir-book-shell .interior.is-immersive-reader .jump-chapter-select {
+    max-width: 112px;
+    padding: 4px 6px;
+    font-size: 0.74rem;
+  }
+}
+
+/* Continue Reading Heritage Prompt Banner */
+.souvenir-book-shell .continue-reading-banner {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #d6b166;
+  background: linear-gradient(180deg, #faf0dc 0%, #eddcb9 100%);
+  color: #2f2014;
+  font-size: 0.84rem;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.souvenir-book-shell .continue-reading-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.souvenir-book-shell .continue-btn-primary {
+  background: linear-gradient(180deg, #efd28e 0%, #c89d4e 100%);
+  border-color: #8a6427;
+  color: #26180c;
+  font-weight: 800;
+  min-height: 34px;
+}
+
+.souvenir-book-shell .continue-btn-secondary {
+  border: 1px solid #8c6b48;
+  color: #3a2717;
+  min-height: 34px;
+  padding: 3px 10px;
+  border-radius: 4px;
+}
+
+/* Lazy Page Skeleton for 1,000–5,000+ Scale */
+.souvenir-book-shell .lazy-page-skeleton {
+  justify-content: space-between;
+  opacity: 0.75;
+}
+
+.souvenir-book-shell .lazy-skeleton-lines {
+  display: grid;
+  gap: 12px;
+  padding-block: 1.2rem;
+}
+
+.souvenir-book-shell .lazy-skeleton-lines span {
+  display: block;
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(182, 154, 105, 0.16), rgba(182, 154, 105, 0.34), rgba(182, 154, 105, 0.16));
+}
+
+.souvenir-book-shell .lazy-skeleton-lines span:nth-child(2) { width: 84%; }
+.souvenir-book-shell .lazy-skeleton-lines span:nth-child(3) { width: 68%; }
+
+/* Writer View inside Immersive Frame cleanly scrolls vertically */
+.souvenir-book-shell .interior.is-immersive-reader [data-sb-id="writer"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 

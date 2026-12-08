@@ -39,6 +39,7 @@ import { AdminAccount, Language } from '../../../types';
 import {
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
   DEFAULT_SOUVENIR_MEDIA_POLICY,
+  DEFAULT_SOUVENIR_READER_SETTINGS,
   SouvenirAuditLog,
   SouvenirCategory,
   SouvenirDashboardStats,
@@ -47,6 +48,7 @@ import {
   SouvenirMediaPolicy,
   SouvenirNotificationItem,
   SouvenirPageModel,
+  SouvenirReaderSettings,
   SouvenirStaffActivityItem,
   SouvenirStorageAudit,
   SouvenirSubmission,
@@ -108,6 +110,10 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
   const [edition, setEdition] = useState<SouvenirEdition | null>(null);
   const [flags, setFlags] = useState<SouvenirFeatureFlags>(DEFAULT_SOUVENIR_FEATURE_FLAGS);
   const [mediaPolicy, setMediaPolicy] = useState<SouvenirMediaPolicy>(DEFAULT_SOUVENIR_MEDIA_POLICY);
+  const [readerSettings, setReaderSettings] = useState<SouvenirReaderSettings>(
+    DEFAULT_SOUVENIR_READER_SETTINGS
+  );
+  const [savingReaderSettings, setSavingReaderSettings] = useState(false);
 
   // List & Filtering state (server-side paginated for 20,000+ rows)
   const [rows, setRows] = useState<SouvenirSubmission[]>([]);
@@ -168,6 +174,7 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
       setEdition(layoutWs.edition);
       setFlags(sett.featureFlags);
       setMediaPolicy(sett.mediaPolicy);
+      if (sett.readerSettings) setReaderSettings(sett.readerSettings);
       setStaffOptions((rpMeta as any).staffList || []);
       setNotifications((notifRes as any).items || []);
       setUnreadCount(Number((notifRes as any).unreadCount || 0));
@@ -1691,9 +1698,147 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
         </div>
       )}
 
-      {/* ── SECTION 12: SETTINGS, FEATURE SWITCH & CATEGORY MANAGER ─────────── */}
+      {/* ── SECTION 12: SETTINGS, READER CONTROLS, FEATURE SWITCH & CATEGORIES ── */}
       {section === 'settings' && (
         <div className="space-y-5">
+          {/* Reader Settings (Super Admin Global Controls) */}
+          <div className="bg-white rounded-2xl border-2 border-[#102d46]/20 p-5 space-y-4 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-[#102d46]" />
+                  {isBn ? 'ফ্লিপবুক রিডার সেটিংস (Reader Settings)' : 'Reader Settings'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {isBn
+                    ? 'মোবাইল ফুল-স্ক্রিন ইমারসিভ রিডার, ট্যাবলেট ও ডেস্কটপ লেআউট, সোয়াইপ, জুম এবং কন্টিনিউ রিডিং সুপাবেসে স্থায়ীভাবে নিয়ন্ত্রণ করুন।'
+                    : 'Globally configure Immersive Mobile Reader, tablet/desktop page modes, gestures, zoom, and Continue Reading in Supabase.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingReaderSettings}
+                onClick={async () => {
+                  setSavingReaderSettings(true);
+                  try {
+                    await SouvenirService.adminSaveSettings(
+                      'souvenir_reader_settings',
+                      readerSettings,
+                      adminName
+                    );
+                    setBanner({
+                      type: 'ok',
+                      msg: isBn
+                        ? 'রিডার সেটিংস সুপাবেসে স্থায়ীভাবে সংরক্ষিত হয়েছে।'
+                        : 'Reader Settings saved globally in Supabase!',
+                    });
+                  } catch (err: any) {
+                    setBanner({
+                      type: 'err',
+                      msg: err?.message || 'Failed to save reader settings',
+                    });
+                  } finally {
+                    setSavingReaderSettings(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#102d46] hover:bg-[#0a2135] text-[#f4deb0] text-xs font-black cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-4 h-4" />
+                {savingReaderSettings
+                  ? isBn
+                    ? 'সংরক্ষণ হচ্ছে...'
+                    : 'Saving...'
+                  : isBn
+                    ? 'রিডার সেটিংস সংরক্ষণ'
+                    : 'Save Reader Settings'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {[
+                {
+                  key: 'immersive_mobile_reader' as const,
+                  labelEn: 'Immersive Mobile Reader',
+                  labelBn: 'ইমারসিভ ফুল-স্ক্রিন রিডার',
+                },
+                {
+                  key: 'mobile_single_page_mode' as const,
+                  labelEn: 'Mobile Single-Page Mode',
+                  labelBn: 'মোবাইল এক-পৃষ্ঠা মোড',
+                },
+                {
+                  key: 'adaptive_tablet_layout' as const,
+                  labelEn: 'Adaptive Tablet Layout',
+                  labelBn: 'অ্যাডাপ্টিভ ট্যাবলেট লেআউট',
+                },
+                {
+                  key: 'desktop_double_page_mode' as const,
+                  labelEn: 'Desktop Double-Page Mode',
+                  labelBn: 'ডেস্কটপ দুই-পৃষ্ঠা মোড',
+                },
+                {
+                  key: 'page_turn_animation' as const,
+                  labelEn: 'Page-Turn Animation',
+                  labelBn: 'পৃষ্ঠা উল্টানোর অ্যানিমেশন',
+                },
+                {
+                  key: 'swipe_navigation' as const,
+                  labelEn: 'Swipe Navigation',
+                  labelBn: 'সোয়াইপ নেভিগেশন',
+                },
+                {
+                  key: 'zoom_controls' as const,
+                  labelEn: 'Zoom Controls',
+                  labelBn: 'জুম নিয়ন্ত্রণ (A+ / A- / পিঞ্চ)',
+                },
+                {
+                  key: 'minimal_reading_controls' as const,
+                  labelEn: 'Minimal Reading Controls',
+                  labelBn: 'মিনিমাল রিডিং কন্ট্রোল',
+                },
+                {
+                  key: 'continue_reading_enabled' as const,
+                  labelEn: 'Continue Reading',
+                  labelBn: 'কন্টিনিউ রিডিং (শেষ পৃষ্ঠা মনে রাখা)',
+                },
+              ].map((item) => {
+                const enabled = Boolean(readerSettings[item.key]);
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    onClick={() =>
+                      setReaderSettings((prev) => ({
+                        ...prev,
+                        [item.key]: !Boolean(prev[item.key]),
+                      }))
+                    }
+                    className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      enabled
+                        ? 'bg-[#102d46]/5 border-[#102d46]/30 text-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">
+                      {isBn ? item.labelBn : item.labelEn}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                        enabled
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-300 text-slate-700'
+                      }`}
+                    >
+                      {enabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Submission Access Control (Global ON/OFF Toggle) */}
           <div className="bg-white rounded-2xl border-2 border-[#732824]/20 p-5 space-y-4 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

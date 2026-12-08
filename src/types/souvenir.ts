@@ -317,6 +317,18 @@ export interface SouvenirFeatureFlags {
   default_page_number: number;
 }
 
+export interface SouvenirReaderSettings {
+  immersive_mobile_reader: boolean;
+  mobile_single_page_mode: boolean;
+  adaptive_tablet_layout: boolean;
+  desktop_double_page_mode: boolean;
+  page_turn_animation: boolean;
+  swipe_navigation: boolean;
+  zoom_controls: boolean;
+  minimal_reading_controls: boolean;
+  continue_reading_enabled: boolean;
+}
+
 export interface SouvenirVerificationChallenge {
   question: string;
   token: string;
@@ -535,6 +547,18 @@ export const DEFAULT_SOUVENIR_FEATURE_FLAGS: SouvenirFeatureFlags = {
   require_captcha_challenge: true,
   require_registered_mobile: false,
   default_page_number: 2,
+};
+
+export const DEFAULT_SOUVENIR_READER_SETTINGS: SouvenirReaderSettings = {
+  immersive_mobile_reader: true,
+  mobile_single_page_mode: true,
+  adaptive_tablet_layout: true,
+  desktop_double_page_mode: true,
+  page_turn_animation: true,
+  swipe_navigation: true,
+  zoom_controls: true,
+  minimal_reading_controls: true,
+  continue_reading_enabled: true,
 };
 
 export const DEFAULT_SOUVENIR_MEDIA_POLICY: SouvenirMediaPolicy = {

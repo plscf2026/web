@@ -28,6 +28,13 @@ import {
   HERITAGE_VISUAL_THEMES,
   SOUVENIR_TEMPLATES,
 } from './souvenirEditorialEngine';
+import {
+  clampZoomScale,
+  computePinchDistance,
+  computeReaderLayoutDimensions,
+  computeVisibleHydrationWindow,
+} from './souvenirReaderViewport';
+import { DEFAULT_SOUVENIR_READER_SETTINGS } from '../types/souvenir';
 
 const ROOT = process.cwd();
 
@@ -468,4 +475,122 @@ test('18. Super Admin Cover Management isolates Draft vs Published state and loc
   assert.ok(mgrSrc.includes('Save as Draft'));
   assert.ok(mgrSrc.includes('Publish Approved Cover'));
   assert.ok(mgrSrc.includes('Restore Cover'));
+});
+
+test('19. Immersive Reader viewport solver adapts Mobile single-page, Portrait Tablet single-page, Landscape Tablet & Laptop/Ultra-Wide double-page without stretching', () => {
+  const mobileSizes: Array<[number, number]> = [
+    [320, 568], [360, 640], [360, 800], [375, 667], [375, 812],
+    [390, 844], [393, 852], [412, 915], [414, 896], [430, 932], [480, 960],
+  ];
+  for (const [vw, vh] of mobileSizes) {
+    const dim = computeReaderLayoutDimensions(vw - 8, vh - 110, vw, vh, DEFAULT_SOUVENIR_READER_SETTINGS);
+    assert.equal(dim.doublePage, false, `Mobile ${vw}x${vh} must use single-page mode`);
+    assert.ok(dim.width <= vw && dim.height <= vh, `Mobile ${vw}x${vh} must fit cleanly inside viewport`);
+  }
+
+  const portraitTablets: Array<[number, number]> = [
+    [600, 960], [768, 1024], [800, 1280], [820, 1180], [834, 1194], [1024, 1366],
+  ];
+  for (const [vw, vh] of portraitTablets) {
+    const dim = computeReaderLayoutDimensions(vw - 20, vh - 120, vw, vh, DEFAULT_SOUVENIR_READER_SETTINGS);
+    assert.equal(dim.doublePage, false, `Portrait tablet ${vw}x${vh} must prefer single-page mode`);
+  }
+
+  const doublePageScreens: Array<[number, number]> = [
+    [1024, 768], [1280, 720], [1366, 768], [1440, 900], [1536, 864],
+    [1920, 1080], [2560, 1440], [3440, 1440], [3840, 2160], [1024, 680],
+  ];
+  for (const [vw, vh] of doublePageScreens) {
+    const dim = computeReaderLayoutDimensions(vw - 24, vh - 130, vw, vh, DEFAULT_SOUVENIR_READER_SETTINGS);
+    assert.equal(dim.doublePage, true, `Wide/landscape screen ${vw}x${vh} must enable double-page mode`);
+    assert.ok(dim.width / dim.height <= 1.65, `Spread aspect ratio at ${vw}x${vh} must not stretch horizontally`);
+  }
+
+  // Super Admin OFF toggles work cleanly
+  const forcedSingle = computeReaderLayoutDimensions(1400, 760, 1440, 900, {
+    ...DEFAULT_SOUVENIR_READER_SETTINGS,
+    desktop_double_page_mode: false,
+  });
+  assert.equal(forcedSingle.doublePage, false);
+});
+
+test('20. Large-scale lazy hydration window bounds DOM memory at 100/500/1000/2000/5000 contributions & gesture zoom math clamps safely', () => {
+  const volumes = [100, 500, 1000, 2000, 5000];
+  const sampleChapters = [
+    {
+      id: 'ch-1',
+      editionId: 'ed-1',
+      slug: 'alumni',
+      titleBn: 'স্মৃতিকথা',
+      titleEn: 'Memories',
+      subtitleBn: '',
+      subtitleEn: '',
+      introTextBn: '',
+      introTextEn: '',
+      coverImageUrl: '',
+      visualTheme: 'heritage_ivory' as const,
+      displayOrder: 1,
+      isVisible: true,
+    },
+  ];
+
+  for (const vol of volumes) {
+    const t0 = performance.now();
+    const dataset = Array.from({ length: vol }, (_, idx) => ({
+      id: `perf-${vol}-${idx}`,
+      trackingId: `SUV-2027-P${idx}`,
+      contributorName: `Contributor ${idx}`,
+      contributorType: 'alumni' as const,
+      sscBatch: `SSC ${1970 + (idx % 50)}`,
+      title: `স্মৃতি কথা #${idx + 1}`,
+      categoryId: 'memories',
+      contentHtml: '<p>পুলিশ লাইনস স্কুল অ্যান্ড কলেজের ৬৫ বছর পূর্তি।</p>',
+      contentPlain: 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজের ৬৫ বছর পূর্তি।',
+      excerpt: 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজের ৬৫ বছর পূর্তি।',
+      language: 'bn' as const,
+      publicationConsent: true,
+      moderationStatus: 'approved' as const,
+      publicationStatus: 'published' as const,
+      currentRevisionNumber: 1,
+      displayPosition: idx,
+      isFeatured: false,
+      createdAt: '2026-12-09T00:00:00Z',
+      updatedAt: '2026-12-09T00:00:00Z',
+    }));
+    const plan = generateSmartAutoLayoutPlan(dataset, sampleChapters);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 2500, `Dataset ${vol} layout indexing took ${ms}ms`);
+    const win = computeVisibleHydrationWindow([Math.floor(plan.pages.length / 2)], plan.pages.length, 3);
+    assert.ok(win.size <= 7, `Hydrated window must stay <= 7 folios for memory safety (got ${win.size})`);
+  }
+
+  assert.equal(clampZoomScale(0.5), 1);
+  assert.equal(clampZoomScale(1.654), 1.65);
+  assert.equal(clampZoomScale(4.0), 2.4);
+  assert.equal(computePinchDistance(0, 0, 30, 40), 50);
+});
+
+test('21. Reader Settings SQL migration & security rules lock admin writes and validate scoped progress keys', () => {
+  const migSrc = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20270512000000_souvenir_reader_settings_and_progress.sql'),
+    'utf8'
+  );
+  assert.ok(migSrc.includes("'souvenir_reader_settings'"));
+  assert.ok(migSrc.includes('public.souvenir_is_super_admin()'));
+  assert.ok(migSrc.includes("LIKE 'reg:%' OR v_clean_key LIKE 'staff:%'"));
+  assert.equal(migSrc.includes('is_super_admin_caller()'), false);
+
+  const portalSrc = fs.readFileSync(
+    path.join(ROOT, 'src/components/admin/souvenir/SouvenirManagementPortal.tsx'),
+    'utf8'
+  );
+  assert.ok(portalSrc.includes("'souvenir_reader_settings'"));
+  assert.ok(portalSrc.includes('Immersive Mobile Reader'));
+  assert.ok(portalSrc.includes('Adaptive Tablet Layout'));
+  assert.ok(portalSrc.includes('Continue Reading'));
+
+  const readerSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+  assert.ok(readerSrc.includes('data-souvenir-reader-immersive'));
+  assert.ok(readerSrc.includes('popstate'));
+  assert.ok(readerSrc.includes("event.key === 'Escape'"));
 });

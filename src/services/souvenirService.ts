@@ -20,6 +20,7 @@ import {
   SouvenirPageTemplate,
   SouvenirPermissionDef,
   SouvenirPublicationVersion,
+  SouvenirReaderSettings,
   SouvenirRevision,
   SouvenirRolePreset,
   SouvenirStaffActivityItem,
@@ -35,6 +36,7 @@ import {
   SouvenirWaitingQueueItem,
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
   DEFAULT_SOUVENIR_MEDIA_POLICY,
+  DEFAULT_SOUVENIR_READER_SETTINGS,
 } from '../types/souvenir';
 
 async function invokeSouvenirEdge(action: string, payload: Record<string, any> = {}): Promise<any> {
@@ -64,6 +66,7 @@ export interface PublicSouvenirConfig {
   featureFlags: SouvenirFeatureFlags;
   mediaPolicy: SouvenirMediaPolicy;
   bookConfig?: SouvenirBookPresentationConfig | null;
+  readerSettings?: SouvenirReaderSettings;
   categories: SouvenirCategory[];
   captcha: SouvenirVerificationChallenge | null;
 }
@@ -265,6 +268,8 @@ function mapSubmissionRow(row: any): SouvenirSubmission {
   };
 }
 
+let activeVerifiedVisitorKey: string | null = null;
+
 export const SouvenirService = {
   // ── 1. PUBLIC ENDPOINTS (NO PII, APPROVAL-GATED) ────────────────────────────
   async getPublicConfig(): Promise<PublicSouvenirConfig> {
@@ -282,6 +287,10 @@ export const SouvenirService = {
       bookConfig: data?.bookConfig && Object.keys(data.bookConfig).length
         ? (data.bookConfig as SouvenirBookPresentationConfig)
         : null,
+      readerSettings: {
+        ...DEFAULT_SOUVENIR_READER_SETTINGS,
+        ...(data?.readerSettings || {}),
+      },
       categories: Array.isArray(data?.categories)
         ? data.categories.map(mapCategoryRow)
         : [],
@@ -307,9 +316,24 @@ export const SouvenirService = {
       p_client_key: clientKey,
     });
     if (error) throw new Error(error.message);
+    const found = Boolean(data?.found);
+    const normalizedMobile = String(data?.normalizedMobile || '');
+    if (found && normalizedMobile && typeof window !== 'undefined' && window.crypto?.subtle) {
+      try {
+        const encoded = new TextEncoder().encode(`plsc65-reader:${normalizedMobile}`);
+        const hashBuf = await window.crypto.subtle.digest('SHA-256', encoded);
+        const hex = Array.from(new Uint8Array(hashBuf))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('')
+          .slice(0, 48);
+        activeVerifiedVisitorKey = `reg:${hex}`;
+      } catch {
+        // ignore WebCrypto availability edge cases
+      }
+    }
     return {
-      found: Boolean(data?.found),
-      normalizedMobile: String(data?.normalizedMobile || ''),
+      found,
+      normalizedMobile,
       count: Number(data?.count || 0),
       matches: Array.isArray(data?.matches) ? data.matches : [],
     };
@@ -1330,19 +1354,67 @@ export const SouvenirService = {
   },
 
   // ── 5. SETTINGS, STORAGE AUDIT & AUDIT LOGS ─────────────────────────────────
+  async getReadingProgress(
+    visitorKey: string
+  ): Promise<{ found: boolean; lastFolio: number; totalFolios: number } | null> {
+    if (!visitorKey || visitorKey.length < 12) return null;
+    const { data, error } = await supabase.rpc('rpc_souvenir_get_reading_progress', {
+      p_visitor_key: visitorKey,
+    });
+    if (error || !data?.found) return null;
+    return {
+      found: true,
+      lastFolio: Number(data.lastFolio || 1),
+      totalFolios: Number(data.totalFolios || 1),
+    };
+  },
+
+  async saveReadingProgress(
+    visitorKey: string,
+    lastFolio: number,
+    totalFolios: number
+  ): Promise<void> {
+    if (!visitorKey || visitorKey.length < 12) return;
+    await supabase.rpc('rpc_souvenir_save_reading_progress', {
+      p_visitor_key: visitorKey,
+      p_last_folio: Math.max(1, Math.round(lastFolio)),
+      p_total_folios: Math.max(1, Math.round(totalFolios)),
+    });
+  },
+
+  async computeReaderVisitorKey(): Promise<string | null> {
+    try {
+      const { data } = await supabase.auth.getUser();
+      if (data?.user?.id) {
+        return `staff:${data.user.id}`;
+      }
+      if (activeVerifiedVisitorKey && activeVerifiedVisitorKey.startsWith('reg:')) {
+        return activeVerifiedVisitorKey;
+      }
+    } catch {
+      // ignore fallback cleanly
+    }
+    return null;
+  },
+
   async adminFetchSettings(): Promise<{
     featureFlags: SouvenirFeatureFlags;
     mediaPolicy: SouvenirMediaPolicy;
+    readerSettings: SouvenirReaderSettings;
   }> {
     const { data, error } = await supabase
       .from('souvenir_settings')
       .select('key, value')
-      .in('key', ['souvenir_feature_flags', 'souvenir_media_policy']);
+      .in('key', ['souvenir_feature_flags', 'souvenir_media_policy', 'souvenir_reader_settings']);
     if (error) throw new Error(error.message);
     const map = Object.fromEntries((data || []).map((r: any) => [r.key, r.value]));
     return {
       featureFlags: { ...DEFAULT_SOUVENIR_FEATURE_FLAGS, ...(map.souvenir_feature_flags || {}) },
       mediaPolicy: { ...DEFAULT_SOUVENIR_MEDIA_POLICY, ...(map.souvenir_media_policy || {}) },
+      readerSettings: {
+        ...DEFAULT_SOUVENIR_READER_SETTINGS,
+        ...(map.souvenir_reader_settings || {}),
+      },
     };
   },
 
@@ -1353,7 +1425,8 @@ export const SouvenirService = {
       | 'souvenir_admin_preferences'
       | 'souvenir_book_presentation'
       | 'souvenir_book_presentation_draft'
-      | 'souvenir_book_presentation_history',
+      | 'souvenir_book_presentation_history'
+      | 'souvenir_reader_settings',
     value: Record<string, any>,
     adminName: string
   ): Promise<void> {
