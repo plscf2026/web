@@ -258,34 +258,96 @@ function encodeMonoWav(channelData: Float32Array, sampleRate: number): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+async function probeAudioElementDuration(file: Blob): Promise<number | null> {
+  if (typeof document === 'undefined' || typeof URL?.createObjectURL !== 'function') return null;
+  return new Promise((resolve) => {
+    const audio = document.createElement('audio');
+    const url = URL.createObjectURL(file);
+    let settled = false;
+    const done = (val: number | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      audio.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => done(null), 2500);
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => {
+      const d = audio.duration;
+      done(Number.isFinite(d) && d > 0 ? d : null);
+    };
+    audio.onerror = () => done(null);
+    audio.src = url;
+  });
+}
+
+export async function resolvePlayableAudioUrl(signedUrl: string): Promise<{ url: string; revoke: () => void }> {
+  if (!signedUrl || signedUrl.startsWith('blob:') || signedUrl.startsWith('data:')) {
+    return { url: signedUrl, revoke: () => undefined };
+  }
+  try {
+    const resp = await fetch(signedUrl);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    return { url: blobUrl, revoke: () => URL.revokeObjectURL(blobUrl) };
+  } catch {
+    return { url: signedUrl, revoke: () => undefined };
+  }
+}
+
 export async function validateAndCompressAudio(
   file: Blob,
   fileName: string,
   policy: SouvenirMediaPolicy = DEFAULT_SOUVENIR_MEDIA_POLICY,
-  speechMode = true
+  speechMode = true,
+  fallbackDurationSeconds?: number
 ): Promise<CompressedAudioOutcome> {
   const check = await validateAudioFile(file, policy);
   if (!check.valid) throw new Error(check.error || 'Unsupported audio file');
 
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) {
-    throw new Error('Audio processing is unavailable in this browser.');
+  const AudioCtx =
+    typeof window !== 'undefined'
+      ? window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      : undefined;
+
+  let decoded: AudioBuffer | null = null;
+  let durationSeconds = 0;
+
+  if (AudioCtx) {
+    const ctx = new AudioCtx();
+    try {
+      const ab = await file.arrayBuffer();
+      decoded = await ctx.decodeAudioData(ab.slice(0));
+      if (Number.isFinite(decoded.duration) && decoded.duration > 0) {
+        durationSeconds = Number(decoded.duration.toFixed(2));
+      }
+    } catch {
+      // Chromium/Safari WebAudio decodeAudioData frequently fails on streamed MediaRecorder WebM/MP4 blobs;
+      // fall back cleanly to HTMLAudioElement metadata or recorded elapsed duration below.
+      decoded = null;
+    } finally {
+      await ctx.close().catch(() => undefined);
+    }
   }
 
-  const ctx = new AudioCtx();
-  let decoded: AudioBuffer;
-  try {
-    const ab = await file.arrayBuffer();
-    decoded = await ctx.decodeAudioData(ab.slice(0));
-  } catch {
-    await ctx.close().catch(() => undefined);
+  if (durationSeconds <= 0) {
+    const probed = await probeAudioElementDuration(file);
+    if (probed && Number.isFinite(probed) && probed > 0) {
+      durationSeconds = Number(probed.toFixed(2));
+    } else if (fallbackDurationSeconds && Number.isFinite(fallbackDurationSeconds) && fallbackDurationSeconds > 0) {
+      durationSeconds = Number(fallbackDurationSeconds.toFixed(2));
+    }
+  }
+
+  if (durationSeconds <= 0) {
     throw new Error('Could not read audio duration or waveform. File may be corrupted.');
   }
-  await ctx.close().catch(() => undefined);
 
-  const durationSeconds = Number(decoded.duration.toFixed(2));
   const maxDuration = policy.max_audio_duration_seconds || 180;
-  if (durationSeconds <= 0 || durationSeconds > maxDuration + 1) {
+  if (durationSeconds > maxDuration + 2) {
     throw new Error(`Audio duration (${Math.round(durationSeconds)}s) exceeds ${maxDuration}s limit.`);
   }
 
@@ -314,7 +376,7 @@ export async function validateAndCompressAudio(
   }
 
   // Downsample uncompressed PCM / oversized WAV via OfflineAudioContext (16 kHz mono for clear speech)
-  if ((rawType === 'audio/wav' || rawType === 'audio/x-wav' || extFromName === 'wav') && typeof OfflineAudioContext === 'function') {
+  if (decoded && (rawType === 'audio/wav' || rawType === 'audio/x-wav' || extFromName === 'wav') && typeof OfflineAudioContext === 'function') {
     try {
       const targetSampleRate = speechMode ? 16000 : 24000;
       const targetLen = Math.max(1, Math.round(durationSeconds * targetSampleRate));

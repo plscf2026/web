@@ -8,6 +8,7 @@ import {
   extractPlainTextFromHtml,
   formatBytes,
   formatDhakaDateTime,
+  validateAndCompressAudio,
   validateAudioFile,
   validateDocumentFile,
   validateImageFile,
@@ -143,4 +144,26 @@ test('5. Architectural Safety: Souvenir module never stores permanent submission
   assert.equal(serviceSrc.includes('sessionStorage'), false, 'souvenirService.ts must NEVER use sessionStorage');
   assert.equal(initBookSrc.includes('localStorage.setItem'), false, 'initSouvenirBook.ts must NEVER persist to localStorage');
   assert.equal(initBookSrc.includes('localStorage.getItem'), false, 'initSouvenirBook.ts must NEVER restore entries from localStorage');
+});
+
+test('6. Voice Recording Fix: Permissions-Policy allows microphone=(self) and WebM/MP4 fallback duration works cleanly', async () => {
+  const vercelJson = fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8');
+  assert.ok(vercelJson.includes('microphone=(self)'), 'vercel.json Permissions-Policy must allow microphone=(self)');
+  assert.equal(vercelJson.includes('microphone=()'), false, 'vercel.json must not disable microphone with microphone=()');
+
+  // Simulated MediaRecorder WebM/Opus voice recording with fallback duration when decodeAudioData is unavailable
+  const webmBlob = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81])], {
+    type: 'audio/webm',
+  });
+  const webmOutcome = await validateAndCompressAudio(webmBlob, 'voice-memory.webm', undefined, true, 6.4);
+  assert.equal(webmOutcome.durationSeconds, 6.4);
+  assert.equal(webmOutcome.fileExt, 'webm');
+
+  // Simulated Safari MediaRecorder MP4 voice recording
+  const mp4Blob = new Blob([new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20])], {
+    type: 'audio/mp4',
+  });
+  const mp4Outcome = await validateAndCompressAudio(mp4Blob, 'voice-memory.m4a', undefined, true, 4.2);
+  assert.equal(mp4Outcome.durationSeconds, 4.2);
+  assert.equal(mp4Outcome.fileExt, 'm4a');
 });

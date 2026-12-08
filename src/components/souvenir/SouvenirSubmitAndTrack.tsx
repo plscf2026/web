@@ -88,6 +88,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const [authorPhoto, setAuthorPhoto] = useState<PendingImageUpload | null>(null);
   const [supportingImages, setSupportingImages] = useState<PendingImageUpload[]>([]);
   const [audioItem, setAudioItem] = useState<CompressedAudioOutcome | null>(null);
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [docItem, setDocItem] = useState<ValidatedDocumentOutcome | null>(null);
 
   const [recording, setRecording] = useState(false);
@@ -95,6 +96,32 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recordTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!audioItem?.blob || typeof URL?.createObjectURL !== 'function') {
+      setAudioPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(audioItem.blob);
+    setAudioPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [audioItem]);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   const [mediaBusy, setMediaBusy] = useState<string | null>(null);
   const [submitBusy, setSubmitBusy] = useState(false);
@@ -251,6 +278,14 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
 
   const startVoiceRecording = async () => {
     setSubmitErr(null);
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setSubmitErr(
+        isBn
+          ? 'ভয়েস রেকর্ডিংয়ের জন্য নিরাপদ HTTPS সংযোগ প্রয়োজন। অথবা অডিও ফাইল আপলোড করুন।'
+          : 'Voice recording requires a secure HTTPS connection. You can upload an audio file instead.'
+      );
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') {
       setSubmitErr(
         isBn
@@ -260,56 +295,133 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        });
+      } catch (constraintErr: any) {
+        if (['OverconstrainedError', 'ConstraintNotSatisfiedError', 'TypeError'].includes(constraintErr?.name)) {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } else {
+          throw constraintErr;
+        }
+      }
+
       streamRef.current = stream;
-      const mimeType = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) =>
-        MediaRecorder.isTypeSupported?.(m)
-      );
+      const mimeType = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+        'audio/ogg',
+        'audio/mp4',
+        'audio/aac',
+      ].find((m) => MediaRecorder.isTypeSupported?.(m));
       const bps = (mediaPolicy.audio_speech_bitrate_kbps || 64) * 1000;
-      const recorder = new MediaRecorder(stream, {
-        ...(mimeType ? { mimeType } : {}),
-        audioBitsPerSecond: bps,
-      });
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, {
+          ...(mimeType ? { mimeType } : {}),
+          audioBitsPerSecond: bps,
+        });
+      } catch {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
+
       const chunks: Blob[] = [];
+      const startedAtMs = Date.now();
+
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size) chunks.push(ev.data);
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onerror = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+        setRecording(false);
+        setSubmitErr(
+          isBn
+            ? 'ভয়েস রেকর্ডিং সম্পন্ন করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন বা অডিও ফাইল আপলোড করুন।'
+            : 'Voice recording failed during capture. Please try again or upload an audio file.'
+        );
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
         setRecording(false);
-        const type = (chunks[0]?.type || recorder.mimeType || 'audio/webm').split(';')[0];
-        const blob = new Blob(chunks, { type });
+        const elapsedSec = Math.max(0.5, (Date.now() - startedAtMs) / 1000);
+        const rawMime = (chunks[0]?.type || recorder.mimeType || mimeType || 'audio/webm')
+          .split(';')[0]
+          .replace(/^video\//, 'audio/');
+        const extMap: Record<string, string> = {
+          'audio/mp4': 'm4a',
+          'audio/aac': 'aac',
+          'audio/x-m4a': 'm4a',
+          'audio/ogg': 'ogg',
+          'audio/wav': 'wav',
+          'audio/x-wav': 'wav',
+          'audio/mpeg': 'mp3',
+        };
+        const ext = extMap[rawMime] || 'webm';
+        const blob = new Blob(chunks, { type: rawMime || 'audio/webm' });
         if (blob.size > 0) {
           setMediaBusy('audio');
           try {
-            const compressed = await validateAndCompressAudio(blob, 'voice-memory.webm', mediaPolicy, true);
+            const compressed = await validateAndCompressAudio(
+              blob,
+              `voice-memory.${ext}`,
+              mediaPolicy,
+              true,
+              elapsedSec
+            );
             setAudioItem(compressed);
           } catch (err: any) {
             setSubmitErr(err?.message || 'Voice processing failed');
           } finally {
             setMediaBusy(null);
           }
+        } else {
+          setSubmitErr(
+            isBn
+              ? 'কোনো ভয়েস ডেটা রেকর্ড হয়নি। অনুগ্রহ করে ১-২ সেকেন্ডের বেশি কথা বলে আবার চেষ্টা করুন।'
+              : 'No voice audio data was captured. Please record for at least 1-2 seconds.'
+          );
         }
       };
 
       recorderRef.current = recorder;
       setRecordSeconds(0);
       setRecording(true);
-      recorder.start();
-      const started = Date.now();
+      recorder.start(250);
       const maxSec = mediaPolicy.max_audio_duration_seconds || 180;
       recordTimerRef.current = window.setInterval(() => {
-        const s = Math.floor((Date.now() - started) / 1000);
+        const s = Math.floor((Date.now() - startedAtMs) / 1000);
         setRecordSeconds(s);
-        if (s >= maxSec) recorder.stop();
+        if (s >= maxSec && recorder.state !== 'inactive') recorder.stop();
       }, 250);
-    } catch {
-      setSubmitErr(
-        isBn
-          ? 'মাইক্রোফোন ব্যবহারের অনুমতি মেলেনি। দয়া করে ব্রাউজার পারমিশন দিন বা অডিও ফাইল আপলোড করুন।'
-          : 'Microphone permission denied. Allow microphone access or upload an audio file.'
-      );
+    } catch (err: any) {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      setRecording(false);
+      const errName = err?.name || '';
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setSubmitErr(
+          isBn
+            ? 'এই ডিভাইসে কোনো মাইক্রোফোন পাওয়া যায়নি। আপনি অডিও ফাইল আপলোড করতে পারেন।'
+            : 'No microphone was found on this device. You can upload an audio file instead.'
+        );
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        setSubmitErr(
+          isBn
+            ? 'মাইক্রোফোন অন্য কোনো অ্যাপে ব্যস্ত আছে। সেটি বন্ধ করে আবার চেষ্টা করুন।'
+            : 'Microphone is currently busy in another application. Close it and try again.'
+        );
+      } else {
+        setSubmitErr(
+          isBn
+            ? 'মাইক্রোফোন ব্যবহারের অনুমতি মেলেনি বা ব্রাউজারে ব্লক করা আছে। ব্রাউজার সেটিংস থেকে মাইক্রোফোন Allow করুন অথবা অডিও ফাইল আপলোড করুন।'
+            : 'Microphone permission denied or blocked. Allow microphone access in browser site settings or upload an audio file.'
+        );
+      }
     }
   };
 
@@ -980,7 +1092,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               </div>
 
               {audioItem && (
-                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs space-y-1.5">
+                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-bold">
                       {audioItem.fileName} ({Math.round(audioItem.durationSeconds)}s)
@@ -989,6 +1101,9 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                  {audioPreviewUrl && (
+                    <audio controls src={audioPreviewUrl} preload="metadata" className="w-full h-9" />
+                  )}
                   <p className="text-[11px] text-emerald-700 font-semibold">
                     {formatBytes(audioItem.originalSizeBytes)} → {formatBytes(audioItem.compressedSizeBytes)} ({audioItem.compressionStatus})
                   </p>

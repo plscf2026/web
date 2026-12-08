@@ -32,12 +32,34 @@ import { SouvenirService } from '../../../services/souvenirService';
 import {
   formatBytes,
   formatDhakaDateTime,
+  resolvePlayableAudioUrl,
   sanitizeSouvenirHtml,
   validateAndCompressAudio,
   validateAndCompressImage,
   validateDocumentFile,
 } from '../../../utils/souvenirMedia';
 import { SouvenirRichEditor } from '../../souvenir/SouvenirRichEditor';
+
+const SignedAudioPlayer: React.FC<{ signedUrl: string }> = ({ signedUrl }) => {
+  const [playableUrl, setPlayableUrl] = useState<string>('');
+  useEffect(() => {
+    let active = true;
+    let cleanup: () => void = () => undefined;
+    void resolvePlayableAudioUrl(signedUrl).then(({ url, revoke }) => {
+      if (!active) {
+        revoke();
+        return;
+      }
+      cleanup = revoke;
+      setPlayableUrl(url);
+    });
+    return () => {
+      active = false;
+      cleanup();
+    };
+  }, [signedUrl]);
+  return playableUrl ? <audio controls src={playableUrl} className="w-full" /> : null;
+};
 
 interface SouvenirSubmissionModalProps {
   submissionId: string | null;
@@ -626,7 +648,7 @@ export const SouvenirSubmissionModal: React.FC<SouvenirSubmissionModalProps> = (
                             />
                           )}
                           {att.bucketName === 'souvenir-audio' && att.signedUrl && (
-                            <audio controls src={att.signedUrl} className="w-full" />
+                            <SignedAudioPlayer signedUrl={att.signedUrl} />
                           )}
                           {att.bucketName === 'souvenir-documents' && att.signedUrl && (
                             <div className="p-3 rounded-lg bg-white border border-slate-200 flex items-center justify-between text-xs">

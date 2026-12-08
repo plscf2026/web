@@ -5,7 +5,7 @@ import {
   SouvenirSubmission,
 } from '../../types/souvenir';
 import { PublicSouvenirCatalogResponse } from '../../services/souvenirService';
-import { sanitizeSouvenirHtml } from '../../utils/souvenirMedia';
+import { resolvePlayableAudioUrl, sanitizeSouvenirHtml } from '../../utils/souvenirMedia';
 
 export type BookLanguage = 'bn' | 'en';
 
@@ -536,6 +536,7 @@ export function initSouvenirBook(
   let voiceDraft: SouvenirVoice | null = null;
   let voiceCapture: VoiceCaptureState | null = null;
   let voiceStatus = '';
+  const activeAudioRevokers: Array<() => void> = [];
   let photoDrag: PhotoDragState | null = null;
   let statusKey = '';
   let mode: 'cover' | 'reader' | 'writer' = 'cover';
@@ -1026,9 +1027,10 @@ export function initSouvenirBook(
       voice &&
         Number.isFinite(voice.duration) &&
         voice.duration > 0 &&
-        voice.duration <= MAX_VOICE_SECONDS &&
         typeof voice.src === 'string' &&
-        /^data:audio\/(?:webm|ogg|mp4|aac|mpeg|wav|opus|x-m4a);base64,[a-z0-9+/=]+$/i.test(voice.src)
+        (voice.src.startsWith('https://') ||
+          voice.src.startsWith('blob:') ||
+          /^data:audio\/(?:webm|ogg|mp4|aac|mpeg|wav|opus|x-m4a);base64,[a-z0-9+/=]+$/i.test(voice.src))
     );
   }
 
@@ -1147,18 +1149,41 @@ export function initSouvenirBook(
     voiceStatus = 'voiceRequest';
     renderVoiceControls();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+        });
+      } catch (constraintErr: any) {
+        if (['OverconstrainedError', 'ConstraintNotSatisfiedError', 'TypeError'].includes(constraintErr?.name)) {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } else {
+          throw constraintErr;
+        }
+      }
       capture.stream = stream;
       if (voiceCapture !== capture || destroyed) {
         releaseMicrophone(capture);
         return;
       }
 
-      const formats = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'];
+      const formats = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+        'audio/ogg',
+        'audio/mp4',
+        'audio/aac',
+      ];
       const mimeType = formats.find((type) => MediaRecorder.isTypeSupported?.(type));
       const options: MediaRecorderOptions = { audioBitsPerSecond: 24000 };
       if (mimeType) options.mimeType = mimeType;
-      const recorder = new MediaRecorder(stream, options);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, options);
+      } catch {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
       capture.recorder = recorder;
       recorder.addEventListener('dataavailable', (event) => {
         if (event.data.size) capture.chunks.push(event.data);
@@ -1166,7 +1191,7 @@ export function initSouvenirBook(
       recorder.addEventListener('stop', () => finishVoiceRecording(capture), { once: true });
       recorder.addEventListener('error', () => endVoiceCapture(capture, 'voiceError'), { once: true });
       capture.startedAt = performance.now();
-      recorder.start();
+      recorder.start(250);
       capture.phase = 'recording';
       capture.ticker = window.setInterval(updateVoiceTimer, 250);
       capture.deadline = window.setTimeout(() => stopVoiceRecording(true), MAX_VOICE_SECONDS * 1000);
@@ -1551,8 +1576,19 @@ export function initSouvenirBook(
       const player = element('audio', 'voice-player');
       player.controls = true;
       player.preload = 'metadata';
-      player.src = entry.voice.src;
       player.setAttribute('aria-label', t('voiceRecording'));
+      if (entry.voice.src.startsWith('http')) {
+        void resolvePlayableAudioUrl(entry.voice.src).then(({ url, revoke }) => {
+          if (destroyed) {
+            revoke();
+            return;
+          }
+          activeAudioRevokers.push(revoke);
+          player.src = url;
+        });
+      } else {
+        player.src = entry.voice.src;
+      }
       section.append(label, player);
       article.append(section);
     }
@@ -2692,6 +2728,8 @@ export function initSouvenirBook(
       }
       resizeObserver?.disconnect();
       endPhotoDrag();
+      activeAudioRevokers.forEach((fn) => fn());
+      activeAudioRevokers.length = 0;
       destroyTurnEngine();
     },
   };
