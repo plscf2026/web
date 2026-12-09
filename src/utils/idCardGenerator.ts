@@ -23,6 +23,7 @@ import {
   ID_CARD_DIMENSIONS,
 } from './idCardTemplateAssets';
 import { generateStudentQrCodeDataUrl } from './studentQrCode';
+import { formatMobileForIdCard } from './officialCardTemplates';
 export { generateStudentQrCodeDataUrl };
 
 /**
@@ -178,7 +179,7 @@ export async function drawIdCardOnPdf(
   doc.text('Contact:', offsetX + 3.6, offsetY + 56.5);
 
   doc.setTextColor(30, 58, 138);
-  doc.text(student.contactNumber, offsetX + 13.5, offsetY + 56.5);
+  doc.text(formatMobileForIdCard(student.contactNumber, student.gender), offsetX + 13.5, offsetY + 56.5);
 
   doc.setDrawColor(158, 184, 203);
   doc.line(offsetX + 3.6, offsetY + 58.2, offsetX + 29.5, offsetY + 58.2);
@@ -535,7 +536,7 @@ export async function generateIndividualIdCardImage(
   ctx.fillStyle = '#10203A';
   ctx.fillText('Contact:', 3.6 * scale, 56.5 * scale);
   ctx.fillStyle = '#1E3A8A';
-  ctx.fillText(student.contactNumber, 14.0 * scale, 56.5 * scale);
+  ctx.fillText(formatMobileForIdCard(student.contactNumber, student.gender), 14.0 * scale, 56.5 * scale);
 
   ctx.beginPath();
   ctx.moveTo(3.6 * scale, 58.2 * scale);

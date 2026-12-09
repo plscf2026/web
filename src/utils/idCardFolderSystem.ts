@@ -349,6 +349,7 @@ export async function buildStudentOfficialCardData(
       ? card.eventYear || 2027
       : card.lastClassAttended?.trim() || 'N/A',
     mobile: card.contactNumber || 'N/A',
+    gender: card.gender,
     token,
     registrationId: regId,
     photoUrl: card.photoUrl || '',
@@ -378,6 +379,7 @@ export async function buildGuardianOfficialCardData(
     classOrBatch: card.batchName || card.batchYear || 'Class',
     yearOrSession: guardian.year || card.eventYear || 2027,
     mobile: resolveGuardianContact(guardian) || card.contactNumber || 'N/A',
+    gender: card.gender,
     token: guardianToken,
     registrationId: guardianId,
     photoUrl: guardian.photo_url || card.parentPhotoUrl || '',

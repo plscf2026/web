@@ -32,12 +32,37 @@ export interface OfficialCardData {
   classOrBatch?: string;
   yearOrSession?: string | number;
   mobile?: string;
+  gender?: 'male' | 'female' | string | null;
   token?: string;
   registrationId?: string;
   photoUrl?: string | null;
   qrDataUrl?: string | null;
   uniqueId?: string;
   isPreview?: boolean;
+}
+
+const MOBILE_PLACEHOLDERS = new Set(['01XXX XXXXXX', '01XXXXXXXXX', 'N/A', 'Verified Pass']);
+
+/**
+ * Formats a mobile number for the Identity Details section of an ID card.
+ * Female registrants display only the last 4 digits with preceding characters masked as `*`.
+ * Male registrants, missing/invalid gender values, and preview placeholders pass through safely.
+ */
+export function formatMobileForIdCard(
+  mobile?: string | null,
+  gender?: string | null
+): string {
+  if (mobile === undefined || mobile === null) return '';
+  const trimmed = String(mobile).trim();
+  if (!trimmed || MOBILE_PLACEHOLDERS.has(trimmed)) return trimmed;
+
+  const normalizedGender = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
+  if (normalizedGender === 'female') {
+    if (trimmed.length <= 4) return '*'.repeat(trimmed.length);
+    return '*'.repeat(trimmed.length - 4) + trimmed.slice(-4);
+  }
+
+  return trimmed;
 }
 
 /**
@@ -266,10 +291,13 @@ export function buildOfficialCardSvg(data: OfficialCardData): string {
     `<text id="year_${uid}" x="345" y="905" font-size="${yearFontSize}">${safeYear}</text>`
   );
 
-  // 6. Mobile Number field
-  const rawMobile = (data.mobile || '01XXX XXXXXX').toString().trim();
-  const safeMobile = escapeXml(rawMobile);
-  const mobileFontSize = cardType === 'alumni' ? getAlumniFieldFontSize(rawMobile) : '23.49';
+  // 6. Mobile Number field (Gender-masked cleanly ONLY inside ID Card display)
+  const rawInputMobile = (data.mobile ?? '').toString().trim();
+  const formattedMobile = rawInputMobile
+    ? formatMobileForIdCard(rawInputMobile, data.gender)
+    : '01XXX XXXXXX';
+  const safeMobile = escapeXml(formattedMobile);
+  const mobileFontSize = cardType === 'alumni' ? getAlumniFieldFontSize(formattedMobile) : '23.49';
   svg = svg.replace(
     /<text id="mobile-number"[^>]*>.*?<\/text>/,
     `<text id="mobile-number_${uid}" x="345" y="949" font-size="${mobileFontSize}">${safeMobile}</text>`
