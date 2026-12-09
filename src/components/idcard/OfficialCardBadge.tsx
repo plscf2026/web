@@ -284,6 +284,7 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
       : isParent
       ? rawParentContact || 'Verified Pass'
       : rawStudentContact || 'Verified Pass',
+    gender: isPreviewCard ? undefined : student.gender,
     token: isPreviewCard
       ? 'XXXXXX'
       : isParent
@@ -308,6 +309,7 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
     cardData.classOrBatch || '',
     String(cardData.yearOrSession ?? ''),
     cardData.mobile || '',
+    cardData.gender || '',
     cardData.token || '',
     cardData.registrationId || '',
     cardData.photoUrl || '',

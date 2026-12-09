@@ -608,6 +608,7 @@ export class IdCardStore {
           academicYear: academicFields.academicYear ?? existing.academicYear,
           linkedStudentName: academicFields.linkedStudentName ?? existing.linkedStudentName,
           category: reg.category || existing.category,
+          gender: reg.gender ?? existing.gender,
           hasParent: reg.hasParent ?? existing.hasParent,
           parentName: reg.parentName || existing.parentName,
           parentAge: reg.parentAge ?? existing.parentAge,
