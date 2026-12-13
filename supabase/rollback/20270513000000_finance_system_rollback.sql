@@ -24,7 +24,7 @@ DROP FUNCTION IF EXISTS public.rpc_finance_check_duplicates(NUMERIC, DATE, UUID,
 DROP FUNCTION IF EXISTS public.rpc_finance_get_admin_dashboard();
 DROP FUNCTION IF EXISTS public.rpc_finance_sync_now(TEXT);
 DROP FUNCTION IF EXISTS public.fn_finance_compute_metrics();
-DROP FUNCTION IF EXISTS public.fn_finance_write_audit(TEXT, TEXT, TEXT, JSONB, JSONB, TEXT, UUID, TEXT);
+DROP FUNCTION IF EXISTS public.fn_finance_write_audit(TEXT, TEXT, TEXT, JSONB, JSONB, TEXT, TEXT, TEXT);
 
 -- 2. Drop Storage Policies (if permitted)
 DO $$
