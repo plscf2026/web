@@ -33,12 +33,14 @@ import {
   isGlobalRegistrationOpen,
   isDonationOpen,
 } from '../../utils/rules';
+import { FinancialTransparencyControlPanel } from './finance/FinancialTransparencyControlPanel';
 
 interface RegistrationDonationControlPanelProps {
   language?: Language;
   adminName?: string;
   isSuperAdmin?: boolean;
   onSettingsChanged?: (updated: FeeSettings) => void;
+  onNavigateCentralFinance?: (section?: string) => void;
 }
 
 type SwitchFieldKey =
@@ -52,6 +54,7 @@ export const RegistrationDonationControlPanel: React.FC<RegistrationDonationCont
   adminName = 'Super Admin',
   isSuperAdmin = false,
   onSettingsChanged,
+  onNavigateCentralFinance,
 }) => {
   const isBn = language === 'bn';
 
@@ -1183,6 +1186,13 @@ export const RegistrationDonationControlPanel: React.FC<RegistrationDonationCont
             </div>
           </div>
         </div>
+
+        {/* ── SECTION 6: FINANCIAL TRANSPARENCY CONTROL (SUPER ADMIN) ── */}
+        <FinancialTransparencyControlPanel
+          language={language}
+          isSuperAdmin={isSuperAdmin}
+          onNavigateCentralFinance={onNavigateCentralFinance}
+        />
       </div>
     </div>
   );

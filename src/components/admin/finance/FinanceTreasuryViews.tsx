@@ -1,0 +1,880 @@
+import React, { useEffect, useState } from 'react';
+import {
+  PlusCircle,
+  RefreshCw,
+  Download,
+  Printer,
+  FileText,
+  Eye,
+} from 'lucide-react';
+import {
+  FinanceAdjustment,
+  FinanceAdminDashboardSnapshot,
+  FinanceAuditLogRecord,
+  FinanceBankSettlement,
+  FinanceCashTransaction,
+  FinanceExpenseDocument,
+  FinanceExpenseRecord,
+  FinanceOperatingMode,
+  FinanceReimbursement,
+} from '../../../types/centralFinance';
+import { CentralFinanceService } from '../../../services/centralFinanceService';
+import {
+  CentralFinanceReportService,
+  FINANCE_REPORT_DEFINITIONS,
+  FinanceReportType,
+} from '../../../services/centralFinanceReportService';
+import { formatBdtAmount } from '../../../utils/centralFinanceRules';
+import { GlobalPagination } from '../../common/GlobalPagination';
+import { FinanceDocumentViewerModal } from './FinanceDocumentViewerModal';
+import { Language } from '../../../types';
+
+/* ── 1. BANK SETTLEMENTS VIEW (WITH WEEKLY/MONTHLY REPORTS) ── */
+export const FinanceBankSettlementsView: React.FC<{
+  snapshot: FinanceAdminDashboardSnapshot;
+  onChanged: () => void;
+}> = ({ snapshot, onChanged }) => {
+  const [items, setItems] = useState<FinanceBankSettlement[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [amount, setAmount] = useState('');
+  const [bankRef, setBankRef] = useState('');
+  const [trxRef, setTrxRef] = useState('');
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    const res = await CentralFinanceService.listBankSettlements();
+    setItems(res.items);
+    if (res.error) setError(res.error);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!Number(amount) || Number(amount) <= 0 || !bankRef.trim() || !description.trim()) return;
+    setBusy(true);
+    setError('');
+    const res = await CentralFinanceService.saveBankSettlement({
+      settlementDate: date,
+      amount: Number(amount),
+      bankReference: bankRef.trim(),
+      transactionReference: trxRef.trim() || null,
+      description: description.trim(),
+    });
+    setBusy(false);
+    if (!res.success) setError(res.error || 'Failed to record settlement.');
+    else {
+      setAmount('');
+      setBankRef('');
+      setTrxRef('');
+      setDescription('');
+      await load();
+      onChanged();
+    }
+  };
+
+  const handleVoid = async (id: string) => {
+    const reason = prompt('Enter reason to void this settlement:');
+    if (!reason || reason.trim().length < 3) return;
+    await CentralFinanceService.saveBankSettlement({ voidId: id, reason: reason.trim() });
+    await load();
+    onChanged();
+  };
+
+  // Monthly settlement grouping
+  const monthlySummary = items
+    .filter((i) => i.status === 'VERIFIED')
+    .reduce<Record<string, number>>((acc, s) => {
+      const m = s.settlement_date.slice(0, 7);
+      acc[m] = (acc[m] || 0) + Number(s.amount);
+      return acc;
+    }, {});
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+          <span className="text-[10px] font-bold uppercase text-emerald-800 block">Total Bank Settlement</span>
+          <strong className="text-xl font-mono font-black text-emerald-950">{formatBdtAmount(snapshot.metrics.totalBankSettlement)}</strong>
+        </div>
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200">
+          <span className="text-[10px] font-bold uppercase text-amber-800 block">Pending Settlement</span>
+          <strong className="text-xl font-mono font-black text-amber-950">{formatBdtAmount(snapshot.metrics.pendingSettlement)}</strong>
+        </div>
+        <div className="p-4 rounded-2xl bg-slate-900 text-white">
+          <span className="text-[10px] font-bold uppercase text-slate-400 block">Available Bank Balance</span>
+          <strong className="text-xl font-mono font-black text-amber-300">{formatBdtAmount(snapshot.metrics.availableBankBalance)}</strong>
+        </div>
+      </div>
+
+      <form onSubmit={handleSave} className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3 text-xs">
+        <h3 className="text-sm font-black text-slate-900">Record Bank Settlement</h3>
+        {error && <p className="text-rose-700 font-bold">{error}</p>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className="px-3 py-2 rounded-xl border border-slate-300 font-mono" />
+          <input type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (BDT) *" required className="px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold" />
+          <input type="text" value={bankRef} onChange={(e) => setBankRef(e.target.value)} placeholder="Bank Reference *" required className="px-3 py-2 rounded-xl border border-slate-300" />
+          <input type="text" value={trxRef} onChange={(e) => setTrxRef(e.target.value)} placeholder="Gateway Trx Ref" className="px-3 py-2 rounded-xl border border-slate-300" />
+          <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description *" required className="px-3 py-2 rounded-xl border border-slate-300" />
+        </div>
+        <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 cursor-pointer">
+          <PlusCircle className="w-4 h-4" />
+          <span>{busy ? 'Saving...' : 'Save Verified Bank Settlement'}</span>
+        </button>
+      </form>
+
+      {/* Weekly & Monthly Settlement Summary */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-2 text-xs">
+          <h4 className="font-black uppercase tracking-wider text-slate-800">Weekly Settlement Report</h4>
+          {snapshot.weeklySettlements.length === 0 ? (
+            <p className="text-slate-400">No weekly settlements yet.</p>
+          ) : (
+            snapshot.weeklySettlements.map((w) => (
+              <div key={w.week_start} className="flex justify-between py-1 border-b border-slate-100">
+                <span className="font-mono">{w.week_start} ({w.settlement_count} tx)</span>
+                <strong className="font-mono">{formatBdtAmount(w.total_settled)}</strong>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-2 text-xs">
+          <h4 className="font-black uppercase tracking-wider text-slate-800">Monthly Settlement Report</h4>
+          {Object.keys(monthlySummary).length === 0 ? (
+            <p className="text-slate-400">No monthly settlements yet.</p>
+          ) : (
+            Object.entries(monthlySummary).map(([m, amt]) => (
+              <div key={m} className="flex justify-between py-1 border-b border-slate-100">
+                <span className="font-mono">{m}</span>
+                <strong className="font-mono">{formatBdtAmount(amt)}</strong>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Settlements Ledger */}
+      <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 text-xs">
+        <h4 className="font-black uppercase tracking-wider text-slate-800">Settlement Transactions ({items.length})</h4>
+        {loading ? (
+          <p className="text-slate-400">Loading...</p>
+        ) : (
+          <div className="space-y-2">
+            {items.map((s) => (
+              <div key={s.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-slate-900">
+                    <span className="font-mono">{s.settlement_code}</span> • {s.description}
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    {s.settlement_date} • Bank Ref: {s.bank_reference} • {s.status}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <strong className="text-sm font-mono font-black">{formatBdtAmount(s.amount)}</strong>
+                  {s.status === 'VERIFIED' && (
+                    <button type="button" onClick={() => void handleVoid(s.id)} className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer">
+                      Void
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* ── 2. CASH MANAGEMENT VIEW ── */
+export const FinanceCashManagementView: React.FC<{
+  snapshot: FinanceAdminDashboardSnapshot;
+  onChanged: () => void;
+}> = ({ snapshot, onChanged }) => {
+  const [items, setItems] = useState<FinanceCashTransaction[]>([]);
+  const [txType, setTxType] = useState<'CASH_RECEIVED' | 'OPENING_BALANCE' | 'CASH_ADJUSTMENT_ADD' | 'CASH_ADJUSTMENT_DEDUCT'>('CASH_RECEIVED');
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [refNo, setRefNo] = useState('');
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const res = await CentralFinanceService.listCashTransactions();
+    setItems(res.items);
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!Number(amount) || Number(amount) <= 0 || !description.trim()) return;
+    setBusy(true);
+    await CentralFinanceService.saveCashTransaction({
+      transactionType: txType,
+      amount: Number(amount),
+      transactionDate: date,
+      referenceNo: refNo.trim() || null,
+      description: description.trim(),
+    });
+    setBusy(false);
+    setAmount('');
+    setRefNo('');
+    setDescription('');
+    await load();
+    onChanged();
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="p-4 rounded-2xl bg-emerald-900 text-white">
+          <span className="text-[10px] font-bold uppercase text-emerald-200 block">Available Cash Balance</span>
+          <strong className="text-xl font-mono font-black">{formatBdtAmount(snapshot.metrics.availableCashBalance)}</strong>
+        </div>
+        <div className="p-4 rounded-2xl bg-white border border-slate-200">
+          <span className="text-[10px] font-bold uppercase text-slate-500 block">Approved Cash Expenses</span>
+          <strong className="text-xl font-mono font-black text-slate-900">{formatBdtAmount(snapshot.metrics.cashExpenses)}</strong>
+        </div>
+        <div className="p-4 rounded-2xl bg-white border border-slate-200">
+          <span className="text-[10px] font-bold uppercase text-slate-500 block">Cash Ledger Entries</span>
+          <strong className="text-xl font-mono font-black text-slate-900">{items.length}</strong>
+        </div>
+      </div>
+
+      <form onSubmit={handleSave} className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3 text-xs">
+        <h3 className="text-sm font-black text-slate-900">Record Cash Receipt / Adjustment</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <select value={txType} onChange={(e) => setTxType(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
+            <option value="CASH_RECEIVED">Cash Received</option>
+            <option value="OPENING_BALANCE">Opening Cash Balance</option>
+            <option value="CASH_ADJUSTMENT_ADD">Cash Adjustment (+)</option>
+            <option value="CASH_ADJUSTMENT_DEDUCT">Cash Adjustment (-)</option>
+          </select>
+          <input type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (BDT) *" required className="px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold" />
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className="px-3 py-2 rounded-xl border border-slate-300 font-mono" />
+          <input type="text" value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="Voucher / Ref No." className="px-3 py-2 rounded-xl border border-slate-300" />
+          <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description *" required className="px-3 py-2 rounded-xl border border-slate-300" />
+        </div>
+        <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-bold cursor-pointer">
+          {busy ? 'Saving...' : 'Save Cash Entry'}
+        </button>
+      </form>
+
+      <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-2 text-xs">
+        <h4 className="font-black uppercase tracking-wider text-slate-800">Cash Transaction History</h4>
+        {items.map((c) => (
+          <div key={c.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+            <div>
+              <div className="font-bold text-slate-900">
+                <span className="font-mono">{c.cash_code}</span> • {c.transaction_type}
+              </div>
+              <div className="text-[11px] text-slate-500">{c.transaction_date} • {c.description}</div>
+            </div>
+            <strong className="font-mono font-black text-slate-900">{formatBdtAmount(c.amount)}</strong>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/* ── 3. PERSONAL ADVANCE & REIMBURSEMENTS VIEW (NO DOUBLE COUNTING) ── */
+export const FinanceReimbursementsView: React.FC<{
+  snapshot: FinanceAdminDashboardSnapshot;
+  onChanged: () => void;
+}> = ({ snapshot, onChanged }) => {
+  const [advances, setAdvances] = useState<FinanceExpenseRecord[]>([]);
+  const [reimbursements, setReimbursements] = useState<FinanceReimbursement[]>([]);
+  const [selectedAdvance, setSelectedAdvance] = useState<FinanceExpenseRecord | null>(null);
+  const [reimbAmount, setReimbAmount] = useState('');
+  const [paySource, setPaySource] = useState<'BANK' | 'CASH'>('BANK');
+  const [payMethod, setPayMethod] = useState('BANK_TRANSFER');
+  const [trxRef, setTrxRef] = useState('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const res = await CentralFinanceService.listPersonalAdvanceExpensesAndReimbursements();
+    setAdvances(res.advances);
+    setReimbursements(res.reimbursements);
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const paidByExpense = reimbursements
+    .filter((r) => r.status === 'PAID')
+    .reduce<Record<string, number>>((acc, r) => {
+      acc[r.expense_id] = (acc[r.expense_id] || 0) + Number(r.reimbursement_amount);
+      return acc;
+    }, {});
+
+  const handlePayReimbursement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAdvance) return;
+    setBusy(true);
+    setError('');
+    const res = await CentralFinanceService.recordReimbursement({
+      expenseId: selectedAdvance.id,
+      personName: selectedAdvance.responsible_name,
+      personMobile: selectedAdvance.responsible_mobile,
+      reimbursementAmount: Number(reimbAmount),
+      paymentSource: paySource,
+      paymentMethod: payMethod,
+      transactionReference: trxRef.trim() || null,
+      notes: notes.trim() || `Settled advance ${selectedAdvance.expense_code}`,
+    });
+    setBusy(false);
+    if (!res.success) setError(res.error || 'Failed to record reimbursement.');
+    else {
+      setSelectedAdvance(null);
+      setReimbAmount('');
+      setTrxRef('');
+      setNotes('');
+      await load();
+      onChanged();
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="p-4 rounded-2xl bg-purple-50 border border-purple-200 text-xs text-purple-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <span>
+          <strong>Zero Double-Counting Guarantee:</strong> Reimbursing a Personal Advance settles the liability from Bank or Cash without creating a second expense.
+        </span>
+        <strong className="font-mono text-sm">
+          Outstanding: {formatBdtAmount(snapshot.metrics.outstandingReimbursements)}
+        </strong>
+      </div>
+
+      {selectedAdvance && (
+        <form onSubmit={handlePayReimbursement} className="bg-white rounded-3xl p-5 border-2 border-purple-400 space-y-3 text-xs">
+          <h4 className="font-black text-purple-950">
+            Record Linked Reimbursement for {selectedAdvance.expense_code} ({selectedAdvance.responsible_name})
+          </h4>
+          {error && <p className="text-rose-700 font-bold">{error}</p>}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <input type="number" min="1" step="0.01" value={reimbAmount} onChange={(e) => setReimbAmount(e.target.value)} placeholder="Amount (BDT) *" required className="px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold" />
+            <select value={paySource} onChange={(e) => setPaySource(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
+              <option value="BANK">Pay from Bank</option>
+              <option value="CASH">Pay from Cash</option>
+            </select>
+            <input type="text" value={payMethod} onChange={(e) => setPayMethod(e.target.value)} placeholder="Method (BKASH/BANK_TRANSFER)" className="px-3 py-2 rounded-xl border border-slate-300" />
+            <input type="text" value={trxRef} onChange={(e) => setTrxRef(e.target.value)} placeholder="Reference No." className="px-3 py-2 rounded-xl border border-slate-300" />
+          </div>
+          <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes..." className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+          <div className="flex gap-2">
+            <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-purple-700 text-white font-bold cursor-pointer">
+              {busy ? 'Recording...' : 'Confirm Reimbursement'}
+            </button>
+            <button type="button" onClick={() => setSelectedAdvance(null)} className="px-4 py-2 rounded-xl border border-slate-300 font-bold cursor-pointer">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 text-xs">
+        <h4 className="font-black uppercase tracking-wider text-slate-800">Approved Personal Advance Expenses ({advances.length})</h4>
+        {advances.map((adv) => {
+          const paid = paidByExpense[adv.id] || 0;
+          const remaining = Math.max(0, Number(adv.amount) - paid);
+          return (
+            <div key={adv.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-slate-900">
+                  <span className="font-mono">{adv.expense_code}</span> • {adv.title}
+                </div>
+                <div className="text-[11px] text-slate-600">
+                  {adv.responsible_name} ({adv.responsible_mobile}) • Date: {adv.expense_date}
+                </div>
+                <div className="text-[11px] font-mono text-slate-700 mt-0.5">
+                  Advance: {formatBdtAmount(adv.amount)} • Reimbursed: {formatBdtAmount(paid)} • Outstanding: <strong>{formatBdtAmount(remaining)}</strong>
+                </div>
+              </div>
+              {remaining > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAdvance(adv);
+                    setReimbAmount(String(remaining));
+                    setError('');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold cursor-pointer shrink-0"
+                >
+                  Reimburse {formatBdtAmount(remaining)}
+                </button>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                  FULLY REIMBURSED
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+/* ── 4. ADJUSTMENTS & AUTO SYNC / HYBRID MODE VIEW ── */
+export const FinanceAdjustmentsAndSyncView: React.FC<{
+  snapshot: FinanceAdminDashboardSnapshot;
+  onSyncNow: () => void;
+  isSyncing: boolean;
+  onChanged: () => void;
+}> = ({ snapshot, onSyncNow, isSyncing, onChanged }) => {
+  const [adjustments, setAdjustments] = useState<FinanceAdjustment[]>([]);
+  const [syncLogs, setSyncLogs] = useState<any[]>([]);
+  const [mode, setMode] = useState<FinanceOperatingMode>(snapshot.syncSettings.operating_mode);
+  const [autoRefresh, setAutoRefresh] = useState(snapshot.syncSettings.auto_refresh_enabled);
+
+  // New adjustment form
+  const [targetMetric, setTargetMetric] = useState<FinanceAdjustment['target_metric']>('CATEGORY_EXPENSE');
+  const [categoryId, setCategoryId] = useState('');
+  const [adjType, setAdjType] = useState<'ADDITION' | 'DEDUCTION'>('ADDITION');
+  const [amount, setAmount] = useState('');
+  const [effectiveDate, setEffectiveDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [reason, setReason] = useState('');
+  const [autoApprove, setAutoApprove] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const [adjRes, logs] = await Promise.all([
+      CentralFinanceService.listAdjustments(),
+      CentralFinanceService.listSyncLogs(),
+    ]);
+    setAdjustments(adjRes.items);
+    setSyncLogs(logs);
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const handleSaveMode = async (nextMode: FinanceOperatingMode, nextAuto: boolean) => {
+    setBusy(true);
+    await CentralFinanceService.updateGovernanceConfig(
+      { syncSettings: { operatingMode: nextMode, autoRefreshEnabled: nextAuto } },
+      'DRAFT_SAVED'
+    );
+    setBusy(false);
+    onChanged();
+  };
+
+  const handleCreateAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!Number(amount) || Number(amount) <= 0 || !reason.trim()) return;
+    setBusy(true);
+    await CentralFinanceService.manageAdjustment('CREATE', {
+      targetMetric,
+      categoryId: targetMetric === 'CATEGORY_EXPENSE' && categoryId ? categoryId : null,
+      adjustmentType: adjType,
+      amount: Number(amount),
+      effectiveDate,
+      reason: reason.trim(),
+      autoApprove,
+    });
+    setBusy(false);
+    setAmount('');
+    setReason('');
+    await load();
+    onChanged();
+  };
+
+  const bd = snapshot.metrics.breakdown;
+
+  return (
+    <div className="space-y-5">
+      {/* Operating Mode & Sync Status */}
+      <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-black text-slate-900">Data Source Control & Auto Sync</h3>
+            <p className="text-xs text-slate-500">
+              Last Sync: {snapshot.syncSettings.last_sync_at ? new Date(snapshot.syncSettings.last_sync_at).toLocaleString() : 'Never'} • Status: <strong>{snapshot.syncSettings.last_sync_status}</strong>
+            </p>
+            {snapshot.syncSettings.last_sync_error && (
+              <p className="text-xs font-bold text-rose-700 mt-1">Error: {snapshot.syncSettings.last_sync_error}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => {
+                  setAutoRefresh(e.target.checked);
+                  void handleSaveMode(mode, e.target.checked);
+                }}
+              />
+              <span>Auto Refresh</span>
+            </label>
+            <button
+              type="button"
+              onClick={onSyncNow}
+              disabled={isSyncing}
+              className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>{snapshot.syncSettings.last_sync_status === 'ERROR' ? 'Retry Synchronization' : 'Sync Now'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+          {(
+            [
+              { id: 'AUTO_SYNC', title: 'Auto Sync Mode', desc: 'Uses verified Supabase DB totals only.' },
+              { id: 'MANUAL_ADJUSTMENT', title: 'Manual Adjustment Mode', desc: 'Uses traceable adjustment records without altering original DB records.' },
+              { id: 'HYBRID', title: 'Hybrid Mode', desc: 'Final = DB Amount + Approved Additions - Approved Deductions.' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMode(opt.id);
+                void handleSaveMode(opt.id, autoRefresh);
+              }}
+              className={`p-3.5 rounded-2xl border text-left cursor-pointer ${
+                mode === opt.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}
+            >
+              <div className="font-black">{opt.title}</div>
+              <div className="text-[11px] opacity-80 mt-0.5">{opt.desc}</div>
+            </button>
+          ))}
+        </div>
+
+        {/* Hybrid Formula Complete Breakdown */}
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+          <h4 className="font-black uppercase tracking-wider text-slate-700">Live Calculation Breakdown</h4>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 text-[10px] uppercase">
+                  <th className="py-1.5">Metric</th>
+                  <th className="py-1.5 text-right">Database Amount</th>
+                  <th className="py-1.5 text-right">+ Approved Additions</th>
+                  <th className="py-1.5 text-right">- Approved Deductions</th>
+                  <th className="py-1.5 text-right">= Final Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-mono">
+                {[
+                  { label: 'Registration Collection', item: bd.registrationCollection },
+                  { label: 'Donation Collection', item: bd.donationCollection },
+                  { label: 'Bank Settlement', item: bd.bankSettlement },
+                  { label: 'Approved Expenses', item: bd.totalExpenses },
+                ].map((r) => (
+                  <tr key={r.label}>
+                    <td className="py-2 font-sans font-bold text-slate-800">{r.label}</td>
+                    <td className="py-2 text-right">{formatBdtAmount(r.item.db)}</td>
+                    <td className="py-2 text-right text-emerald-700">+{formatBdtAmount(r.item.additions)}</td>
+                    <td className="py-2 text-right text-rose-700">-{formatBdtAmount(r.item.deductions)}</td>
+                    <td className="py-2 text-right font-black text-slate-900">{formatBdtAmount(r.item.final)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Create Traceable Manual Adjustment */}
+      <form onSubmit={handleCreateAdjustment} className="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 text-xs">
+        <h3 className="text-sm font-black text-slate-900">Create Separate Financial Adjustment Record</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <select value={targetMetric} onChange={(e) => setTargetMetric(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
+            <option value="CATEGORY_EXPENSE">Category Expense</option>
+            <option value="REGISTRATION_COLLECTION">Registration Collection</option>
+            <option value="DONATION_COLLECTION">Donation Collection</option>
+            <option value="BANK_SETTLEMENT">Bank Settlement</option>
+            <option value="BANK_BALANCE">Bank Balance</option>
+            <option value="CASH_BALANCE">Cash Balance</option>
+          </select>
+          {targetMetric === 'CATEGORY_EXPENSE' && (
+            <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white">
+              <option value="">-- Any / All Categories --</option>
+              {snapshot.categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.nameEn}</option>
+              ))}
+            </select>
+          )}
+          <select value={adjType} onChange={(e) => setAdjType(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
+            <option value="ADDITION">Addition (+)</option>
+            <option value="DEDUCTION">Deduction (-)</option>
+          </select>
+          <input type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (BDT) *" required className="px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold" />
+          <input type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} required className="px-3 py-2 rounded-xl border border-slate-300 font-mono" />
+        </div>
+        <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Mandatory audit reason for adjustment *" required className="w-full px-3 py-2 rounded-xl border border-slate-300" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={autoApprove} onChange={(e) => setAutoApprove(e.target.checked)} />
+            <span>Approve adjustment immediately</span>
+          </label>
+          <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer">
+            Save Adjustment
+          </button>
+        </div>
+      </form>
+
+      {/* Adjustments List & Sync Logs */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-2">
+          <h4 className="font-black uppercase tracking-wider text-slate-800">Manual Adjustment Records ({adjustments.length})</h4>
+          {adjustments.map((a) => (
+            <div key={a.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-slate-900">
+                  <span className="font-mono">{a.adjustment_code}</span> • {a.target_metric} ({a.adjustment_type})
+                </div>
+                <div className="text-[11px] text-slate-600">{a.effective_date} • {a.reason}</div>
+              </div>
+              <div className="text-right shrink-0">
+                <strong className="font-mono block">{formatBdtAmount(a.amount)}</strong>
+                <span className="text-[10px] font-bold">{a.approval_status}</span>
+                {a.approval_status === 'PENDING' && (
+                  <div className="flex gap-1 mt-1">
+                    <button type="button" onClick={async () => { await CentralFinanceService.manageAdjustment('APPROVE', { id: a.id }); await load(); onChanged(); }} className="text-emerald-700 font-bold cursor-pointer">Approve</button>
+                    <button type="button" onClick={async () => { await CentralFinanceService.manageAdjustment('REJECT', { id: a.id }); await load(); onChanged(); }} className="text-rose-700 font-bold cursor-pointer">Reject</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-2">
+          <h4 className="font-black uppercase tracking-wider text-slate-800">Recent Sync Logs ({syncLogs.length})</h4>
+          {syncLogs.map((l) => (
+            <div key={l.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between">
+              <div>
+                <strong className={l.status === 'SUCCESS' ? 'text-emerald-700' : 'text-rose-700'}>{l.status}</strong> ({l.trigger_source})
+                {l.error_details && <p className="text-rose-700">{l.error_details}</p>}
+              </div>
+              <span className="font-mono text-[10px] text-slate-500">{new Date(l.created_at).toLocaleString()}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ── 5. RECEIPTS & DOCUMENTS VAULT VIEW ── */
+export const FinanceDocumentsVaultView: React.FC<{ language?: Language; onChanged: () => void }> = ({
+  language = 'en',
+  onChanged,
+}) => {
+  const [docs, setDocs] = useState<Array<FinanceExpenseDocument & { finance_expenses?: any }>>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [viewerDoc, setViewerDoc] = useState<FinanceExpenseDocument | null>(null);
+
+  const load = async () => {
+    const res = await CentralFinanceService.listAllDocuments(page, 12);
+    setDocs(res.items);
+    setTotal(res.totalCount);
+  };
+
+  useEffect(() => {
+    void load();
+  }, [page]);
+
+  return (
+    <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+      <h3 className="text-sm font-black text-slate-900">Receipts & Supporting Documents Vault ({total})</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+        {docs.map((d) => (
+          <div key={d.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-mono font-bold text-slate-900">{d.document_code}</div>
+                <div className="font-semibold text-slate-700 truncate">{d.original_filename}</div>
+              </div>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200">
+                {d.file_format}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Expense: <strong>{d.finance_expenses?.expense_code}</strong> • {d.verification_status} • {d.public_visibility}
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewerDoc(d)}
+              className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Open Viewer</span>
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <GlobalPagination
+        currentPage={page}
+        totalRecords={total}
+        pageSize={12}
+        onPageChange={setPage}
+        onPageSizeChange={() => {}}
+        language={language}
+      />
+
+      {viewerDoc && (
+        <FinanceDocumentViewerModal
+          isOpen={Boolean(viewerDoc)}
+          onClose={() => setViewerDoc(null)}
+          documents={[viewerDoc]}
+          initialDocumentId={viewerDoc.id}
+          expenseCode={(viewerDoc as any).finance_expenses?.expense_code || ''}
+          language={language}
+          isAdminMode={true}
+          onUpdated={() => {
+            void load();
+            onChanged();
+          }}
+        />
+      )}
+    </div>
+  );
+};
+
+/* ── 6. REPORTS CENTER (ALL 16 REPORTS: CSV, PDF & PRINT) ── */
+export const FinanceReportsCenterView: React.FC<{
+  snapshot: FinanceAdminDashboardSnapshot;
+  language?: Language;
+}> = ({ snapshot, language = 'en' }) => {
+  const isBn = language === 'bn';
+  const [busyType, setBusyType] = useState<FinanceReportType | null>(null);
+
+  const runExport = async (type: FinanceReportType, format: 'csv' | 'pdf' | 'print') => {
+    setBusyType(type);
+    try {
+      const ds = await CentralFinanceReportService.buildReportDataset(type, snapshot);
+      const prefix = `PLSCF_2027_${type}`;
+      if (format === 'csv') CentralFinanceReportService.exportDatasetAsCsv(ds, prefix);
+      if (format === 'pdf') CentralFinanceReportService.exportDatasetAsPdf(ds, prefix);
+      if (format === 'print') CentralFinanceReportService.printDataset(ds);
+    } finally {
+      setBusyType(null);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+      <div>
+        <h3 className="text-sm font-black text-slate-900">Verified Financial Reports & Exports (16 Reports)</h3>
+        <p className="text-xs text-slate-500">All exports use live verified Supabase records and respect CSV injection sanitization.</p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        {FINANCE_REPORT_DEFINITIONS.map((rep, idx) => (
+          <div key={rep.type} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3">
+            <div>
+              <div className="font-black text-slate-900">
+                {idx + 1}. {isBn ? rep.titleBn : rep.titleEn}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">{rep.descriptionEn}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busyType === rep.type}
+                onClick={() => void runExport(rep.type, 'csv')}
+                className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
+              <button
+                type="button"
+                disabled={busyType === rep.type}
+                onClick={() => void runExport(rep.type, 'pdf')}
+                className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                disabled={busyType === rep.type}
+                onClick={() => void runExport(rep.type, 'print')}
+                className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print</span>
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/* ── 7. IMMUTABLE AUDIT TRAIL VIEW ── */
+export const FinanceAuditTrailView: React.FC<{ language?: Language }> = ({ language = 'en' }) => {
+  const [logs, setLogs] = useState<FinanceAuditLogRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    CentralFinanceService.listAuditLogs(page, 20).then((res) => {
+      setLogs(res.items);
+      setTotal(res.totalCount);
+    });
+  }, [page]);
+
+  return (
+    <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-black text-slate-900">Immutable Financial Audit History ({total})</h3>
+          <p className="text-xs text-slate-500">Append-only database log. Historical records cannot be edited or deleted.</p>
+        </div>
+      </div>
+
+      <div className="space-y-2 text-xs">
+        {logs.map((l) => (
+          <div key={l.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div className="font-bold text-slate-900">
+                <span className="font-mono text-indigo-700">{l.audit_code}</span> • {l.action} ({l.entity_type})
+              </div>
+              <p className="text-slate-600 mt-0.5">{l.reason}</p>
+            </div>
+            <div className="text-[11px] text-slate-500 font-mono text-right shrink-0">
+              <div>{l.performed_by_name}</div>
+              <div>{new Date(l.created_at).toLocaleString()}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <GlobalPagination
+        currentPage={page}
+        totalRecords={total}
+        pageSize={20}
+        onPageChange={setPage}
+        onPageSizeChange={() => {}}
+        language={language}
+      />
+    </div>
+  );
+};

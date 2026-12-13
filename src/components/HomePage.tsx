@@ -46,6 +46,10 @@ import {
 import { SupabaseService, isDevTestBypassAllowed } from '../services/supabase';
 import { ReunionStatsService, ReunionStatsSnapshot } from '../services/reunionStatsService';
 import { FinancialTransparencyDashboard } from './financials/FinancialTransparencyDashboard';
+import { PublicFinancialTransparencySection } from './financials/PublicFinancialTransparencySection';
+import { CentralFinanceService } from '../services/centralFinanceService';
+import { resolveFinancialHomepageOrder } from '../utils/centralFinanceRules';
+import type { FinancePublicProjection } from '../types/centralFinance';
 import { ThankYouCardModal } from './ThankYouCardModal';
 import { CommitteeSection } from './committee/CommitteeSection';
 import { GovernanceClosureNoticeCard } from './common/GovernanceClosureNoticeCard';
@@ -110,6 +114,13 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [statsSnapshot, setStatsSnapshot] = useState<ReunionStatsSnapshot>(() =>
     ReunionStatsService.getSnapshot()
   );
+  const [centralFinanceProjection, setCentralFinanceProjection] = useState<FinancePublicProjection | null>(null);
+
+  useEffect(() => {
+    CentralFinanceService.getPublicTransparency({ page: 1, pageSize: 10 }).then((res) => {
+      if (res.data) setCentralFinanceProjection(res.data);
+    });
+  }, []);
 
   useEffect(() => {
     const unsubStats = ReunionStatsService.subscribe((snap) => {
@@ -1499,8 +1510,27 @@ export const HomePage: React.FC<HomePageProps> = ({
         )}
       </section>
 
+      {/* ── CENTRAL PUBLIC FINANCIAL TRANSPARENCY (DYNAMIC POSITIONING) ── */}
+      {centralFinanceProjection?.visible &&
+        centralFinanceProjection.homepagePosition !== 'REPLACE_FINANCIALS_SLOT' && (
+          <div
+            style={{
+              order: resolveFinancialHomepageOrder(
+                centralFinanceProjection.homepagePosition,
+                homePageSections
+              ),
+            }}
+          >
+            <PublicFinancialTransparencySection language={language} />
+          </div>
+        )}
+
       {/* ── FINANCIAL TRANSPARENCY DASHBOARD ── */}
       <div style={getHomePageSectionStyle('financials')}>
+        {centralFinanceProjection?.visible &&
+          centralFinanceProjection.homepagePosition === 'REPLACE_FINANCIALS_SLOT' && (
+            <PublicFinancialTransparencySection language={language} />
+          )}
         <FinancialTransparencyDashboard
           language={language}
           onNavigateDonate={() => onNavigate('donate')}

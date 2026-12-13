@@ -1,0 +1,447 @@
+export type FinanceOperatingMode = 'AUTO_SYNC' | 'MANUAL_ADJUSTMENT' | 'HYBRID';
+
+export type FinanceExpenseStatus =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'PENDING_VERIFICATION'
+  | 'VERIFIED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'VOIDED';
+
+export type FinancePaymentSource = 'BANK' | 'CASH' | 'PERSONAL_ADVANCE';
+
+export type FinancePaymentMethod =
+  | 'BANK_TRANSFER'
+  | 'CASH'
+  | 'PERSONAL_ADVANCE'
+  | 'BKASH'
+  | 'NAGAD'
+  | 'ROCKET'
+  | 'CARD'
+  | 'CHEQUE'
+  | 'OTHER';
+
+export type FinanceDocumentType =
+  | 'SHOP_RECEIPT'
+  | 'CASH_MEMO'
+  | 'OFFICIAL_INVOICE'
+  | 'BANK_DEPOSIT_SLIP'
+  | 'BANK_TRANSFER_SCREENSHOT'
+  | 'BKASH_SCREENSHOT'
+  | 'NAGAD_SCREENSHOT'
+  | 'HANDWRITTEN_VOUCHER'
+  | 'PURCHASE_PHOTOGRAPH'
+  | 'DELIVERY_NOTE'
+  | 'PDF_DOCUMENT'
+  | 'OTHER_EVIDENCE';
+
+export type FinanceDocumentPublicVisibility =
+  | 'ADMIN_ONLY'
+  | 'PUBLIC'
+  | 'APPROVED_PUBLIC_PREVIEW';
+
+export type FinanceHomepagePosition =
+  | 'REPLACE_FINANCIALS_SLOT'
+  | 'AFTER_HERO'
+  | 'BEFORE_REGISTRATION'
+  | 'AFTER_REGISTRATION'
+  | 'BEFORE_DONATION'
+  | 'AFTER_DONATION'
+  | 'BEFORE_GALLERY'
+  | 'AFTER_GALLERY'
+  | 'BEFORE_FOOTER';
+
+export type FinanceLayoutWidth = 'FULL_WIDTH' | 'TWO_COLUMNS' | 'THREE_COLUMNS';
+export type FinanceLayoutAlignment = 'LEFT' | 'CENTER' | 'RIGHT';
+export type FinanceLayoutDensity = 'COMPACT' | 'EXPANDED';
+
+export interface FinanceSubcategory {
+  id: string;
+  categoryId: string;
+  slug: string;
+  nameEn: string;
+  nameBn: string;
+  sortOrder: number;
+  status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
+  homepageVisible: boolean;
+  dbSpent: number;
+  expenseCount: number;
+}
+
+export interface FinanceCategory {
+  id: string;
+  slug: string;
+  nameEn: string;
+  nameBn: string;
+  icon: string;
+  color: string;
+  budgetAllocated: number;
+  sortOrder: number;
+  status: 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
+  homepageVisible: boolean;
+  dbSpent: number;
+  adjAdd: number;
+  adjDed: number;
+  expenseCount: number;
+  subcategories: FinanceSubcategory[];
+}
+
+export interface FinanceExpenseRecord {
+  id: string;
+  expense_code: string;
+  category_id: string;
+  subcategory_id?: string | null;
+  category_name_en?: string;
+  category_name_bn?: string;
+  category_color?: string;
+  subcategory_name_en?: string | null;
+  subcategory_name_bn?: string | null;
+  title: string;
+  title_bn?: string | null;
+  description: string;
+  description_bn?: string | null;
+  amount: number;
+  expense_date: string;
+  expense_time: string;
+  responsible_name: string;
+  responsible_mobile: string;
+  committee_team?: string | null;
+  role_responsibility?: string | null;
+  purchased_item: string;
+  purchased_for: string;
+  purchased_where: string;
+  vendor_name: string;
+  location: string;
+  payment_source: FinancePaymentSource;
+  payment_method: FinancePaymentMethod;
+  transaction_reference?: string | null;
+  payment_date: string;
+  additional_notes?: string | null;
+  receipt_missing: boolean;
+  missing_receipt_reason?: string | null;
+  alternative_evidence?: string | null;
+  verification_notes?: string | null;
+  status: FinanceExpenseStatus;
+  public_visibility: boolean;
+  show_responsible_person: boolean;
+  show_vendor: boolean;
+  duplicate_warning_acknowledged: boolean;
+  duplicate_review_note?: string | null;
+  duplicate_of_expense_id?: string | null;
+  verified_by_name?: string | null;
+  verified_at?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+  doc_count?: number;
+  reimbursed_amount?: number;
+}
+
+export interface FinanceExpenseDocument {
+  id: string;
+  document_code: string;
+  expense_id: string;
+  document_type: FinanceDocumentType;
+  original_filename: string;
+  receipt_number?: string | null;
+  bucket_name: string;
+  storage_path: string;
+  thumbnail_path?: string | null;
+  file_size_bytes: number;
+  mime_type: string;
+  file_format: string;
+  verification_status: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'REPLACED';
+  public_visibility: FinanceDocumentPublicVisibility;
+  is_current: boolean;
+  replaced_by_document_id?: string | null;
+  notes?: string | null;
+  uploaded_by_name: string;
+  uploaded_at: string;
+}
+
+export interface FinanceBankSettlement {
+  id: string;
+  settlement_code: string;
+  settlement_date: string;
+  amount: number;
+  bank_reference: string;
+  transaction_reference?: string | null;
+  bank_account_label?: string | null;
+  statement_bucket?: string | null;
+  statement_storage_path?: string | null;
+  statement_filename?: string | null;
+  description: string;
+  status: 'VERIFIED' | 'VOIDED';
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface FinanceCashTransaction {
+  id: string;
+  cash_code: string;
+  transaction_type:
+    | 'OPENING_BALANCE'
+    | 'CASH_RECEIVED'
+    | 'CASH_EXPENSE'
+    | 'CASH_ADJUSTMENT_ADD'
+    | 'CASH_ADJUSTMENT_DEDUCT'
+    | 'CASH_REIMBURSEMENT';
+  amount: number;
+  transaction_date: string;
+  linked_expense_id?: string | null;
+  linked_reimbursement_id?: string | null;
+  reference_no?: string | null;
+  description: string;
+  status: 'VERIFIED' | 'VOIDED';
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface FinanceReimbursement {
+  id: string;
+  reimbursement_code: string;
+  expense_id: string;
+  person_name: string;
+  person_mobile?: string | null;
+  reimbursement_amount: number;
+  payment_source: 'BANK' | 'CASH';
+  payment_method: string;
+  transaction_reference?: string | null;
+  reimbursement_date: string;
+  proof_bucket?: string | null;
+  proof_storage_path?: string | null;
+  notes?: string | null;
+  status: 'PENDING' | 'PAID' | 'VOIDED';
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface FinanceAdjustment {
+  id: string;
+  adjustment_code: string;
+  target_metric:
+    | 'REGISTRATION_COLLECTION'
+    | 'DONATION_COLLECTION'
+    | 'BANK_SETTLEMENT'
+    | 'CATEGORY_EXPENSE'
+    | 'BANK_BALANCE'
+    | 'CASH_BALANCE';
+  category_id?: string | null;
+  subcategory_id?: string | null;
+  adjustment_type: 'ADDITION' | 'DEDUCTION';
+  amount: number;
+  effective_date: string;
+  reason: string;
+  supporting_bucket?: string | null;
+  supporting_storage_path?: string | null;
+  supporting_filename?: string | null;
+  approval_status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'VOIDED';
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface FinanceApprovalHistoryItem {
+  id: string;
+  expense_id: string;
+  previous_status: string;
+  new_status: string;
+  decision: string;
+  reason?: string | null;
+  reviewer_name: string;
+  reviewed_at: string;
+}
+
+export interface FinanceAuditLogRecord {
+  id: string;
+  audit_code: string;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  previous_values?: any;
+  new_values?: any;
+  reason: string;
+  performed_by_name: string;
+  created_at: string;
+}
+
+export interface FinanceMetricBreakdownItem {
+  mode: FinanceOperatingMode;
+  db: number;
+  additions: number;
+  deductions: number;
+  final: number;
+}
+
+export interface FinanceKpiMetrics {
+  operatingMode: FinanceOperatingMode;
+  perMetricModes: Record<string, FinanceOperatingMode>;
+  totalRegistrationCollection: number;
+  totalDonationCollection: number;
+  totalBankSettlement: number;
+  pendingSettlement: number;
+  totalApprovedExpenses: number;
+  pendingVerification: number;
+  pendingApprovalCount: number;
+  bankExpenses: number;
+  cashExpenses: number;
+  personalAdvanceExpenses: number;
+  reimbursementsPaid: number;
+  outstandingReimbursements: number;
+  availableBankBalance: number;
+  availableCashBalance: number;
+  missingReceiptCount: number;
+  missingReceiptAmount: number;
+  breakdown: {
+    registrationCollection: FinanceMetricBreakdownItem;
+    donationCollection: FinanceMetricBreakdownItem;
+    bankSettlement: FinanceMetricBreakdownItem;
+    totalExpenses: FinanceMetricBreakdownItem;
+  };
+  computedAt: string;
+}
+
+export interface FinanceVisibilityToggles {
+  registrationCollection: boolean;
+  donationCollection: boolean;
+  bankSettlement: boolean;
+  totalExpenses: boolean;
+  availableBankBalance: boolean;
+  categoryCards: boolean;
+  charts: boolean;
+  transactionHistory: boolean;
+  receiptPreviews: boolean;
+  responsiblePersonNames: boolean;
+  lastUpdatedDate: boolean;
+}
+
+export interface FinancePublicationSettings {
+  id: string;
+  is_enabled: boolean;
+  is_published: boolean;
+  visibility_toggles: FinanceVisibilityToggles;
+  homepage_position: FinanceHomepagePosition;
+  publish_start_at_dhaka?: string | null;
+  unpublish_at_dhaka?: string | null;
+  published_at?: string | null;
+  published_by_name?: string | null;
+  updated_at?: string;
+  updated_by_name?: string;
+}
+
+export interface FinanceHomepageLayout {
+  id: string;
+  width_mode: FinanceLayoutWidth;
+  alignment: FinanceLayoutAlignment;
+  density: FinanceLayoutDensity;
+  section_order: string[];
+  component_order: string[];
+  updated_at?: string;
+}
+
+export interface FinanceSyncSettings {
+  id: string;
+  operating_mode: FinanceOperatingMode;
+  per_metric_modes: Record<string, FinanceOperatingMode>;
+  auto_refresh_enabled: boolean;
+  auto_refresh_interval_sec: number;
+  opening_bank_balance: number;
+  opening_cash_balance: number;
+  last_sync_at?: string | null;
+  last_sync_status: 'SUCCESS' | 'ERROR' | 'RUNNING' | 'NEVER';
+  last_sync_error?: string | null;
+  updated_at?: string;
+}
+
+export interface FinanceAdminDashboardSnapshot {
+  metrics: FinanceKpiMetrics;
+  categories: FinanceCategory[];
+  weeklySettlements: Array<{ week_start: string; total_settled: number; settlement_count: number }>;
+  monthlyExpenses: Array<{ month_key: string; total_spent: number; tx_count: number }>;
+  recentExpenses: any[];
+  pendingApprovals: any[];
+  syncSettings: FinanceSyncSettings;
+  publicationSettings: FinancePublicationSettings;
+  homepageLayout: FinanceHomepageLayout;
+}
+
+export interface FinancePublicProjection {
+  visible: boolean;
+  isPreview?: boolean;
+  homepagePosition: FinanceHomepagePosition;
+  visibilityToggles?: FinanceVisibilityToggles;
+  layout?: FinanceHomepageLayout;
+  kpis?: {
+    registrationCollection: number | null;
+    donationCollection: number | null;
+    bankSettlement: number | null;
+    totalExpenses: number | null;
+    availableBankBalance: number | null;
+    lastUpdatedAt: string | null;
+  };
+  categories?: Array<{
+    id: string;
+    slug: string;
+    nameEn: string;
+    nameBn: string;
+    icon: string;
+    color: string;
+    sortOrder: number;
+    totalSpent: number;
+    expenseCount: number;
+    subcategories: Array<{
+      id: string;
+      nameEn: string;
+      nameBn: string;
+      sortOrder: number;
+      totalSpent: number;
+      expenseCount: number;
+    }>;
+  }>;
+  transactions?: Array<{
+    id: string;
+    expense_code: string;
+    category_id: string;
+    category_name_en: string;
+    category_name_bn: string;
+    subcategory_id?: string | null;
+    subcategory_name_en?: string | null;
+    subcategory_name_bn?: string | null;
+    title: string;
+    title_bn?: string | null;
+    description: string;
+    description_bn?: string | null;
+    amount: number;
+    expense_date: string;
+    responsible_name?: string | null;
+    vendor_name?: string | null;
+    receipt_missing: boolean;
+    approved_documents: Array<{
+      id: string;
+      documentCode: string;
+      documentType: FinanceDocumentType;
+      fileFormat: string;
+      publicVisibility: FinanceDocumentPublicVisibility;
+    }>;
+  }>;
+  transactionsTotal?: number;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface FinanceExpenseSearchFilters {
+  query?: string;
+  categoryId?: string;
+  subcategoryId?: string;
+  status?: string;
+  paymentMethod?: string;
+  paymentSource?: string;
+  receiptStatus?: 'ALL' | 'HAS_RECEIPT' | 'MISSING_RECEIPT' | 'NO_DOCUMENT';
+  dateFrom?: string;
+  dateTo?: string;
+  responsiblePerson?: string;
+}

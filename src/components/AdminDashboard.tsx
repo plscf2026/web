@@ -139,6 +139,9 @@ import { ThankYouCardModal } from './ThankYouCardModal';
 const IdCardManagementPortal = lazy(() =>
   import('./admin/idcard/IdCardManagementPortal').then((m) => ({ default: m.IdCardManagementPortal }))
 );
+const CentralFinanceWorkspace = lazy(() =>
+  import('./admin/finance/CentralFinanceWorkspace').then((m) => ({ default: m.CentralFinanceWorkspace }))
+);
 const GateScannerModule = lazy(() =>
   import('./GateScannerModule').then((m) => ({ default: m.GateScannerModule }))
 );
@@ -373,6 +376,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'manualApproval'
     | 'masterOverview'
     | 'budgetManagement'
+    | 'centralFinance'
     | 'dailyAnalytics'
     | 'staffManagement'
     | 'auditHistory'
@@ -1867,6 +1871,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     },
 
     // 3. Finance & Analytics
+    ...(isSuperAdminAccount
+      ? [
+        {
+          id: 'centralFinance' as const,
+          label: language === 'bn' ? 'কেন্দ্রীয় অর্থ ও ব্যয় ব্যবস্থা' : 'Central Finance & Expenses',
+          icon: DollarSign,
+          category: 'finance' as const,
+          highlight: true,
+          badge: '2027',
+          badgeColor: 'emerald' as const,
+        },
+      ]
+      : []),
     {
       id: 'budgetManagement',
       label: language === 'bn' ? 'বাজেট ও ব্যয় হিসাব' : 'Budget & Expenses',
@@ -2609,6 +2626,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 }
               }}
             />
+          )}
+
+          {/* TAB: CENTRAL FINANCIAL MANAGEMENT & PUBLIC TRANSPARENCY (SUPER ADMIN ONLY) */}
+          {activeTab === 'centralFinance' && isSuperAdminAccount && (
+            <Suspense fallback={<AdminTabFallback />}>
+              <CentralFinanceWorkspace
+                language={language}
+                isSuperAdmin={isSuperAdminAccount}
+              />
+            </Suspense>
           )}
 
           {/* TAB: BUDGET & EXPENSE MANAGEMENT (PART 8) */}
@@ -4153,6 +4180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onSettingsChanged={(updated) => {
                   setFeeSettings(updated);
                 }}
+                onNavigateCentralFinance={() => handleTabChange('centralFinance')}
               />
 
               {/* Meal Time & Scanner Control System */}
