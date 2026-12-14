@@ -5,6 +5,7 @@ import {
   mergeCommunityDonationsState,
   resolveDonationDisplayMetrics,
 } from './donationViewState';
+import { aggregateTopDonors } from '../services/financialService';
 import { isDonationOpen } from './rules';
 import { FeeSettings } from '../types';
 
@@ -194,4 +195,90 @@ test('4. Per-person donor aggregation prioritizes registrationId then normalized
   assert.equal(metrics.top10Donors[0].amount, 10000);
   assert.equal(metrics.top10Donors[1].donorName, 'Patron Beta');
   assert.equal(metrics.top10Donors[1].amount, 8000);
+});
+
+test('5. Unified donor aggregation merges standalone online + Hand Cash across BD phone formats without merging same-name distinct phones', () => {
+  const state: DonationCommunityState = {
+    donationsList: [
+      {
+        id: 'DON-001',
+        donorName: 'Silent Patron',
+        mobileNumber: '01911223344',
+        email: '',
+        amount: 5000,
+        purpose: 'Online 1',
+        paymentMethod: 'bkash',
+        transactionId: 'TX1',
+        date: '2026-12-01',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+      {
+        id: 'DON-002',
+        donorName: 'Silent Patron',
+        mobileNumber: '+8801911223344',
+        email: '',
+        amount: 2000,
+        purpose: 'Online 2',
+        paymentMethod: 'nagad',
+        transactionId: 'TX2',
+        date: '2026-12-03',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+      {
+        id: 'DON-HC-001',
+        donorName: 'Silent Patron',
+        mobileNumber: '8801911223344',
+        email: '',
+        amount: 3000,
+        purpose: 'Hand Cash',
+        paymentMethod: 'cash',
+        transactionId: 'HCS-00001',
+        date: '2026-12-10',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+      {
+        id: 'DON-OTHER-01',
+        donorName: 'Silent Patron',
+        mobileNumber: '01755667788',
+        email: '',
+        amount: 1500,
+        purpose: 'Different Person Same Name',
+        paymentMethod: 'bkash',
+        transactionId: 'TX4',
+        date: '2026-12-12',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+    ],
+    authoritativeTotalRaised: null,
+    authoritativeDonorCount: null,
+  };
+
+  const metrics = resolveDonationDisplayMetrics(state);
+  assert.equal(metrics.totalRaised, 11500);
+  assert.equal(metrics.verifiedDonorCount, 2);
+  assert.equal(metrics.top10Donors.length, 2);
+  assert.equal(metrics.top10Donors[0].amount, 10000);
+  assert.equal(metrics.top10Donors[1].amount, 1500);
+
+  const agg = aggregateTopDonors(
+    state.donationsList.map((d) => ({
+      id: d.id,
+      donor_name: d.donorName,
+      raw_mobile: d.mobileNumber,
+      amount: d.amount,
+      payment_method: d.paymentMethod,
+      donation_date: d.date,
+      is_anonymous: false,
+    }))
+  );
+  assert.equal(agg.length, 2);
+  assert.equal(agg[0].amount, 10000);
+  assert.equal(agg[0].donation_count, 3);
+  assert.deepEqual(agg[0].payment_methods, ['bkash', 'nagad', 'cash']);
+  assert.equal(agg[1].amount, 1500);
+  assert.equal(agg[1].donation_count, 1);
 });

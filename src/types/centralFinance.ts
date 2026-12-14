@@ -213,13 +213,33 @@ export interface FinanceHandCashCollection {
   created_at: string;
 }
 
-export interface FinanceHandCashSearchRegItem {
+export type FinanceUnifiedDonorCategory =
+  | 'REGISTERED_DONOR'
+  | 'STANDALONE_DONOR'
+  | 'REGISTERED_NO_DONATION';
+
+export interface FinanceDonorHistoryTx {
   id: string;
+  amount: number;
+  channel: string;
+  payment_method: string;
+  donation_date: string;
+  registration_id?: string | null;
+  is_anonymous?: boolean;
+  source_table?: string;
+}
+
+export interface FinanceHandCashSearchRegItem {
+  result_key?: string;
+  donor_category?: FinanceUnifiedDonorCategory;
+  id: string | null;
+  registration_id?: string | null;
   full_name: string;
   mobile_number: string;
+  normalized_mobile?: string | null;
   email?: string | null;
-  batch_name: string;
-  category: string;
+  batch_name?: string | null;
+  category?: string | null;
   registration_fee: number;
   parent_fee: number;
   donation_amount: number;
@@ -227,6 +247,20 @@ export interface FinanceHandCashSearchRegItem {
   payment_status: string;
   payment_method?: string | null;
   gateway_provider?: string | null;
+  existing_donation_total?: number;
+  donation_count?: number;
+  previous_payment_methods?: string[];
+  raw_payment_methods?: string[];
+  last_donation_date?: string | null;
+  has_anonymous_history?: boolean;
+  all_anonymous?: boolean;
+  recent_donations?: FinanceDonorHistoryTx[];
+  suggested_registration?: {
+    id: string;
+    full_name: string;
+    batch_name?: string | null;
+    payment_status: string;
+  } | null;
 }
 
 export interface FinanceHandCashPreview {
@@ -257,6 +291,12 @@ export interface FinanceHandCashPreview {
     projectedPaid: number;
     willMarkPaid: boolean;
     projectedStatus: string;
+  } | null;
+  donorAggregationPreview?: {
+    currentDonationTotal: number;
+    currentDonationCount: number;
+    projectedDonationTotal: number;
+    projectedDonationCount: number;
   } | null;
 }
 

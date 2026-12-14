@@ -520,31 +520,40 @@ export class CentralFinanceService {
     }
   }
 
-  static async searchRegistrationsForHandCash(
-    query: string
+  static async unifiedDonorSearchForHandCash(
+    query: string,
+    limit = 20
   ): Promise<{ items: FinanceHandCashSearchRegItem[]; error?: string }> {
     try {
-      const { data, error } = await supabase.rpc('rpc_finance_search_registrations_for_cash', {
+      const { data, error } = await supabase.rpc('rpc_finance_unified_donor_search', {
         p_query: query.trim(),
+        p_limit: limit,
       });
       if (error || !data?.success) {
         return {
           items: [],
-          error: formatSupabaseError(error, 'Failed to search registrations.'),
+          error: formatSupabaseError(error, 'Failed to search donors & registrations.'),
         };
       }
       return { items: (data.items || []) as FinanceHandCashSearchRegItem[] };
     } catch (err: any) {
       return {
         items: [],
-        error: formatSupabaseError(err, 'Failed to search registrations.'),
+        error: formatSupabaseError(err, 'Failed to search donors & registrations.'),
       };
     }
+  }
+
+  static async searchRegistrationsForHandCash(
+    query: string
+  ): Promise<{ items: FinanceHandCashSearchRegItem[]; error?: string }> {
+    return this.unifiedDonorSearchForHandCash(query, 20);
   }
 
   static async previewHandCashCollection(payload: {
     collectionType: FinanceHandCashCollectionType;
     registrationId?: string | null;
+    mobileNumber?: string | null;
     registrationAmount?: number;
     donationAmount?: number;
   }): Promise<{ data?: FinanceHandCashPreview; error?: string }> {
@@ -627,6 +636,32 @@ export class CentralFinanceService {
       return {
         success: false,
         error: formatSupabaseError(err, 'Failed to void hand cash collection.'),
+      };
+    }
+  }
+
+  static async linkDonorToRegistration(
+    donationId: string,
+    registrationId: string | null,
+    reason: string
+  ): Promise<{ success: boolean; registrationId?: string | null; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_link_donor_to_registration', {
+        p_donation_id: donationId,
+        p_registration_id: registrationId,
+        p_reason: reason.trim(),
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          error: formatSupabaseError(error, 'Failed to link donor identity.'),
+        };
+      }
+      return { success: true, registrationId: data.registrationId || null };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatSupabaseError(err, 'Failed to link donor identity.'),
       };
     }
   }

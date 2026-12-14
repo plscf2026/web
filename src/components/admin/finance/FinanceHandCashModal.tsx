@@ -43,7 +43,10 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
   const [regSearchQuery, setRegSearchQuery] = useState('');
   const [regSearchResults, setRegSearchResults] = useState<FinanceHandCashSearchRegItem[]>([]);
   const [searchingReg, setSearchingReg] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [showDropdown, setShowDropdown] = useState(false);
   const [selectedReg, setSelectedReg] = useState<FinanceHandCashSearchRegItem | null>(null);
+  const [linkingDonation, setLinkingDonation] = useState(false);
 
   const [payerName, setPayerName] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
@@ -67,16 +70,27 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
     markedRegistrationPaid?: boolean;
   } | null>(null);
 
-  // Debounced search for registrations when linking Registration ID
+  // Debounced unified search across BOTH registrations_2027 and verified donations
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
     const t = setTimeout(async () => {
       setSearchingReg(true);
-      const res = await CentralFinanceService.searchRegistrationsForHandCash(regSearchQuery);
-      setRegSearchResults(res.items);
+      setSearchError('');
+      const res = await CentralFinanceService.unifiedDonorSearchForHandCash(regSearchQuery, 20);
+      if (!active) return;
+      if (res.error) {
+        setSearchError(res.error);
+        setRegSearchResults([]);
+      } else {
+        setRegSearchResults(res.items);
+      }
       setSearchingReg(false);
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [regSearchQuery, isOpen]);
 
   const numericReg =
@@ -85,20 +99,34 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
     collectionType === 'CASH_REGISTRATION' ? 0 : Math.max(0, Number(donationAmount) || 0);
   const totalCash = numericReg + numericDon;
 
-  // Fetch authoritative before/after balance preview from Supabase RPC
+  // Fetch authoritative before/after balance + per-person donor aggregation preview
   useEffect(() => {
     if (!isOpen) return;
+    let active = true;
     const t = setTimeout(async () => {
       const res = await CentralFinanceService.previewHandCashCollection({
         collectionType,
-        registrationId: selectedReg?.id || null,
+        registrationId: selectedReg?.registration_id || selectedReg?.id || null,
+        mobileNumber: mobileNumber.trim() || selectedReg?.mobile_number || null,
         registrationAmount: numericReg,
         donationAmount: numericDon,
       });
-      if (res.data) setServerPreview(res.data);
+      if (active && res.data) setServerPreview(res.data);
     }, 180);
-    return () => clearTimeout(t);
-  }, [isOpen, collectionType, selectedReg?.id, numericReg, numericDon]);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [
+    isOpen,
+    collectionType,
+    selectedReg?.id,
+    selectedReg?.registration_id,
+    selectedReg?.mobile_number,
+    mobileNumber,
+    numericReg,
+    numericDon,
+  ]);
 
   const preview = useMemo(() => {
     if (serverPreview) return serverPreview;
@@ -117,45 +145,75 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
         totalDonationCollection: metrics.totalDonationCollection + numericDon,
         pendingGatewaySettlement: metrics.pendingSettlement,
       },
-      registrationPreview: selectedReg
-        ? {
-            id: selectedReg.id,
-            fullName: selectedReg.full_name,
-            currentStatus: selectedReg.payment_status,
-            requiredFee: (selectedReg.registration_fee || 0) + (selectedReg.parent_fee || 0),
-            currentPaid: selectedReg.total_paid || 0,
-            projectedPaid: (selectedReg.total_paid || 0) + numericReg,
-            willMarkPaid:
-              collectionType !== 'CASH_DONATION' &&
-              numericReg > 0 &&
-              selectedReg.payment_status !== 'paid' &&
-              (selectedReg.total_paid || 0) + numericReg >=
-                (selectedReg.registration_fee || 0) + (selectedReg.parent_fee || 0),
-            projectedStatus:
-              collectionType !== 'CASH_DONATION' &&
-              numericReg > 0 &&
-              selectedReg.payment_status !== 'paid' &&
-              (selectedReg.total_paid || 0) + numericReg >=
-                (selectedReg.registration_fee || 0) + (selectedReg.parent_fee || 0)
-                ? 'paid'
-                : selectedReg.payment_status,
-          }
-        : null,
+      registrationPreview:
+        selectedReg && (selectedReg.registration_id || selectedReg.id)
+          ? {
+              id: selectedReg.registration_id || selectedReg.id || '',
+              fullName: selectedReg.full_name,
+              currentStatus: selectedReg.payment_status,
+              requiredFee: (selectedReg.registration_fee || 0) + (selectedReg.parent_fee || 0),
+              currentPaid: selectedReg.total_paid || 0,
+              projectedPaid: (selectedReg.total_paid || 0) + numericReg,
+              willMarkPaid:
+                collectionType !== 'CASH_DONATION' &&
+                numericReg > 0 &&
+                selectedReg.payment_status !== 'paid' &&
+                (selectedReg.total_paid || 0) + numericReg >=
+                  (selectedReg.registration_fee || 0) + (selectedReg.parent_fee || 0),
+              projectedStatus:
+                collectionType !== 'CASH_DONATION' &&
+                numericReg > 0 &&
+                selectedReg.payment_status !== 'paid' &&
+                (selectedReg.total_paid || 0) + numericReg >=
+                  (selectedReg.registration_fee || 0) + (selectedReg.parent_fee || 0)
+                  ? 'paid'
+                  : selectedReg.payment_status,
+            }
+          : null,
+      donorAggregationPreview: {
+        currentDonationTotal: selectedReg?.existing_donation_total || 0,
+        currentDonationCount: selectedReg?.donation_count || 0,
+        projectedDonationTotal: (selectedReg?.existing_donation_total || 0) + numericDon,
+        projectedDonationCount:
+          (selectedReg?.donation_count || 0) + (numericDon > 0 ? 1 : 0),
+      },
     };
   }, [serverPreview, metrics, totalCash, numericReg, numericDon, selectedReg, collectionType]);
 
   if (!isOpen) return null;
 
-  const handleSelectRegistration = (reg: FinanceHandCashSearchRegItem) => {
-    setSelectedReg(reg);
-    setPayerName(reg.full_name);
-    setMobileNumber(reg.mobile_number);
-    setEmail(reg.email || '');
-    setBatchName(reg.batch_name || '');
-    if (reg.payment_status !== 'paid') {
+  const handleSelectDonorOrReg = (item: FinanceHandCashSearchRegItem) => {
+    setSelectedReg(item);
+    setShowDropdown(false);
+    setError('');
+    setPayerName(
+      item.full_name === 'Anonymous Well-Wisher' && item.all_anonymous
+        ? 'Anonymous Well-Wisher'
+        : item.full_name
+    );
+    setMobileNumber(item.normalized_mobile || item.mobile_number || '');
+    setEmail(item.email || '');
+    setBatchName(item.batch_name || '');
+    if (item.all_anonymous) {
+      setIsAnonymous(true);
+    } else {
+      setIsAnonymous(false);
+    }
+
+    const isRegistered = Boolean(item.registration_id || item.id);
+    if (!isRegistered) {
+      // Standalone Donor: must NEVER force fake registration
+      if (collectionType !== 'CASH_DONATION') {
+        setCollectionType('CASH_DONATION');
+        setRegistrationAmount('');
+      }
+      return;
+    }
+
+    if (item.payment_status !== 'paid') {
       const due = Math.max(
         0,
-        (reg.registration_fee || 0) + (reg.parent_fee || 0) - (reg.total_paid || 0)
+        (item.registration_fee || 0) + (item.parent_fee || 0) - (item.total_paid || 0)
       );
       if (due > 0 && collectionType !== 'CASH_DONATION') {
         setRegistrationAmount(String(due));
@@ -164,6 +222,51 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
       setCollectionType('CASH_DONATION');
       setRegistrationAmount('');
     }
+  };
+
+  const handleEnterNewDonorManually = () => {
+    setSelectedReg(null);
+    setShowDropdown(false);
+    const q = regSearchQuery.trim();
+    const qDigits = q.replace(/\D/g, '');
+    if (qDigits.length >= 7) {
+      setMobileNumber(q);
+    } else if (q.length >= 2 && !q.toUpperCase().startsWith('PLSCF-')) {
+      setPayerName(q);
+    }
+  };
+
+  const handleManualIdentityLink = async (donationId: string, targetRegId: string) => {
+    const reason = prompt(
+      isBn
+        ? `দান (${donationId}) কে নিবন্ধন (${targetRegId}) এর সাথে যুক্ত করার কারণ লিখুন:`
+        : `Enter audit reason to link donation ${donationId} to Registration ${targetRegId}:`,
+      'Verified same person by mobile & name'
+    );
+    if (!reason || reason.trim().length < 5) return;
+    setLinkingDonation(true);
+    const res = await CentralFinanceService.linkDonorToRegistration(
+      donationId,
+      targetRegId,
+      reason.trim()
+    );
+    setLinkingDonation(false);
+    if (!res.success) {
+      setError(res.error || 'Failed to link donor identity.');
+      return;
+    }
+    // Re-run search to show the merged Registered Donor card
+    const refreshed = await CentralFinanceService.unifiedDonorSearchForHandCash(
+      mobileNumber || regSearchQuery || targetRegId,
+      20
+    );
+    const updatedItem = refreshed.items.find(
+      (i) => (i.registration_id || i.id) === targetRegId
+    );
+    if (updatedItem) {
+      handleSelectDonorOrReg(updatedItem);
+    }
+    onSaved();
   };
 
   const handleTypeSwitch = (nextType: FinanceHandCashCollectionType) => {
@@ -206,9 +309,10 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
       );
       return;
     }
+    const effectiveRegId = selectedReg?.registration_id || selectedReg?.id || null;
     if (
-      selectedReg &&
-      selectedReg.payment_status === 'paid' &&
+      effectiveRegId &&
+      selectedReg?.payment_status === 'paid' &&
       collectionType !== 'CASH_DONATION'
     ) {
       setError(
@@ -226,7 +330,7 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
       mobileNumber: mobileNumber.trim(),
       email: email.trim() || null,
       batchName: batchName.trim() || null,
-      registrationId: selectedReg?.id || null,
+      registrationId: effectiveRegId,
       registrationAmount: numericReg,
       donationAmount: numericDon,
       purpose: purpose.trim() || 'Reunion Patronage & Welfare Fund',
@@ -410,36 +514,124 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                 </div>
               </div>
 
-              {/* 2. Optional Registration Link Search */}
+              {/* 2. Unified Donor & Registration Search */}
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
                     {isBn
-                      ? '২. নিবন্ধন লিংক করুন (ঐচ্ছিক — বকেয়া ফি Paid করতে বা একই ব্যক্তির অনুদান যুক্ত করতে)'
-                      : '2. Link Registration ID (Optional — Marks Pending Reg Paid / Aggregates Donor)'}
+                      ? '২. দাতা বা নিবন্ধন খুঁজুন (ঐচ্ছিক — নিবন্ধিত ও একক দাতা উভয়ই)'
+                      : '2. Find Existing Donor or Registration (Optional)'}
                   </span>
                   {selectedReg && (
                     <button
                       type="button"
-                      onClick={() => setSelectedReg(null)}
+                      onClick={() => {
+                        setSelectedReg(null);
+                        setShowDropdown(true);
+                      }}
                       className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
                     >
-                      Unlink
+                      {isBn ? 'পরিচয় পরিবর্তন / আনলিংক' : 'Clear / Unlink'}
                     </button>
                   )}
                 </div>
 
                 {selectedReg ? (
-                  <div className="p-2.5 rounded-xl bg-white border border-emerald-300 flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-slate-900">
-                        <span className="font-mono text-emerald-800">{selectedReg.id}</span> • {selectedReg.full_name}
+                  <div className="p-3 rounded-xl bg-white border border-emerald-300 space-y-2">
+                    <div className="flex items-start justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                              selectedReg.donor_category === 'STANDALONE_DONOR'
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : selectedReg.donor_category === 'REGISTERED_DONOR'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {selectedReg.donor_category === 'STANDALONE_DONOR'
+                              ? isBn
+                                ? 'একক দাতা (অনিবন্ধিত)'
+                                : 'Standalone Donor'
+                              : selectedReg.donor_category === 'REGISTERED_DONOR'
+                              ? isBn
+                                ? 'নিবন্ধিত দাতা'
+                                : 'Registered Donor'
+                              : isBn
+                              ? 'নিবন্ধিত (অনুদান নেই)'
+                              : 'Registered Participant'}
+                          </span>
+                          {(selectedReg.registration_id || selectedReg.id) ? (
+                            <span className="font-mono font-black text-emerald-800">
+                              {selectedReg.registration_id || selectedReg.id}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-slate-500">
+                              Not Registered
+                            </span>
+                          )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                              selectedReg.payment_status === 'paid'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : selectedReg.payment_status === 'unregistered'
+                                ? 'bg-slate-50 text-slate-500 border border-slate-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            Reg: {selectedReg.payment_status === 'unregistered' ? 'Not Registered' : selectedReg.payment_status}
+                          </span>
+                        </div>
+                        <div className="font-black text-slate-900 mt-1">
+                          {selectedReg.full_name}
+                          {selectedReg.has_anonymous_history && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">
+                              Anonymous History
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-500 font-mono">
+                          {selectedReg.normalized_mobile || selectedReg.mobile_number}
+                          {selectedReg.batch_name ? ` • ${selectedReg.batch_name}` : ''}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-500">
-                        {selectedReg.mobile_number} • Fee: {formatBdtAmount(selectedReg.registration_fee + selectedReg.parent_fee)} • Status:{' '}
-                        <strong className="uppercase">{selectedReg.payment_status}</strong>
+
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-500 uppercase font-bold">
+                          Existing Donations
+                        </div>
+                        <div className="text-sm font-mono font-black text-indigo-700">
+                          {formatBdtAmount(selectedReg.existing_donation_total || 0)}
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {selectedReg.donation_count || 0} tx
+                          {selectedReg.last_donation_date ? ` • Last: ${selectedReg.last_donation_date}` : ''}
+                        </div>
                       </div>
                     </div>
+
+                    {selectedReg.suggested_registration && selectedReg.recent_donations?.[0] && (
+                      <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 flex-wrap text-[10px]">
+                        <span className="text-amber-900">
+                          Possible phone match: <strong>{selectedReg.suggested_registration.id}</strong> (
+                          {selectedReg.suggested_registration.full_name})
+                        </span>
+                        <button
+                          type="button"
+                          disabled={linkingDonation}
+                          onClick={() =>
+                            void handleManualIdentityLink(
+                              selectedReg.recent_donations![0].id,
+                              selectedReg.suggested_registration!.id
+                            )
+                          }
+                          className="px-2 py-1 rounded bg-amber-700 hover:bg-amber-800 text-white font-bold cursor-pointer"
+                        >
+                          {linkingDonation ? 'Linking...' : 'Link Donation to Reg'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -448,45 +640,138 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                       <input
                         type="text"
                         value={regSearchQuery}
-                        onChange={(e) => setRegSearchQuery(e.target.value)}
+                        onFocus={() => setShowDropdown(true)}
+                        onChange={(e) => {
+                          setRegSearchQuery(e.target.value);
+                          setShowDropdown(true);
+                        }}
                         placeholder={
                           isBn
-                            ? 'Registration ID, নাম বা মোবাইল দিয়ে খুঁজুন...'
-                            : 'Search Registration ID, full name, or mobile...'
+                            ? 'মোবাইল (019 / +88019...), দাতার নাম, বা Registration ID লিখুন...'
+                            : 'Search mobile (019 / +88019...), Donor Name, or Reg ID...'
                         }
-                        className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                        className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs min-h-[40px]"
                       />
                     </div>
-                    {regSearchQuery.trim() && (
-                      <div className="max-h-36 overflow-y-auto space-y-1 rounded-xl border border-slate-200 bg-white p-1.5">
+                    {(showDropdown || regSearchQuery.trim() !== '') && (
+                      <div className="max-h-64 overflow-y-auto space-y-1.5 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
                         {searchingReg ? (
-                          <p className="text-[11px] text-slate-400 p-2">Searching...</p>
+                          <p className="text-[11px] text-slate-500 p-2 font-medium">
+                            {isBn ? 'নিবন্ধন ও দাতার তালিকা খোঁজা হচ্ছে...' : 'Searching registrations & donor ledger...'}
+                          </p>
+                        ) : searchError ? (
+                          <p className="text-[11px] text-rose-600 p-2 font-bold">{searchError}</p>
                         ) : regSearchResults.length === 0 ? (
-                          <p className="text-[11px] text-slate-400 p-2">No matching registration found.</p>
-                        ) : (
-                          regSearchResults.map((r) => (
+                          <div className="p-2.5 space-y-2 text-center">
+                            <p className="text-[11px] text-slate-600 font-bold">
+                              No existing donor or registration found.
+                            </p>
                             <button
-                              key={r.id}
                               type="button"
-                              onClick={() => handleSelectRegistration(r)}
-                              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-emerald-50 flex items-center justify-between gap-2 cursor-pointer"
+                              onClick={handleEnterNewDonorManually}
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
                             >
-                              <div className="min-w-0 truncate">
-                                <span className="font-mono font-bold text-slate-900">{r.id}</span>{' '}
-                                <span className="text-slate-700">{r.full_name}</span>{' '}
-                                <span className="text-slate-400">({r.mobile_number})</span>
-                              </div>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase shrink-0 ${
-                                  r.payment_status === 'paid'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                {r.payment_status}
-                              </span>
+                              {isBn ? 'নতুন দাতা হিসেবে ম্যানুয়ালি লিখুন' : 'Enter New Donor Manually'}
                             </button>
-                          ))
+                          </div>
+                        ) : (
+                          regSearchResults.map((r) => {
+                            const key = r.result_key || r.registration_id || r.id || r.mobile_number;
+                            const isStandalone = r.donor_category === 'STANDALONE_DONOR';
+                            const isRegDonor = r.donor_category === 'REGISTERED_DONOR';
+                            const regId = r.registration_id || r.id;
+                            const donTotal = r.existing_donation_total || 0;
+                            const donCount = r.donation_count || 0;
+                            const methods = r.previous_payment_methods || [];
+
+                            return (
+                              <div
+                                key={key}
+                                onClick={() => handleSelectDonorOrReg(r)}
+                                className="w-full text-left p-2.5 rounded-xl border border-slate-100 hover:border-emerald-300 hover:bg-emerald-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer transition"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                                        isStandalone
+                                          ? 'bg-indigo-100 text-indigo-800'
+                                          : isRegDonor
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      {isStandalone
+                                        ? 'Standalone Donor'
+                                        : isRegDonor
+                                        ? 'Registered Donor'
+                                        : 'Registered Participant'}
+                                    </span>
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                                        r.payment_status === 'paid'
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : r.payment_status === 'unregistered'
+                                          ? 'bg-slate-100 text-slate-500'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      {r.payment_status === 'unregistered'
+                                        ? 'Not Registered'
+                                        : `Reg ${r.payment_status}`}
+                                    </span>
+                                    {r.has_anonymous_history && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">
+                                        Anonymous
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="font-bold text-slate-900 truncate">
+                                    {r.full_name}{' '}
+                                    {regId && (
+                                      <span className="font-mono text-[11px] text-emerald-700">
+                                        [{regId}]
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="text-[10px] text-slate-500 flex items-center gap-2 flex-wrap">
+                                    <span className="font-mono">{r.normalized_mobile || r.mobile_number}</span>
+                                    {r.batch_name && <span>• {r.batch_name}</span>}
+                                    {donCount > 0 ? (
+                                      <>
+                                        <span>•</span>
+                                        <span className="font-bold text-indigo-700">
+                                          Donated: {formatBdtAmount(donTotal)} ({donCount}{' '}
+                                          {donCount === 1 ? 'tx' : 'txs'})
+                                        </span>
+                                        {methods.length > 0 && (
+                                          <span>• {methods.join(' / ')}</span>
+                                        )}
+                                        {r.last_donation_date && (
+                                          <span>• Last: {r.last_donation_date}</span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span>• No previous donations</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectDonorOrReg(r);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black shrink-0 self-end sm:self-center cursor-pointer"
+                                >
+                                  Select
+                                </button>
+                              </div>
+                            );
+                          })
                         )}
                       </div>
                     )}
@@ -679,6 +964,24 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {preview.donorAggregationPreview &&
+                  (preview.donorAggregationPreview.currentDonationCount > 0 || numericDon > 0) && (
+                    <div className="p-2.5 rounded-xl bg-indigo-950/70 border border-indigo-700/60 text-[11px] flex items-center justify-between flex-wrap gap-1">
+                      <span className="text-indigo-200">
+                        Per-Person Cumulative Donations:
+                      </span>
+                      <span className="font-mono font-black text-indigo-200">
+                        {formatBdtAmount(preview.donorAggregationPreview.currentDonationTotal)} (
+                        {preview.donorAggregationPreview.currentDonationCount} tx){' '}
+                        <ArrowRight className="w-3 h-3 inline text-indigo-400" />{' '}
+                        <strong className="text-white">
+                          {formatBdtAmount(preview.donorAggregationPreview.projectedDonationTotal)} (
+                          {preview.donorAggregationPreview.projectedDonationCount} tx)
+                        </strong>
+                      </span>
+                    </div>
+                  )}
 
                 {preview.registrationPreview && (
                   <div className="p-2.5 rounded-xl bg-emerald-950/70 border border-emerald-700/60 text-[11px] flex items-center justify-between">
