@@ -11,7 +11,6 @@ import {
   ArrowRight,
   TrendingUp,
   EyeOff,
-  Sparkles,
   Loader2,
   ExternalLink,
   RefreshCw,
@@ -1161,9 +1160,8 @@ export const DonationPage: React.FC<DonationPageProps> = ({
                     <Award className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-black tracking-tight text-white flex items-center gap-1.5">
-                      <span>{isBangla ? 'শীর্ষ ১০ অনুদাতা' : 'Donors Hall of Fame'}</span>
-                      <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <h3 className="text-sm font-black tracking-tight text-white">
+                      {isBangla ? 'শীর্ষ ১০ অনুদাতা' : 'Donors Hall of Fame'}
                     </h3>
                     <p className="text-[10px] text-slate-400">
                       {isBangla ? 'সর্বোচ্চ অনুদানকারীদের সম্মাননা ফ্রেম' : 'Top 10 Generous Patrons'}
