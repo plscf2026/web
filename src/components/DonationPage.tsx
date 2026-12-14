@@ -1155,22 +1155,22 @@ export const DonationPage: React.FC<DonationPageProps> = ({
               {/* Subtle gold decorative glow */}
               <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/10 rounded-full blur-2xl pointer-events-none" />
 
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800 relative z-10">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-amber-400/20 text-amber-400 border border-amber-400/30 flex items-center justify-center shadow-xs">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800 relative z-10">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-amber-400/20 text-amber-400 border border-amber-400/30 flex items-center justify-center shadow-xs shrink-0">
                     <Award className="w-4 h-4" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="text-sm font-black tracking-tight text-white flex items-center gap-1.5">
                       <span>{isBangla ? 'শীর্ষ ১০ অনুদাতা' : 'Donors Hall of Fame'}</span>
-                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     </h3>
                     <p className="text-[10px] text-slate-400">
                       {isBangla ? 'সর্বোচ্চ অনুদানকারীদের সম্মাননা ফ্রেম' : 'Top 10 Generous Patrons'}
                     </p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-black border border-amber-400/30">
+                <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-black border border-amber-400/30 whitespace-nowrap shrink-0">
                   TOP 10
                 </span>
               </div>
@@ -1199,24 +1199,24 @@ export const DonationPage: React.FC<DonationPageProps> = ({
                     return (
                       <div
                         key={d.id || i}
-                        className={`p-3 rounded-2xl border transition-all flex items-center justify-between text-xs ${isRank1
+                        className={`p-3 rounded-2xl border transition-all flex items-start justify-between gap-2.5 text-xs ${isRank1
                           ? 'bg-gradient-to-r from-amber-950/40 to-slate-800/90 border-amber-500/50 shadow-md ring-1 ring-amber-500/20'
                           : 'bg-slate-800/80 border-slate-700/70 hover:border-amber-400/40'
                           }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
                           <span
-                            className={`w-7 h-7 rounded-xl font-mono text-[11px] font-black flex items-center justify-center shrink-0 border ${rankBadgeStyle}`}
+                            className={`w-7 h-7 rounded-xl font-mono text-[11px] font-black flex items-center justify-center shrink-0 border mt-0.5 ${rankBadgeStyle}`}
                           >
                             {rankIcon}
                           </span>
-                          <div className="min-w-0">
-                            <p className="font-bold text-white truncate">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-white leading-snug break-words">
                               {d.donorName.includes('Anonymous')
                                 ? (isBangla ? 'শুভাকাঙ্ক্ষী (গোপনীয়)' : 'Anonymous Well-Wisher')
                                 : d.donorName}
                             </p>
-                            <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                            <p className="text-[10px] text-slate-400 leading-snug break-words mt-0.5">
                               {d.purpose} • {d.date}
                             </p>
                           </div>

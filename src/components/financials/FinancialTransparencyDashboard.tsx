@@ -741,7 +741,7 @@ export const FinancialTransparencyDashboard: React.FC<FinancialTransparencyDashb
                       </div>
 
                       <div className="space-y-1">
-                        <h5 className="text-base sm:text-lg font-black text-slate-900 truncate">
+                        <h5 className="text-base sm:text-lg font-black text-slate-900 leading-snug break-words">
                           {podiumDonor.donor_name}
                         </h5>
                         <p className="text-xs text-slate-600 font-medium">
