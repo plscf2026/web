@@ -16,6 +16,9 @@ import {
   FinanceHandCashCollectionType,
   FinanceHandCashPreview,
   FinanceHandCashSearchRegItem,
+  FinanceOverviewTransactionFilter,
+  FinanceOverviewTransactionItem,
+  FinanceOverviewTransactionsResponse,
   FinancePublicProjection,
   FinanceReimbursement,
 } from '../types/centralFinance';
@@ -540,6 +543,42 @@ export class CentralFinanceService {
       return {
         items: [],
         error: formatSupabaseError(err, 'Failed to search donors & registrations.'),
+      };
+    }
+  }
+
+  static async getOverviewTransactions(
+    filters: FinanceOverviewTransactionFilter = {}
+  ): Promise<FinanceOverviewTransactionsResponse> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_get_overview_transactions', {
+        p_filters: filters,
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          totalCount: 0,
+          filteredInflow: 0,
+          filteredOutflow: 0,
+          items: [],
+          error: formatSupabaseError(error, 'Failed to load financial transaction history.'),
+        };
+      }
+      return {
+        success: true,
+        totalCount: Number(data.totalCount) || 0,
+        filteredInflow: Number(data.filteredInflow) || 0,
+        filteredOutflow: Number(data.filteredOutflow) || 0,
+        items: (data.items || []) as FinanceOverviewTransactionItem[],
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        totalCount: 0,
+        filteredInflow: 0,
+        filteredOutflow: 0,
+        items: [],
+        error: formatSupabaseError(err, 'Failed to load financial transaction history.'),
       };
     }
   }

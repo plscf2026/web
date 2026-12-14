@@ -19,6 +19,8 @@ test('1. BDT formatting renders South Asian grouping cleanly', () => {
   assert.equal(formatBdtAmount(500000), '৳5,00,000');
   assert.equal(formatBdtAmount(10000), '৳10,000');
   assert.equal(formatBdtAmount(-2500), '-৳2,500');
+  assert.equal(formatBdtAmount(53426.5), '৳53,426.50');
+  assert.equal(formatBdtAmount(166574.5), '৳1,66,574.50');
 });
 
 test('2. Operating modes compute AUTO_SYNC, MANUAL_ADJUSTMENT, and HYBRID accurately', () => {

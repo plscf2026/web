@@ -82,9 +82,10 @@ export function formatBdtAmount(amount: number | null | undefined, showDecimals 
   if (!Number.isFinite(num)) return '৳0';
   const sign = num < 0 ? '-' : '';
   const abs = Math.abs(num);
+  const hasFraction = Math.round(abs * 100) % 100 !== 0;
   const formatted = abs.toLocaleString('en-IN', {
-    minimumFractionDigits: showDecimals ? 2 : 0,
-    maximumFractionDigits: showDecimals ? 2 : 0,
+    minimumFractionDigits: showDecimals || hasFraction ? 2 : 0,
+    maximumFractionDigits: 2,
   });
   return `${sign}৳${formatted}`;
 }

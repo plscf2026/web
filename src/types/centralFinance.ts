@@ -409,7 +409,17 @@ export interface FinanceKpiMetrics {
   cashRegistrationCollection?: number;
   gatewayDonationCollection?: number;
   cashDonationCollection?: number;
+  totalOnlineCollection?: number;
+  gatewayCharges?: number;
+  gatewaySettledGross?: number;
+  gatewayStatementCredits?: number;
+  actualBankCredits?: number;
+  settlementDiscrepancyCount?: number;
+  settlementDiscrepancyAmount?: number;
   cashToBankTransfers?: number;
+  otherCashReceipts?: number;
+  openingBankBalance?: number;
+  openingCashBalance?: number;
   totalBankSettlement: number;
   pendingSettlement: number;
   totalApprovedExpenses: number;
@@ -419,9 +429,12 @@ export interface FinanceKpiMetrics {
   cashExpenses: number;
   personalAdvanceExpenses: number;
   reimbursementsPaid: number;
+  reimbursementsBank?: number;
+  reimbursementsCash?: number;
   outstandingReimbursements: number;
   availableBankBalance: number;
   availableCashBalance: number;
+  totalAvailableBalance?: number;
   missingReceiptCount: number;
   missingReceiptAmount: number;
   breakdown: {
@@ -431,6 +444,45 @@ export interface FinanceKpiMetrics {
     totalExpenses: FinanceMetricBreakdownItem;
   };
   computedAt: string;
+}
+
+export interface FinanceOverviewTransactionFilter {
+  dateFrom?: string;
+  dateTo?: string;
+  channel?: 'ALL' | 'ONLINE' | 'OFFLINE';
+  source?: 'ALL' | 'REGISTRATION' | 'DONATION' | 'SETTLEMENT' | 'EXPENSE' | 'OTHER';
+  account?: 'ALL' | 'CASH' | 'BANK';
+  settlementStatus?: 'ALL' | 'SETTLED' | 'PENDING';
+  approvalStatus?: 'ALL' | 'APPROVED' | 'PENDING_APPROVAL';
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface FinanceOverviewTransactionItem {
+  tx_id: string;
+  tx_date: string;
+  tx_at?: string | null;
+  description: string;
+  transaction_type: string;
+  source: 'REGISTRATION' | 'DONATION' | 'SETTLEMENT' | 'EXPENSE' | 'OTHER';
+  channel: 'ONLINE' | 'OFFLINE';
+  account_bucket: 'CASH' | 'BANK';
+  payment_method: string;
+  amount: number;
+  direction: 'INFLOW' | 'OUTFLOW' | 'TRANSFER';
+  settlement_status: 'SETTLED' | 'GATEWAY_COLLECTED' | 'PENDING' | 'DISCREPANCY';
+  approval_status: 'APPROVED' | 'PENDING_APPROVAL';
+  reference_no?: string | null;
+}
+
+export interface FinanceOverviewTransactionsResponse {
+  success: boolean;
+  totalCount: number;
+  filteredInflow: number;
+  filteredOutflow: number;
+  items: FinanceOverviewTransactionItem[];
+  error?: string;
 }
 
 export interface FinanceVisibilityToggles {
