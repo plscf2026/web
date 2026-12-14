@@ -127,10 +127,17 @@ export function computeBankAndCashBalances(input: {
   cashReimbursements: number;
   personalAdvanceExpenses: number;
   totalReimbursementsPaid: number;
+  cashToBankTransfers?: number;
+  bankToCashTransfers?: number;
 }) {
+  const cashToBank = Number(input.cashToBankTransfers) || 0;
+  const bankToCash = Number(input.bankToCashTransfers) || 0;
+
   const availableBankBalance =
     (Number(input.openingBankBalance) || 0) +
     (Number(input.bankSettlements) || 0) +
+    cashToBank -
+    bankToCash +
     (Number(input.bankAdjustmentsNet) || 0) -
     (Number(input.bankExpenses) || 0) -
     (Number(input.bankReimbursements) || 0);
@@ -138,6 +145,8 @@ export function computeBankAndCashBalances(input: {
   const availableCashBalance =
     (Number(input.openingCashBalance) || 0) +
     (Number(input.cashReceived) || 0) +
+    bankToCash -
+    cashToBank +
     (Number(input.cashAdjustmentsNet) || 0) -
     (Number(input.cashExpenses) || 0) -
     (Number(input.cashReimbursements) || 0);
@@ -150,6 +159,7 @@ export function computeBankAndCashBalances(input: {
   return {
     availableBankBalance,
     availableCashBalance,
+    totalAvailableBalance: availableBankBalance + availableCashBalance,
     outstandingReimbursements,
   };
 }

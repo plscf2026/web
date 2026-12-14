@@ -267,9 +267,9 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
               <span className="text-right font-mono font-bold">
                 {formatBdtAmount(offlineReg + offlineDon)}
               </span>
-              <span>Other Cash / Opening:</span>
+              <span>Other Cash / Bank→Cash:</span>
               <span className="text-right font-mono font-bold">
-                {formatBdtAmount((m.openingCashBalance ?? 0) + (m.otherCashReceipts ?? 0))}
+                {formatBdtAmount((m.openingCashBalance ?? 0) + (m.otherCashReceipts ?? 0) + (m.bankToCashTransfers ?? 0))}
               </span>
               <span>Less Cash Expenses:</span>
               <span className="text-right font-mono font-bold text-rose-700">
@@ -283,7 +283,7 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
 
             {showFormulaDetail === 'cash' && (
               <p className="text-[10px] bg-white/80 rounded-xl p-2 border border-emerald-200 text-emerald-900">
-                Available Cash = Opening Cash + Offline Registration + Offline Donation + Other Cash Receipts - Cash Expenses - Cash Deposits to Bank.
+                Available Cash = Opening Cash + Offline Registration + Offline Donation + Other Cash Receipts + Bank-to-Cash Transfers - Cash Expenses - Cash Deposits to Bank.
               </p>
             )}
           </div>
@@ -325,9 +325,9 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
               <span className="text-right font-mono font-bold">
                 {formatBdtAmount((m.openingBankBalance ?? 0) + (m.cashToBankTransfers ?? 0))}
               </span>
-              <span>Less Bank Expenses:</span>
+              <span>Less Bank Expenses / B→C:</span>
               <span className="text-right font-mono font-bold text-rose-700">
-                -{formatBdtAmount(m.bankExpenses + (m.reimbursementsBank ?? 0))}
+                -{formatBdtAmount(m.bankExpenses + (m.reimbursementsBank ?? 0) + (m.bankToCashTransfers ?? 0))}
               </span>
               <span>Bank Ready for Spend:</span>
               <span className="text-right font-mono font-bold text-emerald-800">
@@ -337,7 +337,7 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
 
             {showFormulaDetail === 'bank' && (
               <p className="text-[10px] bg-white/80 rounded-xl p-2 border border-sky-200 text-blue-950">
-                Available Bank Balance = Opening Bank + Verified Gateway Settlements + Cash-to-Bank Transfers + Bank Adjustments - Bank Expenses - Bank Reimbursements.
+                Available Bank Balance = Opening Bank + Verified Gateway Settlements + Cash-to-Bank Transfers - Bank-to-Cash Transfers + Bank Adjustments - Bank Expenses - Bank Reimbursements.
               </p>
             )}
           </div>

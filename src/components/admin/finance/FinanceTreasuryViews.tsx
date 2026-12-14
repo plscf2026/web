@@ -216,6 +216,7 @@ export const FinanceCashManagementView: React.FC<{
   const [txType, setTxType] = useState<
     | 'CASH_RECEIVED'
     | 'CASH_TO_BANK'
+    | 'BANK_TO_CASH'
     | 'OPENING_BALANCE'
     | 'CASH_ADJUSTMENT_ADD'
     | 'CASH_ADJUSTMENT_DEDUCT'
@@ -242,7 +243,19 @@ export const FinanceCashManagementView: React.FC<{
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!Number(amount) || Number(amount) <= 0 || !description.trim()) return;
+    if (busy || !Number(amount) || Number(amount) <= 0 || !description.trim()) return;
+    if (txType === 'CASH_TO_BANK' && Number(amount) > snapshot.metrics.availableCashBalance) {
+      setError(
+        `Transfer amount (${formatBdtAmount(Number(amount))}) exceeds Available Cash Balance (${formatBdtAmount(snapshot.metrics.availableCashBalance)}).`
+      );
+      return;
+    }
+    if (txType === 'BANK_TO_CASH' && Number(amount) > snapshot.metrics.availableBankBalance) {
+      setError(
+        `Transfer amount (${formatBdtAmount(Number(amount))}) exceeds Available Bank Balance (${formatBdtAmount(snapshot.metrics.availableBankBalance)}).`
+      );
+      return;
+    }
     setError('');
     setBusy(true);
     const res = await CentralFinanceService.saveCashTransaction({
@@ -336,8 +349,13 @@ export const FinanceCashManagementView: React.FC<{
           <strong className="text-xl font-mono font-black text-slate-900">{formatBdtAmount(snapshot.metrics.cashExpenses)}</strong>
         </div>
         <div className="p-4 rounded-2xl bg-white border border-slate-200">
-          <span className="text-[10px] font-bold uppercase text-slate-500 block">Cash-to-Bank Transfers</span>
-          <strong className="text-xl font-mono font-black text-indigo-700">{formatBdtAmount(snapshot.metrics.cashToBankTransfers || 0)}</strong>
+          <span className="text-[10px] font-bold uppercase text-slate-500 block">
+            Internal Transfers (C→B / B→C)
+          </span>
+          <strong className="text-base sm:text-lg font-mono font-black text-indigo-700 block mt-0.5">
+            {formatBdtAmount(snapshot.metrics.cashToBankTransfers || 0)} /{' '}
+            {formatBdtAmount(snapshot.metrics.bankToCashTransfers || 0)}
+          </strong>
         </div>
       </div>
 
@@ -347,14 +365,17 @@ export const FinanceCashManagementView: React.FC<{
         </div>
       )}
 
-      {/* Optional Cash-to-Bank Internal Transfer & Cash Adjustments */}
+      {/* Internal Transfers (Cash <-> Bank) & Cash Adjustments */}
       <form onSubmit={(e) => void handleSave(e)} className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3 text-xs">
         <h3 className="text-sm font-black text-slate-900">
-          {isBn ? 'ক্যাশ-টু-ব্যাংক ইন্টারনাল ট্রান্সফার বা ক্যাশ সমন্বয়' : 'Cash-to-Bank Internal Transfer & Cash Adjustments'}
+          {isBn
+            ? 'অভ্যন্তরীণ ট্রান্সফার (ক্যাশ ↔ ব্যাংক) ও নগদ সমন্বয়'
+            : 'Internal Transfers (Cash ↔ Bank) & Cash Adjustments'}
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <select value={txType} onChange={(e) => setTxType(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
+          <select value={txType} onChange={(e) => { setTxType(e.target.value as any); setError(''); }} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
             <option value="CASH_TO_BANK">Cash-to-Bank Internal Transfer</option>
+            <option value="BANK_TO_CASH">Bank-to-Cash Internal Transfer</option>
             <option value="CASH_RECEIVED">Other Cash Received</option>
             <option value="OPENING_BALANCE">Opening Cash Balance</option>
             <option value="CASH_ADJUSTMENT_ADD">Cash Adjustment (+)</option>
@@ -362,24 +383,54 @@ export const FinanceCashManagementView: React.FC<{
           </select>
           <input type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (BDT) *" required className="px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold" />
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className="px-3 py-2 rounded-xl border border-slate-300 font-mono" />
-          <input type="text" value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="Deposit Slip / Ref No." className="px-3 py-2 rounded-xl border border-slate-300" />
+          <input
+            type="text"
+            value={refNo}
+            onChange={(e) => setRefNo(e.target.value)}
+            placeholder={
+              txType === 'BANK_TO_CASH'
+                ? 'Cheque / Withdrawal Ref No.'
+                : 'Deposit Slip / Ref No.'
+            }
+            className="px-3 py-2 rounded-xl border border-slate-300"
+          />
           <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description *" required className="px-3 py-2 rounded-xl border border-slate-300" />
         </div>
 
         {txType === 'CASH_TO_BANK' && numericAmt > 0 && (
           <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] flex flex-wrap gap-4 text-indigo-950 font-semibold">
+            <span>Source: <strong>Cash in Hand</strong> → Destination: <strong>Bank</strong></span>
             <span>
               Available Cash: <strong className="font-mono">{formatBdtAmount(snapshot.metrics.availableCashBalance)} → {formatBdtAmount(snapshot.metrics.availableCashBalance - numericAmt)}</strong>
             </span>
             <span>
               Available Bank: <strong className="font-mono">{formatBdtAmount(snapshot.metrics.availableBankBalance)} → {formatBdtAmount(snapshot.metrics.availableBankBalance + numericAmt)}</strong>
             </span>
-            <span>Pending Gateway Settlement: <strong className="font-mono">Unchanged</strong></span>
+            <span>Total Available Balance: <strong className="font-mono">Unchanged ({formatBdtAmount(snapshot.metrics.availableCashBalance + snapshot.metrics.availableBankBalance)})</strong></span>
           </div>
         )}
 
-        <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer">
-          {busy ? 'Saving...' : txType === 'CASH_TO_BANK' ? 'Confirm Cash-to-Bank Transfer' : 'Save Cash Entry'}
+        {txType === 'BANK_TO_CASH' && numericAmt > 0 && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] flex flex-wrap gap-4 text-emerald-950 font-semibold">
+            <span>Source: <strong>Bank</strong> → Destination: <strong>Cash in Hand</strong></span>
+            <span>
+              Available Bank: <strong className="font-mono">{formatBdtAmount(snapshot.metrics.availableBankBalance)} → {formatBdtAmount(snapshot.metrics.availableBankBalance - numericAmt)}</strong>
+            </span>
+            <span>
+              Available Cash: <strong className="font-mono">{formatBdtAmount(snapshot.metrics.availableCashBalance)} → {formatBdtAmount(snapshot.metrics.availableCashBalance + numericAmt)}</strong>
+            </span>
+            <span>Total Available Balance: <strong className="font-mono">Unchanged ({formatBdtAmount(snapshot.metrics.availableCashBalance + snapshot.metrics.availableBankBalance)})</strong></span>
+          </div>
+        )}
+
+        <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold cursor-pointer">
+          {busy
+            ? 'Saving...'
+            : txType === 'CASH_TO_BANK'
+            ? 'Confirm Cash-to-Bank Transfer'
+            : txType === 'BANK_TO_CASH'
+            ? 'Confirm Bank-to-Cash Transfer'
+            : 'Save Cash Entry'}
         </button>
       </form>
 

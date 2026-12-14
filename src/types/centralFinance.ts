@@ -310,7 +310,8 @@ export interface FinanceCashTransaction {
     | 'CASH_ADJUSTMENT_ADD'
     | 'CASH_ADJUSTMENT_DEDUCT'
     | 'CASH_REIMBURSEMENT'
-    | 'CASH_TO_BANK';
+    | 'CASH_TO_BANK'
+    | 'BANK_TO_CASH';
   amount: number;
   transaction_date: string;
   linked_expense_id?: string | null;
@@ -417,6 +418,7 @@ export interface FinanceKpiMetrics {
   settlementDiscrepancyCount?: number;
   settlementDiscrepancyAmount?: number;
   cashToBankTransfers?: number;
+  bankToCashTransfers?: number;
   otherCashReceipts?: number;
   openingBankBalance?: number;
   openingCashBalance?: number;

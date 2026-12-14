@@ -263,3 +263,67 @@ test('11. Event Budget & Ledger derives live Central Finance 2027 metrics and sa
   assert.equal(fallback.availableBankBalance, null);
   assert.equal(fallback.netFundReserve, 205001);
 });
+
+test('12. Internal Bank-to-Cash and Cash-to-Bank transfers keep Total Available Balance strictly invariant', () => {
+  const base = computeBankAndCashBalances({
+    openingBankBalance: 0,
+    bankSettlements: 53426.5,
+    bankAdjustmentsNet: 0,
+    bankExpenses: 0,
+    bankReimbursements: 0,
+    openingCashBalance: 0,
+    cashReceived: 5500,
+    cashAdjustmentsNet: 0,
+    cashExpenses: 0,
+    cashReimbursements: 0,
+    personalAdvanceExpenses: 0,
+    totalReimbursementsPaid: 0,
+    cashToBankTransfers: 0,
+    bankToCashTransfers: 0,
+  });
+  assert.equal(base.availableBankBalance, 53426.5);
+  assert.equal(base.availableCashBalance, 5500);
+  assert.equal(base.totalAvailableBalance, 58926.5);
+
+  // Bank-to-Cash Transfer of 10,000 -> Bank -10,000, Cash +10,000, Total unchanged
+  const afterB2C = computeBankAndCashBalances({
+    openingBankBalance: 0,
+    bankSettlements: 53426.5,
+    bankAdjustmentsNet: 0,
+    bankExpenses: 0,
+    bankReimbursements: 0,
+    openingCashBalance: 0,
+    cashReceived: 5500,
+    cashAdjustmentsNet: 0,
+    cashExpenses: 0,
+    cashReimbursements: 0,
+    personalAdvanceExpenses: 0,
+    totalReimbursementsPaid: 0,
+    cashToBankTransfers: 0,
+    bankToCashTransfers: 10000,
+  });
+  assert.equal(afterB2C.availableBankBalance, 43426.5);
+  assert.equal(afterB2C.availableCashBalance, 15500);
+  assert.equal(afterB2C.totalAvailableBalance, 58926.5);
+
+  // Subsequent Cash-to-Bank Transfer of 3,000 -> Cash -3,000, Bank +3,000, Total unchanged
+  const afterBoth = computeBankAndCashBalances({
+    openingBankBalance: 0,
+    bankSettlements: 53426.5,
+    bankAdjustmentsNet: 0,
+    bankExpenses: 0,
+    bankReimbursements: 0,
+    openingCashBalance: 0,
+    cashReceived: 5500,
+    cashAdjustmentsNet: 0,
+    cashExpenses: 0,
+    cashReimbursements: 0,
+    personalAdvanceExpenses: 0,
+    totalReimbursementsPaid: 0,
+    cashToBankTransfers: 3000,
+    bankToCashTransfers: 10000,
+  });
+  assert.equal(afterBoth.availableBankBalance, 46426.5);
+  assert.equal(afterBoth.availableCashBalance, 12500);
+  assert.equal(afterBoth.totalAvailableBalance, 58926.5);
+});
