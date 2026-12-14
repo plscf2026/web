@@ -294,11 +294,8 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
               </div>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-emerald-900 flex items-center justify-between gap-2">
-              <span>{formatBdtAmount(availableCash)}</span>
-              <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 group-hover:bg-emerald-600 group-hover:text-white transition">
-                History →
-              </span>
+            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-emerald-900">
+              {formatBdtAmount(availableCash)}
             </div>
 
             <div className="pt-2 border-t border-emerald-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-emerald-800">
@@ -384,11 +381,8 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
               </div>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-blue-950 flex items-center justify-between gap-2">
-              <span>{formatBdtAmount(availableBank)}</span>
-              <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-full bg-sky-100 text-blue-800 group-hover:bg-blue-600 group-hover:text-white transition">
-                History →
-              </span>
+            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-blue-950">
+              {formatBdtAmount(availableBank)}
             </div>
 
             <div className="pt-2 border-t border-sky-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-blue-900">
@@ -474,11 +468,8 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
               </div>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-amber-950 flex items-center justify-between gap-2">
-              <span>{formatBdtAmount(pendingSettlement)}</span>
-              <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 group-hover:bg-amber-600 group-hover:text-white transition">
-                History →
-              </span>
+            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-amber-950">
+              {formatBdtAmount(pendingSettlement)}
             </div>
 
             <div className="pt-2 border-t border-amber-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-amber-900">
