@@ -95,22 +95,27 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
   const [isMealControlOpen, setIsMealControlOpen] = useState(false);
   const [_mealControlTick, setMealControlTick] = useState(0);
 
-  // Re-evaluate whenever sync happens
+  // Re-evaluate immediately when Realtime/cross-tab sync arrives AND tick every 1s for BST schedule boundaries
   useEffect(() => {
     const onControlSync = () => setMealControlTick((t) => t + 1);
     window.addEventListener(EVENT_MEAL_CONTROL_SYNC, onControlSync);
     const cleanupRealtime = MealControlService.initRealtimeSync();
+    const boundaryTimer = window.setInterval(() => {
+      setMealControlTick((t) => (t + 1) % 1000000);
+    }, 1000);
     return () => {
       window.removeEventListener(EVENT_MEAL_CONTROL_SYNC, onControlSync);
+      window.clearInterval(boundaryTimer);
       cleanupRealtime();
     };
   }, []);
 
   const currentMealStatus = MealControlService.evaluateMealStatus(mealType);
 
-  // Reset page when mealType changes
+  // Reset page & pull fresh cloud controls when mealType changes
   React.useEffect(() => {
     setLogPage(1);
+    void MealControlService.syncWithSupabase({ force: false, maxAgeMs: 1500 });
   }, [mealType]);
   const [feedbackNotice, setFeedbackNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [isResultPopupOpen, setIsResultPopupOpen] = useState(false);
@@ -148,6 +153,8 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
     refreshDistributions();
 
     try {
+      // Refresh latest meal controls from Supabase so scans reflect remote admin toggles immediately
+      await MealControlService.syncWithSupabase({ force: false, maxAgeMs: 1200 });
 
     const clean = codeToSearch.trim();
     const parsed = parseScannedInput(clean);
@@ -511,7 +518,7 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
   };
 
   // Confirm Received Handler
-  const handleConfirmReceived = () => {
+  const handleConfirmReceived = async () => {
     if (!scannedStudent || !validationResult?.canCollect) return;
 
     // Gate Entry check: Student must currently have ENTRY status
@@ -539,8 +546,8 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
       return;
     }
 
-    // Meal Time & Scanner Control System check (Asia/Dhaka)
-    const mealControl = MealControlService.evaluateMealStatus(mealType);
+    // Authoritative live Meal Time & Scanner Control System check (Asia/Dhaka)
+    const mealControl = await MealControlService.verifyMealScannerLive(mealType);
     if (!mealControl.isOpen) {
       playScanErrorSound();
       setFeedbackNotice({
@@ -550,7 +557,7 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
       return;
     }
 
-    const res = EventStore.confirmFoodDistribution(
+    const res = await EventStore.confirmFoodDistributionAsync(
       scannedStudent.id,
       scannedStudent.fullName,
       scannedStudent.batchName,
@@ -572,7 +579,9 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
       });
       // Revalidate to show updated state
       const currentDistributions = EventStore.getFoodDistributions();
-      const updatedValidation = validateMealCollection(scannedStudent, mealType, currentDistributions);
+      const updatedValidation = validateMealCollection(scannedStudent, mealType, currentDistributions, new Date(), gateStatus, {
+        checkMealSchedule: true,
+      });
       setValidationResult(updatedValidation);
 
       // Auto-dismiss after success so staff can scan next student
@@ -582,6 +591,7 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
         setFeedbackNotice(null);
       }, 1600);
     } else {
+      playScanErrorSound();
       setFeedbackNotice({
         type: 'error',
         message: res.error || 'Failed to record meal collection.',
@@ -604,8 +614,8 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
       return;
     }
 
-    // Meal Time & Scanner Control System check (Asia/Dhaka)
-    const mealControl = MealControlService.evaluateMealStatus(mealType);
+    // Live Meal Time & Scanner Control System check (Asia/Dhaka)
+    const mealControl = await MealControlService.verifyMealScannerLive(mealType);
     if (!mealControl.isOpen) {
       playScanErrorSound();
       setGuestNotice({
@@ -666,13 +676,13 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
       return;
     }
 
-    // Meal Time & Scanner Control System check (Asia/Dhaka)
-    const mealControl = MealControlService.evaluateMealStatus(mealType);
+    // Live Meal Time & Scanner Control System check (Asia/Dhaka)
+    const mealControl = await MealControlService.verifyMealScannerLive(mealType);
     if (!mealControl.isOpen) {
       playScanErrorSound();
       setStaffNotice({
         type: 'error',
-        message: 'Time Out',
+        message: mealControl.reasonEn,
       });
       return;
     }
@@ -1213,10 +1223,18 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                       Duplicate meal collection is strictly prohibited. Each meal can only be collected once.
                     </p>
                   </div>
+                ) : !currentMealStatus.isOpen ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-1">
+                    <div className="flex items-center justify-center gap-1.5 text-rose-700 text-sm font-black">
+                      <Clock className="w-5 h-5 text-rose-600" />
+                      <span>TIME OUT</span>
+                    </div>
+                    <p>{language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}</p>
+                  </div>
                 ) : (
                   <button
                     type="button"
-                    onClick={handleConfirmGuestFoodCollection}
+                    onClick={() => void handleConfirmGuestFoodCollection()}
                     className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 active:scale-[0.99] text-white font-black text-sm tracking-wider uppercase transition-all shadow-lg shadow-amber-600/25 cursor-pointer flex items-center justify-center gap-2"
                   >
                     <Utensils className="w-5 h-5" />
@@ -1345,10 +1363,20 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
               </div>
 
               {/* Primary Action Button: [ CONFIRM RECEIVED ] */}
-              {validationResult?.canCollect ? (
+              {!currentMealStatus.isOpen ? (
+                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                  <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                    <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
+                    <span>TIME OUT</span>
+                  </div>
+                  <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                    {language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}
+                  </p>
+                </div>
+              ) : validationResult?.canCollect ? (
                 <button
                   type="button"
-                  onClick={handleConfirmReceived}
+                  onClick={() => void handleConfirmReceived()}
                   className="w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm tracking-wider uppercase transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
                 >
                   <CheckCircle className="w-5 h-5" />
@@ -1890,10 +1918,18 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                           Duplicate meal collection is strictly prohibited. Each meal can only be collected once.
                         </p>
                       </div>
+                    ) : !currentMealStatus.isOpen ? (
+                      <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-1">
+                        <div className="flex items-center justify-center gap-1.5 text-rose-700 text-sm font-black">
+                          <Clock className="w-5 h-5 text-rose-600" />
+                          <span>TIME OUT</span>
+                        </div>
+                        <p>{language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}</p>
+                      </div>
                     ) : (
                       <button
                         type="button"
-                        onClick={handleConfirmGuestFoodCollection}
+                        onClick={() => void handleConfirmGuestFoodCollection()}
                         className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 active:scale-[0.99] text-white font-black text-sm tracking-wider uppercase transition-all shadow-lg shadow-amber-600/25 cursor-pointer flex items-center justify-center gap-2"
                       >
                         <Utensils className="w-5 h-5" />
@@ -2092,10 +2128,18 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                           Duplicate meal collection is strictly prohibited. Each meal can only be collected once.
                         </p>
                       </div>
+                    ) : !currentMealStatus.isOpen ? (
+                      <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-1">
+                        <div className="flex items-center justify-center gap-1.5 text-rose-700 text-sm font-black">
+                          <Clock className="w-5 h-5 text-rose-600" />
+                          <span>TIME OUT</span>
+                        </div>
+                        <p>{language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}</p>
+                      </div>
                     ) : (
                       <button
                         type="button"
-                        onClick={handleConfirmStaffFoodCollection}
+                        onClick={() => void handleConfirmStaffFoodCollection()}
                         className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 hover:from-amber-600 hover:to-amber-800 active:scale-[0.99] text-slate-950 font-black text-sm tracking-wider uppercase transition-all shadow-lg shadow-amber-500/25 cursor-pointer flex items-center justify-center gap-2"
                       >
                         <Utensils className="w-5 h-5" />
@@ -2225,10 +2269,20 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                   </div>
 
                   {/* Primary Action Button */}
-                  {validationResult?.canCollect ? (
+                  {!currentMealStatus.isOpen ? (
+                    <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                      <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                        <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
+                        <span>TIME OUT</span>
+                      </div>
+                      <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                        {language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}
+                      </p>
+                    </div>
+                  ) : validationResult?.canCollect ? (
                     <button
                       type="button"
-                      onClick={handleConfirmReceived}
+                      onClick={() => void handleConfirmReceived()}
                       className="w-full py-4 rounded-2xl bg-amber-600 hover:bg-amber-700 active:scale-[0.99] text-white font-black text-sm tracking-wider uppercase transition-all shadow-lg shadow-amber-600/25 cursor-pointer flex items-center justify-center gap-2"
                     >
                       <CheckCircle className="w-5 h-5" />

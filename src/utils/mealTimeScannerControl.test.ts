@@ -285,3 +285,55 @@ test('10. GuestService.collectMeal: Rejects with TIMEOUT when scanner is in TIME
   // Reset lunch
   MealControlService.setScannerMode('lunch', 'SCHEDULED');
 });
+
+test('11. Overnight SCHEDULED window and Breakfast MANUAL_ON after 1:00 PM BST', () => {
+  const overnightSchedule = {
+    mealType: 'dinner' as const,
+    enabled: true,
+    mode: 'SCHEDULED' as const,
+    startTime: '22:00',
+    endTime: '01:00',
+  };
+  // 2027-01-01 18:30:00Z = 00:30 AM BST next day (inside 22:00 - 01:00)
+  const lateNight = new Date('2027-01-01T18:30:00.000Z');
+  const lateStatus = evaluateMealScannerStatus('dinner', overnightSchedule, lateNight);
+  assert.equal(lateStatus.isOpen, true);
+  assert.equal(lateStatus.status, 'ACTIVE');
+
+  // Breakfast MANUAL_ON at 2:30 PM BST (08:30 UTC) must NOT be blocked by legacy 1:00 PM cutoff when checkMealSchedule=true
+  MealControlService.setScannerMode('breakfast', 'MANUAL_ON');
+  const afternoonDate = new Date('2027-01-01T08:30:00.000Z');
+  const student: RegistrationRecord = {
+    id: 'PLSCF-2027-MANUALON-1',
+    fullName: 'Manual Override Student',
+    email: 'manual@example.com',
+    mobileNumber: '01711111111',
+    qrToken: 'MAN123',
+    category: 'former',
+    paymentStatus: 'paid',
+    registrationFee: 1000,
+    totalPaid: 1000,
+    donationAmount: 0,
+    tShirtSize: 'L',
+    year: 2027,
+    batchName: 'Batch 2012',
+    registeredAt: new Date().toISOString(),
+    gender: 'male',
+    hasParent: false,
+    isCheckedIn: true,
+    gateStatus: 'ENTRY',
+    isTShirtCollected: false,
+    photoUrl: '',
+    address: 'Faridpur',
+    transactionId: 'TXM1',
+    paymentMethod: 'bkash',
+  };
+  const valRes = validateMealCollection(student, 'breakfast', [], afternoonDate, 'ENTRY', {
+    checkMealSchedule: true,
+  });
+  assert.equal(valRes.canCollect, true);
+  assert.equal(valRes.status, 'ELIGIBLE');
+
+  // Reset breakfast
+  MealControlService.setScannerMode('breakfast', 'SCHEDULED');
+});

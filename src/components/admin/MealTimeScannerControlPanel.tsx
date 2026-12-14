@@ -7,15 +7,22 @@ import {
   Power,
   Save,
   Sliders,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   MealType,
   MealScannerMode,
   MealScheduleConfig,
+  MealCloudStatusSnapshot,
   formatTime24to12,
   getDhakaTimeParts,
 } from '../../types/mealControl';
-import { MealControlService, EVENT_MEAL_CONTROL_SYNC } from '../../services/mealControlService';
+import {
+  MealControlService,
+  EVENT_MEAL_CONTROL_SYNC,
+  EVENT_MEAL_CLOUD_STATUS,
+} from '../../services/mealControlService';
 import { Language } from '../../types';
 
 interface MealTimeScannerControlPanelProps {
@@ -33,12 +40,16 @@ export const MealTimeScannerControlPanel: React.FC<MealTimeScannerControlPanelPr
     MealControlService.getScheduleConfig()
   );
   const [currentTimeDhaka, setCurrentTimeDhaka] = useState(() => getDhakaTimeParts());
+  const [cloudStatus, setCloudStatus] = useState<MealCloudStatusSnapshot>(() =>
+    MealControlService.getCloudStatus()
+  );
+  const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
   const [isSaving, setIsSaving] = useState<Record<MealType, boolean>>({
     breakfast: false,
     lunch: false,
     dinner: false,
   });
-  const [saveFeedback, setSaveFeedback] = useState<Record<MealType, string | null>>({
+  const [saveFeedback, setSaveFeedback] = useState<Record<MealType, { ok: boolean; text: string } | null>>({
     breakfast: null,
     lunch: null,
     dinner: null,
@@ -72,26 +83,65 @@ export const MealTimeScannerControlPanel: React.FC<MealTimeScannerControlPanelPr
       }
     };
 
+    const handleStatusSync = (e: any) => {
+      if (e.detail) {
+        setCloudStatus(e.detail);
+      }
+    };
+
     window.addEventListener(EVENT_MEAL_CONTROL_SYNC, handleSync);
-    // Initialize realtime Supabase listener
+    window.addEventListener(EVENT_MEAL_CLOUD_STATUS, handleStatusSync);
+    // Initialize ref-counted realtime Supabase listener & immediate sync
     const cleanup = MealControlService.initRealtimeSync();
 
     return () => {
       window.removeEventListener(EVENT_MEAL_CONTROL_SYNC, handleSync);
+      window.removeEventListener(EVENT_MEAL_CLOUD_STATUS, handleStatusSync);
       cleanup();
     };
   }, []);
 
+  const handleManualRefresh = async () => {
+    setIsRefreshingCloud(true);
+    try {
+      const latest = await MealControlService.syncWithSupabase({ force: true });
+      setConfig(latest);
+      setDraftTimes({
+        breakfast: { startTime: latest.breakfast.startTime, endTime: latest.breakfast.endTime },
+        lunch: { startTime: latest.lunch.startTime, endTime: latest.lunch.endTime },
+        dinner: { startTime: latest.dinner.startTime, endTime: latest.dinner.endTime },
+      });
+      setCloudStatus(MealControlService.getCloudStatus());
+    } finally {
+      setIsRefreshingCloud(false);
+    }
+  };
+
+  const setMealNotice = (meal: MealType, ok: boolean, text: string) => {
+    setSaveFeedback((prev) => ({ ...prev, [meal]: { ok, text } }));
+    setTimeout(() => {
+      setSaveFeedback((prev) => ({ ...prev, [meal]: null }));
+    }, ok ? 3000 : 6000);
+  };
+
   const handleModeChange = async (meal: MealType, mode: MealScannerMode) => {
     setIsSaving((prev) => ({ ...prev, [meal]: true }));
     try {
-      const updated = await MealControlService.setScannerMode(meal, mode, adminName);
-      setConfig(updated);
-      setSaveFeedback((prev) => ({
-        ...prev,
-        [meal]: language === 'bn' ? 'মোড সফলভাবে সংরক্ষিত হয়েছে' : 'Mode saved & synced',
-      }));
-      setTimeout(() => setSaveFeedback((prev) => ({ ...prev, [meal]: null })), 3000);
+      const res = await MealControlService.saveMealControlChange(meal, { mode }, adminName);
+      setConfig(res.config);
+      if (res.persisted) {
+        setMealNotice(
+          meal,
+          true,
+          language === 'bn' ? 'মোড সফলভাবে ডাটাবেজে সংরক্ষিত ও সিঙ্ক হয়েছে' : 'Mode persisted & synced in Cloud DB'
+        );
+      } else {
+        setMealNotice(
+          meal,
+          false,
+          res.error || (language === 'bn' ? 'ডাটাবেজে সংরক্ষণ ব্যর্থ হয়েছে' : 'Failed to save mode to Supabase')
+        );
+      }
     } finally {
       setIsSaving((prev) => ({ ...prev, [meal]: false }));
     }
@@ -99,17 +149,30 @@ export const MealTimeScannerControlPanel: React.FC<MealTimeScannerControlPanelPr
 
   const handleToggleEnabled = async (meal: MealType) => {
     const currentEnabled = config[meal].enabled;
+    const nextEnabled = !currentEnabled;
     setIsSaving((prev) => ({ ...prev, [meal]: true }));
     try {
-      const updated = await MealControlService.toggleEnabled(meal, !currentEnabled, adminName);
-      setConfig(updated);
-      setSaveFeedback((prev) => ({
-        ...prev,
-        [meal]: !currentEnabled
-          ? (language === 'bn' ? 'স্ক্যানার সক্রিয় করা হয়েছে' : 'Scanner Enabled')
-          : (language === 'bn' ? 'স্ক্যানার বন্ধ করা হয়েছে' : 'Scanner Disabled'),
-      }));
-      setTimeout(() => setSaveFeedback((prev) => ({ ...prev, [meal]: null })), 3000);
+      const res = await MealControlService.saveMealControlChange(
+        meal,
+        { enabled: nextEnabled },
+        adminName
+      );
+      setConfig(res.config);
+      if (res.persisted) {
+        setMealNotice(
+          meal,
+          true,
+          nextEnabled
+            ? (language === 'bn' ? 'স্ক্যানার সক্রিয় করা হয়েছে (ডাটাবেজে সেভ)' : 'Scanner Enabled & synced')
+            : (language === 'bn' ? 'স্ক্যানার বন্ধ করা হয়েছে (ডাটাবেজে সেভ)' : 'Scanner Disabled & synced')
+        );
+      } else {
+        setMealNotice(
+          meal,
+          false,
+          res.error || (language === 'bn' ? 'ডাটাবেজে সংরক্ষণ ব্যর্থ হয়েছে' : 'Failed to update toggle in Supabase')
+        );
+      }
     } finally {
       setIsSaving((prev) => ({ ...prev, [meal]: false }));
     }
@@ -121,18 +184,32 @@ export const MealTimeScannerControlPanel: React.FC<MealTimeScannerControlPanelPr
 
     setIsSaving((prev) => ({ ...prev, [meal]: true }));
     try {
-      const updated = await MealControlService.setTiming(
+      const res = await MealControlService.saveMealControlChange(
         meal,
-        draft.startTime,
-        draft.endTime,
+        { startTime: draft.startTime, endTime: draft.endTime },
         adminName
       );
-      setConfig(updated);
-      setSaveFeedback((prev) => ({
+      setConfig(res.config);
+      setDraftTimes((prev) => ({
         ...prev,
-        [meal]: language === 'bn' ? 'সময়সূচী ডাটাবেজে সংরক্ষিত হয়েছে' : 'Schedule saved to cloud DB',
+        [meal]: {
+          startTime: res.config[meal].startTime,
+          endTime: res.config[meal].endTime,
+        },
       }));
-      setTimeout(() => setSaveFeedback((prev) => ({ ...prev, [meal]: null })), 3000);
+      if (res.persisted) {
+        setMealNotice(
+          meal,
+          true,
+          language === 'bn' ? 'সময়সূচী ডাটাবেজে সংরক্ষিত হয়েছে' : 'Schedule persisted to Cloud DB'
+        );
+      } else {
+        setMealNotice(
+          meal,
+          false,
+          res.error || (language === 'bn' ? 'সময়সূচী সংরক্ষণ ব্যর্থ হয়েছে' : 'Failed to save schedule to Supabase')
+        );
+      }
     } finally {
       setIsSaving((prev) => ({ ...prev, [meal]: false }));
     }
@@ -200,8 +277,8 @@ export const MealTimeScannerControlPanel: React.FC<MealTimeScannerControlPanelPr
           </div>
         </div>
 
-        {/* Live Bangladesh Time Clock */}
-        <div className="flex items-center gap-3">
+        {/* Live Bangladesh Time Clock & Real Cloud Sync Status */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="px-3 py-1.5 rounded-2xl bg-slate-900 text-white flex items-center gap-2 border border-slate-800 shadow-xs">
             <Clock className="w-3.5 h-3.5 text-sky-400 animate-pulse shrink-0" />
             <div className="text-left">
@@ -214,12 +291,67 @@ export const MealTimeScannerControlPanel: React.FC<MealTimeScannerControlPanelPr
             </div>
           </div>
 
-          <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>{language === 'bn' ? 'ক্লাউড সিঙ্ক চালু' : 'Cloud DB Live'}</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => void handleManualRefresh()}
+            disabled={isRefreshingCloud}
+            title={cloudStatus.error || 'Refresh meal controls from Supabase'}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-2xl border text-xs font-bold cursor-pointer transition ${
+              cloudStatus.state === 'ERROR'
+                ? 'bg-rose-50 text-rose-800 border-rose-300'
+                : cloudStatus.state === 'RECONNECTING' || cloudStatus.state === 'SYNCING'
+                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                : cloudStatus.state === 'LIVE'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-slate-100 text-slate-700 border-slate-300'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                cloudStatus.state === 'ERROR'
+                  ? 'bg-rose-500'
+                  : cloudStatus.state === 'RECONNECTING' || cloudStatus.state === 'SYNCING'
+                  ? 'bg-amber-500 animate-pulse'
+                  : cloudStatus.state === 'LIVE'
+                  ? 'bg-emerald-500 animate-pulse'
+                  : 'bg-slate-400'
+              }`}
+            />
+            <span>
+              {cloudStatus.state === 'ERROR'
+                ? 'Cloud Sync Error'
+                : cloudStatus.state === 'SYNCING'
+                ? 'Syncing DB...'
+                : cloudStatus.state === 'RECONNECTING'
+                ? 'Reconnecting...'
+                : cloudStatus.state === 'LIVE'
+                ? cloudStatus.realtimeConnected
+                  ? language === 'bn'
+                    ? 'ক্লাউড DB লাইভ'
+                    : 'Cloud DB Live'
+                  : 'Cloud DB Synced'
+                : 'Local Cache'}
+            </span>
+            <RefreshCw className={`w-3 h-3 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </div>
+
+      {cloudStatus.error && (
+        <div className="p-3 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span className="truncate">Supabase sync warning: {cloudStatus.error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleManualRefresh()}
+            className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
 
       {/* Grid of 3 Meals */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -421,9 +553,24 @@ export const MealTimeScannerControlPanel: React.FC<MealTimeScannerControlPanelPr
                   </span>
                 </button>
 
+                {schedule.updatedBy && (
+                  <div className="text-[10px] text-slate-400 flex items-center justify-between px-0.5">
+                    <span>By: {schedule.updatedBy}</span>
+                    <span>
+                      {schedule.updatedAt ? new Date(schedule.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                    </span>
+                  </div>
+                )}
+
                 {feedback && (
-                  <div className="text-[10px] font-bold text-center text-emerald-600 bg-emerald-50 rounded-lg py-1 border border-emerald-200 animate-fade-in">
-                    ✓ {feedback}
+                  <div
+                    className={`text-[10px] font-bold text-center rounded-lg py-1 px-2 border animate-fade-in ${
+                      feedback.ok
+                        ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                        : 'text-rose-700 bg-rose-50 border-rose-200'
+                    }`}
+                  >
+                    {feedback.ok ? '✓' : '⚠'} {feedback.text}
                   </div>
                 )}
               </div>

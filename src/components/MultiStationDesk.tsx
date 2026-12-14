@@ -27,6 +27,7 @@ import {
 } from '../types';
 import { AppStore } from '../services/store';
 import { EventStore } from '../services/eventStore';
+import { MealControlService, EVENT_MEAL_CONTROL_SYNC } from '../services/mealControlService';
 import { parseScannedInput } from '../utils/tokenGenerator';
 import { playScanSuccessSound, playScanErrorSound } from '../utils/audioAlert';
 import { QrCameraScanner } from './common/QrCameraScanner';
@@ -69,6 +70,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
   const [dressDistributions, setDressDistributions] = useState<DressDistributionRecord[]>(() =>
     EventStore.getDressDistributions()
   );
+  const [_mealControlTick, setMealControlTick] = useState(0);
 
   const refreshAllState = () => {
     setGateEvents(EventStore.getGateEvents());
@@ -81,15 +83,23 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
     EventStore.syncDistributionsWithSupabase().then(refreshAllState);
 
     const onSync = () => refreshAllState();
+    const onMealControlSync = () => setMealControlTick((t) => (t + 1) % 1000000);
+    const cleanupMealControl = MealControlService.initRealtimeSync();
+    const boundaryTimer = window.setInterval(onMealControlSync, 1000);
+
     window.addEventListener('plscf_all_stations_synced', onSync);
     window.addEventListener('plscf_food_sync', onSync);
     window.addEventListener('plscf_dress_sync', onSync);
     window.addEventListener('plscf_gate_sync', onSync);
+    window.addEventListener(EVENT_MEAL_CONTROL_SYNC, onMealControlSync);
     return () => {
+      cleanupMealControl();
+      window.clearInterval(boundaryTimer);
       window.removeEventListener('plscf_all_stations_synced', onSync);
       window.removeEventListener('plscf_food_sync', onSync);
       window.removeEventListener('plscf_dress_sync', onSync);
       window.removeEventListener('plscf_gate_sync', onSync);
+      window.removeEventListener(EVENT_MEAL_CONTROL_SYNC, onMealControlSync);
     };
   }, []);
 
@@ -218,7 +228,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
   };
 
   // Meal Action
-  const handleMealAction = (meal: 'breakfast' | 'lunch' | 'dinner') => {
+  const handleMealAction = async (meal: 'breakfast' | 'lunch' | 'dinner') => {
     if (!scannedStudent) return;
 
     // Gate entry check: student must have ENTRY status
@@ -235,7 +245,17 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
       return;
     }
 
-    const res = EventStore.confirmFoodDistribution(
+    const mealControl = await MealControlService.verifyMealScannerLive(meal);
+    if (!mealControl.isOpen) {
+      playScanErrorSound();
+      setActionNotice({
+        type: 'error',
+        message: mealControl.reasonEn,
+      });
+      return;
+    }
+
+    const res = await EventStore.confirmFoodDistributionAsync(
       scannedStudent.id,
       scannedStudent.fullName,
       scannedStudent.batchName,
@@ -243,7 +263,8 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
       staffUser.id,
       staffUser.fullName,
       undefined,
-      staffUser
+      staffUser,
+      { checkSchedule: true }
     );
 
     if (res.success) {
@@ -612,9 +633,11 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                       <span className="text-slate-600 text-[11px]">Breakfast:</span>
                       {breakfastRecord ? (
                         <span className="text-emerald-700 font-bold font-mono text-[10px]">COLLECTED</span>
+                      ) : !MealControlService.isMealScannerOpen('breakfast') ? (
+                        <span className="text-rose-700 font-bold font-mono text-[10px]">TIME OUT</span>
                       ) : (
                         <button
-                          onClick={() => handleMealAction('breakfast')}
+                          onClick={() => void handleMealAction('breakfast')}
                           className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[10px] cursor-pointer"
                         >
                           Issue
@@ -625,9 +648,11 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                       <span className="text-slate-600 text-[11px]">Lunch:</span>
                       {lunchRecord ? (
                         <span className="text-emerald-700 font-bold font-mono text-[10px]">COLLECTED</span>
+                      ) : !MealControlService.isMealScannerOpen('lunch') ? (
+                        <span className="text-rose-700 font-bold font-mono text-[10px]">TIME OUT</span>
                       ) : (
                         <button
-                          onClick={() => handleMealAction('lunch')}
+                          onClick={() => void handleMealAction('lunch')}
                           className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[10px] cursor-pointer"
                         >
                           Issue
@@ -638,9 +663,11 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                       <span className="text-slate-600 text-[11px]">Dinner:</span>
                       {dinnerRecord ? (
                         <span className="text-emerald-700 font-bold font-mono text-[10px]">COLLECTED</span>
+                      ) : !MealControlService.isMealScannerOpen('dinner') ? (
+                        <span className="text-rose-700 font-bold font-mono text-[10px]">TIME OUT</span>
                       ) : (
                         <button
-                          onClick={() => handleMealAction('dinner')}
+                          onClick={() => void handleMealAction('dinner')}
                           className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[10px] cursor-pointer"
                         >
                           Issue

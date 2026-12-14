@@ -173,7 +173,7 @@ export function validateMealCollection(
     };
   }
 
-  if (mealType === 'breakfast' && !isBreakfastCollectionOpen(now)) {
+  if (!options?.checkMealSchedule && mealType === 'breakfast' && !isBreakfastCollectionOpen(now)) {
     return {
       canCollect: false,
       status: 'CLOSED',

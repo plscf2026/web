@@ -528,11 +528,6 @@ export class EventStore {
       };
     }
 
-    if (data.role === 'BREAKFAST_STAFF' && !isBreakfastCollectionOpen()) {
-      await supabase.auth.signOut();
-      return { success: false, error: 'Breakfast staff login is closed after 1:00 PM Bangladesh time.' };
-    }
-
     const staff: StaffAccount = {
       id: data.id,
       authUserId: data.auth_user_id,
@@ -1034,6 +1029,131 @@ export class EventStore {
     }
 
     return { success: true, record: newRecord };
+  }
+
+  /**
+   * Authoritative async food distribution confirmation backed by Supabase RPC
+   * (`rpc_confirm_food_distribution`) + live MealControlService sync.
+   * Enforces Enable/Disable, Scheduled BST windows, Manual ON, and Manual OFF in PostgreSQL.
+   */
+  static async confirmFoodDistributionAsync(
+    registrationId: string,
+    studentName: string,
+    batchName: string,
+    mealType: 'breakfast' | 'lunch' | 'dinner',
+    staffId: string,
+    staffName: string,
+    notes?: string,
+    staffUser?: StaffAccount,
+    options?: { checkSchedule?: boolean }
+  ): Promise<{ success: boolean; record?: FoodDistributionRecord; error?: string; errorType?: string }> {
+    const staff = staffUser || this.getStaffAccounts().find((s) => s.id === staffId);
+    const targetDept: DepartmentType = mealType.toUpperCase() as DepartmentType;
+    if (staff && !hasDepartmentPermission(staff, targetDept, 'APPROVE')) {
+      return {
+        success: false,
+        errorType: 'PERMISSION_DENIED',
+        error: `PERMISSION_DENIED: Staff member "${staff.fullName}" is not authorized to approve ${mealType.toUpperCase()} distribution.`,
+      };
+    }
+
+    // Pull latest Meal Scanner Control state from Supabase first
+    const liveMealControl = await MealControlService.verifyMealScannerLive(mealType);
+    if (options?.checkSchedule !== false && !liveMealControl.isOpen) {
+      return {
+        success: false,
+        errorType: 'TIMEOUT',
+        error: liveMealControl.reasonEn,
+      };
+    }
+
+    try {
+      const { data, error } = await supabase.rpc('rpc_confirm_food_distribution', {
+        p_registration_id: registrationId,
+        p_meal_type: mealType,
+        p_staff_id: staffId,
+        p_staff_name: staffName,
+        p_notes: notes || null,
+      });
+
+      if (!error && data?.success) {
+        const record: FoodDistributionRecord = {
+          id: data.record_id || `FOOD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          registrationId: data.registration_id || registrationId,
+          studentName: data.student_name || studentName,
+          batchName: data.batch_name || batchName,
+          mealType,
+          status: 'COLLECTED',
+          collectedAt: data.collected_at || new Date().toISOString(),
+          staffId,
+          staffName,
+          notes,
+        };
+        const existing = this.getFoodDistributions().filter((d) => d.id !== record.id);
+        this.saveFoodDistributions([record, ...existing]);
+        void this.syncDistributionsWithSupabase();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('plscf_food_sync', { detail: record }));
+        }
+        return { success: true, record };
+      }
+
+      if (!error && data && data.success === false) {
+        return {
+          success: false,
+          errorType: data.errorType || data.error,
+          error: data.message || data.error || 'Food distribution rejected by server.',
+        };
+      }
+
+      const rpcMsg = error?.message || 'Unable to confirm food distribution in Supabase.';
+      const isNetworkErr =
+        rpcMsg.toLowerCase().includes('fetch failed') ||
+        rpcMsg.toLowerCase().includes('failed to fetch') ||
+        rpcMsg.toLowerCase().includes('network');
+
+      if (!isNetworkErr) {
+        return {
+          success: false,
+          errorType: 'SERVER_ERROR',
+          error: rpcMsg,
+        };
+      }
+    } catch (e: any) {
+      const msg = e?.message || '';
+      const isNetworkErr =
+        msg.toLowerCase().includes('fetch failed') ||
+        msg.toLowerCase().includes('failed to fetch') ||
+        msg.toLowerCase().includes('network');
+      if (!isNetworkErr) {
+        return {
+          success: false,
+          errorType: 'SERVER_ERROR',
+          error: msg || 'Food distribution verification failed.',
+        };
+      }
+    }
+
+    // Only use local resilient fallback when offline dev bypass / local test mode is active
+    if (isDevTestBypassAllowed()) {
+      return this.confirmFoodDistribution(
+        registrationId,
+        studentName,
+        batchName,
+        mealType,
+        staffId,
+        staffName,
+        notes,
+        staffUser,
+        { checkSchedule: options?.checkSchedule !== false }
+      );
+    }
+
+    return {
+      success: false,
+      errorType: 'NETWORK_ERROR',
+      error: 'Network Connection Error: Unable to reach Supabase to confirm meal distribution.',
+    };
   }
 
   /**

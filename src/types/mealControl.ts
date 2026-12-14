@@ -9,6 +9,15 @@ export type MealType = 'breakfast' | 'lunch' | 'dinner';
 
 export type MealScannerMode = 'SCHEDULED' | 'MANUAL_ON' | 'MANUAL_OFF';
 
+export type MealCloudSyncState = 'LIVE' | 'SYNCING' | 'RECONNECTING' | 'ERROR' | 'LOCAL';
+
+export interface MealCloudStatusSnapshot {
+  state: MealCloudSyncState;
+  realtimeConnected: boolean;
+  lastSyncedAt: string | null;
+  error: string | null;
+}
+
 export interface SingleMealSchedule {
   mealType: MealType;
   startTime: string; // 24-hour "HH:MM" (e.g. "07:00")
@@ -71,6 +80,19 @@ export const DEFAULT_MEAL_SCHEDULE_CONFIG: MealScheduleConfig = {
 };
 
 /**
+ * Normalize "7:00" / "07:00:00" to "HH:MM"
+ */
+export function normalizeTimeHHMM(raw: string | undefined | null, fallback = '00:00'): string {
+  if (!raw) return fallback;
+  const trimmed = String(raw).trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return fallback;
+  const hh = String(Math.min(23, Math.max(0, parseInt(match[1], 10)))).padStart(2, '0');
+  const mm = String(Math.min(59, Math.max(0, parseInt(match[2], 10)))).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/**
  * Extract time components in Bangladesh Standard Time (Asia/Dhaka)
  */
 export function getDhakaTimeParts(now: Date = new Date()): {
@@ -101,8 +123,9 @@ export function getDhakaTimeParts(now: Date = new Date()): {
  * Format 24h "HH:MM" into readable 12h string "H:MM AM/PM"
  */
 export function formatTime24to12(time24: string): string {
-  if (!time24 || !time24.includes(':')) return time24;
-  const [hStr, mStr] = time24.split(':');
+  const normalized = normalizeTimeHHMM(time24, '');
+  if (!normalized) return time24;
+  const [hStr, mStr] = normalized.split(':');
   const h = parseInt(hStr, 10);
   const m = parseInt(mStr, 10);
   if (isNaN(h) || isNaN(m)) return time24;
@@ -124,60 +147,70 @@ export function evaluateMealScannerStatus(
   const mealNameBn =
     mealType === 'breakfast' ? 'সকালের নাস্তা' : mealType === 'lunch' ? 'দুপুরের খাবার' : 'রাতের খাবার';
 
+  const start = normalizeTimeHHMM(schedule.startTime, '00:00');
+  const end = normalizeTimeHHMM(schedule.endTime, '23:59');
+  const normalizedSchedule: SingleMealSchedule = {
+    ...schedule,
+    startTime: start,
+    endTime: end,
+  };
+
   // 1. Manual OFF or Master Disabled
-  if (schedule.mode === 'MANUAL_OFF' || !schedule.enabled) {
+  if (normalizedSchedule.mode === 'MANUAL_OFF' || !normalizedSchedule.enabled) {
     return {
       isOpen: false,
       status: 'TIMEOUT',
       reasonEn: `Time Out: ${mealNameEn} scanner is currently disabled by Super Admin.`,
       reasonBn: `Time Out (সময় শেষ): সুপার অ্যাডমিন কর্তৃক ${mealNameBn} স্ক্যানার বন্ধ রাখা হয়েছে।`,
       mode: 'MANUAL_OFF',
-      schedule,
+      schedule: normalizedSchedule,
       currentTimeDhaka: dhaka.time24,
       timeString12: dhaka.time12,
     };
   }
 
   // 2. Manual ON (Admin Override)
-  if (schedule.mode === 'MANUAL_ON') {
+  if (normalizedSchedule.mode === 'MANUAL_ON') {
     return {
       isOpen: true,
       status: 'ACTIVE',
       reasonEn: `Active: Manual override active (Super Admin).`,
       reasonBn: `সক্রিয়: সুপার অ্যাডমিন দ্বারা ম্যানুয়াল চালু করা হয়েছে।`,
       mode: 'MANUAL_ON',
-      schedule,
+      schedule: normalizedSchedule,
       currentTimeDhaka: dhaka.time24,
       timeString12: dhaka.time12,
     };
   }
 
-  // 3. SCHEDULED Mode: Evaluate current time against start and end
+  // 3. SCHEDULED Mode: Evaluate current time against start and end (supports cross-midnight)
   const current = dhaka.time24;
-  const start = schedule.startTime;
-  const end = schedule.endTime;
+  const isInWindow =
+    start <= end
+      ? current >= start && current <= end
+      : current >= start || current <= end;
 
-  if (current >= start && current <= end) {
+  if (isInWindow) {
     return {
       isOpen: true,
       status: 'ACTIVE',
       reasonEn: `Active: Scheduled window ${formatTime24to12(start)} – ${formatTime24to12(end)} (BST)`,
       reasonBn: `সক্রিয়: নির্ধারিত সময় ${formatTime24to12(start)} – ${formatTime24to12(end)} (বাংলাদেশ সময়)`,
       mode: 'SCHEDULED',
-      schedule,
+      schedule: normalizedSchedule,
       currentTimeDhaka: dhaka.time24,
       timeString12: dhaka.time12,
     };
   }
 
-  if (current < start) {
+  if (start <= end && current < start) {
     return {
       isOpen: false,
       status: 'TIMEOUT',
       reasonEn: `Time Out: ${mealNameEn} distribution starts at ${formatTime24to12(start)} Bangladesh Time.`,
       reasonBn: `Time Out (সময় শেষ): ${mealNameBn} বিতরণ শুরু হবে বাংলাদেশ সময় ${formatTime24to12(start)} টায়।`,
       mode: 'SCHEDULED',
-      schedule,
+      schedule: normalizedSchedule,
       currentTimeDhaka: dhaka.time24,
       timeString12: dhaka.time12,
     };
@@ -189,7 +222,7 @@ export function evaluateMealScannerStatus(
     reasonEn: `Time Out: ${mealNameEn} distribution closed at ${formatTime24to12(end)} Bangladesh Time.`,
     reasonBn: `Time Out (সময় শেষ): ${mealNameBn} বিতরণের সময় বাংলাদেশ সময় ${formatTime24to12(end)} টায় শেষ হয়েছে।`,
     mode: 'SCHEDULED',
-    schedule,
+    schedule: normalizedSchedule,
     currentTimeDhaka: dhaka.time24,
     timeString12: dhaka.time12,
   };

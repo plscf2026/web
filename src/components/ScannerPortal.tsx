@@ -17,7 +17,7 @@ import { EventStore } from '../services/eventStore';
 import { AppStore } from '../services/store';
 import { isDevTestBypassAllowed, supabase } from '../services/supabase';
 import { subscribeToAuthSync } from '../services/authSync';
-import { isBreakfastCollectionOpen } from '../utils/eventRules';
+import { MealControlService } from '../services/mealControlService';
 import { FoodScannerModule } from './FoodScannerModule';
 import { DressScannerModule } from './DressScannerModule';
 import { GateScannerModule } from './GateScannerModule';
@@ -244,19 +244,12 @@ export const ScannerPortal: React.FC<ScannerPortalProps> = ({ language, initialM
   }, [isDevMode]);
 
   useEffect(() => {
-    if (currentStaff?.role !== 'BREAKFAST_STAFF') return;
-
-    const enforceCutoff = () => {
-      if (!isBreakfastCollectionOpen()) {
-        EventStore.logoutStaff();
-        setCurrentStaff(null);
-        setLoginError('Breakfast staff access closes at 1:00 PM Bangladesh time.');
-      }
+    if (!currentStaff) return;
+    // Keep meal scanner controls synchronized across all logged-in staff mobile & desk devices
+    const cleanupMealSync = MealControlService.initRealtimeSync();
+    return () => {
+      cleanupMealSync();
     };
-
-    enforceCutoff();
-    const timer = window.setInterval(enforceCutoff, 15_000);
-    return () => window.clearInterval(timer);
   }, [currentStaff]);
 
   const handleLogin = async (e: React.SyntheticEvent) => {
