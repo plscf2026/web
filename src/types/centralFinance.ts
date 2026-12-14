@@ -179,6 +179,87 @@ export interface FinanceBankSettlement {
   created_at: string;
 }
 
+export type FinanceHandCashCollectionType =
+  | 'CASH_REGISTRATION'
+  | 'CASH_DONATION'
+  | 'CASH_REG_AND_DONATION';
+
+export interface FinanceHandCashCollection {
+  id: string;
+  receipt_code: string;
+  collection_type: FinanceHandCashCollectionType;
+  payer_name: string;
+  mobile_number: string;
+  email?: string | null;
+  batch_name?: string | null;
+  registration_id?: string | null;
+  linked_existing_registration: boolean;
+  marked_registration_paid: boolean;
+  registration_amount: number;
+  donation_amount: number;
+  total_amount: number;
+  gateway_charge: number;
+  donation_id?: string | null;
+  cash_transaction_id?: string | null;
+  purpose?: string | null;
+  collection_date: string;
+  notes?: string | null;
+  is_anonymous: boolean;
+  status: 'VERIFIED' | 'VOIDED';
+  void_reason?: string | null;
+  voided_by?: string | null;
+  voided_at?: string | null;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface FinanceHandCashSearchRegItem {
+  id: string;
+  full_name: string;
+  mobile_number: string;
+  email?: string | null;
+  batch_name: string;
+  category: string;
+  registration_fee: number;
+  parent_fee: number;
+  donation_amount: number;
+  total_paid: number;
+  payment_status: string;
+  payment_method?: string | null;
+  gateway_provider?: string | null;
+}
+
+export interface FinanceHandCashPreview {
+  success: boolean;
+  collectionType: FinanceHandCashCollectionType;
+  gatewayCharge: number;
+  totalCashInflow: number;
+  before: {
+    availableCashBalance: number;
+    availableBankBalance: number;
+    totalRegistrationCollection: number;
+    totalDonationCollection: number;
+    pendingGatewaySettlement: number;
+  };
+  after: {
+    availableCashBalance: number;
+    availableBankBalance: number;
+    totalRegistrationCollection: number;
+    totalDonationCollection: number;
+    pendingGatewaySettlement: number;
+  };
+  registrationPreview?: {
+    id: string;
+    fullName: string;
+    currentStatus: string;
+    requiredFee: number;
+    currentPaid: number;
+    projectedPaid: number;
+    willMarkPaid: boolean;
+    projectedStatus: string;
+  } | null;
+}
+
 export interface FinanceCashTransaction {
   id: string;
   cash_code: string;
@@ -188,11 +269,13 @@ export interface FinanceCashTransaction {
     | 'CASH_EXPENSE'
     | 'CASH_ADJUSTMENT_ADD'
     | 'CASH_ADJUSTMENT_DEDUCT'
-    | 'CASH_REIMBURSEMENT';
+    | 'CASH_REIMBURSEMENT'
+    | 'CASH_TO_BANK';
   amount: number;
   transaction_date: string;
   linked_expense_id?: string | null;
   linked_reimbursement_id?: string | null;
+  hand_cash_collection_id?: string | null;
   reference_no?: string | null;
   description: string;
   status: 'VERIFIED' | 'VOIDED';
@@ -282,6 +365,11 @@ export interface FinanceKpiMetrics {
   perMetricModes: Record<string, FinanceOperatingMode>;
   totalRegistrationCollection: number;
   totalDonationCollection: number;
+  gatewayRegistrationCollection?: number;
+  cashRegistrationCollection?: number;
+  gatewayDonationCollection?: number;
+  cashDonationCollection?: number;
+  cashToBankTransfers?: number;
   totalBankSettlement: number;
   pendingSettlement: number;
   totalApprovedExpenses: number;

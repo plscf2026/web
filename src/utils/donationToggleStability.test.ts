@@ -107,3 +107,91 @@ test('3. DonationPage.tsx decouples donation data fetch from initialFeeSettings 
   assert.equal(src.includes('[completedDonation, initialFeeSettings]'), false);
   assert.ok(src.includes('}, [completedDonation]);'));
 });
+
+test('4. Per-person donor aggregation prioritizes registrationId then normalized mobile and counts people not transactions', () => {
+  const multiGiftState: DonationCommunityState = {
+    donationsList: [
+      {
+        id: 'DON-REG-101',
+        registrationId: 'PLSCF-2027-F101',
+        donorName: 'Patron Alpha',
+        mobileNumber: '+8801711000111',
+        email: '',
+        amount: 3000,
+        purpose: 'Reunion Welfare',
+        paymentMethod: 'bkash',
+        transactionId: 'TRX-1',
+        date: '2026-12-01',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+      {
+        id: 'DON-HC-102',
+        registrationId: 'PLSCF-2027-F101',
+        donorName: 'Patron Alpha',
+        mobileNumber: '01711000111',
+        email: '',
+        amount: 7000,
+        purpose: 'Hand Cash Top-up',
+        paymentMethod: 'cash',
+        transactionId: 'HCS-00001',
+        date: '2026-12-10',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+      {
+        id: 'DON-ONLINE-201',
+        donorName: 'Patron Beta',
+        mobileNumber: '01822000222',
+        email: '',
+        amount: 4000,
+        purpose: 'Welfare',
+        paymentMethod: 'bkash',
+        transactionId: 'TRX-2',
+        date: '2026-12-05',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+      {
+        id: 'DON-HC-202',
+        donorName: 'Patron Beta',
+        mobileNumber: '8801822000222',
+        email: '',
+        amount: 4000,
+        purpose: 'Hand Cash',
+        paymentMethod: 'cash',
+        transactionId: 'HCS-00002',
+        date: '2026-12-11',
+        paymentStatus: 'paid',
+        year: 2027,
+      },
+      {
+        id: 'DON-VOID-999',
+        donorName: 'Refunded Donor',
+        mobileNumber: '01999999999',
+        email: '',
+        amount: 99000,
+        purpose: 'Voided',
+        paymentMethod: 'cash',
+        transactionId: 'VOID',
+        date: '2026-12-12',
+        paymentStatus: 'refunded',
+        year: 2027,
+      },
+    ],
+    authoritativeTotalRaised: null,
+    authoritativeDonorCount: null,
+  };
+
+  const metrics = resolveDonationDisplayMetrics(multiGiftState);
+  // Total raised excludes refunded/voided (3000 + 7000 + 4000 + 4000 = 18000)
+  assert.equal(metrics.totalRaised, 18000);
+  // Verified Donor Count must count unique PEOPLE (2), NOT separate transactions (4)
+  assert.equal(metrics.verifiedDonorCount, 2);
+  // Top 10 Donors ranked by aggregated total: Patron Alpha (10,000) #1, Patron Beta (8,000) #2
+  assert.equal(metrics.top10Donors.length, 2);
+  assert.equal(metrics.top10Donors[0].donorName, 'Patron Alpha');
+  assert.equal(metrics.top10Donors[0].amount, 10000);
+  assert.equal(metrics.top10Donors[1].donorName, 'Patron Beta');
+  assert.equal(metrics.top10Donors[1].amount, 8000);
+});

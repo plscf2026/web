@@ -123,33 +123,33 @@ export function aggregateTopDonors(
     const amount = Number(don.amount) || 0;
     if (amount <= 0) continue;
 
-    // Determine unique donor key
+    // Determine canonical donor identity key (Registration ID FIRST when available, else normalized mobile)
     let key = '';
 
-    // 1. Raw mobile number (matching by last 10 digits handles +880 and 01 prefix)
+    // 1. Raw registration ID (authoritative identity when linked to a registered member)
+    const rawRegId = don.raw_registration_id || (don as any).registration_id || (don as any).registrationId;
+    if (rawRegId && String(rawRegId).trim()) {
+      key = `reg:${String(rawRegId).trim().toUpperCase()}`;
+    }
+
+    // 2. Normalized mobile number (last 10 digits unifies +8801... / 8801... / 01...)
     const rawMobile = don.raw_mobile || (don as any).mobile_number || (don as any).mobileNumber;
-    if (rawMobile) {
+    if (!key && rawMobile) {
       const digits = String(rawMobile).replace(/\D/g, '');
       if (digits.length >= 10) {
         key = `phone:${digits.slice(-10)}`;
       }
     }
 
-    // 2. Masked mobile if present and raw mobile was absent
-    if (!key && don.masked_mobile && don.masked_mobile.includes('*')) {
-      key = `mphone:${don.masked_mobile.trim()}`;
-    }
-
-    // 3. Raw registration ID
-    const rawRegId = don.raw_registration_id || (don as any).registration_id || (don as any).registrationId;
-    if (!key && rawRegId) {
-      key = `reg:${String(rawRegId).trim().toUpperCase()}`;
-    }
-
-    // 4. Masked registration ID (combined with donor name for safety against collisions)
+    // 3. Masked registration ID
     if (!key && don.masked_registration_id && !don.masked_registration_id.startsWith('••••')) {
       const cleanMasked = don.masked_registration_id.trim().toUpperCase();
       key = `mreg:${cleanMasked}_${(don.donor_name || '').trim().toLowerCase()}`;
+    }
+
+    // 4. Masked mobile
+    if (!key && don.masked_mobile && don.masked_mobile.includes('*')) {
+      key = `mphone:${don.masked_mobile.trim()}`;
     }
 
     // 5. Fallback to Donor Name + Batch / Passing Year
@@ -741,12 +741,21 @@ export class FinancialService {
         donation_date: r.registeredAt ? r.registeredAt.split('T')[0] : '2026-02-01',
       }));
 
-    // Collect raw donations from standalone donations
+    // Collect raw donations from standalone & Hand Cash donations (avoiding refunded/failed or duplicate DON-reg records)
+    const seenRegDonationIds = new Set(regDonationsList.map((r) => `DON-${r.raw_registration_id}`));
     const standaloneDonationsList: PublicDonationItem[] = localDonations
-      .filter((d) => (d.amount || 0) > 0 && d.paymentStatus !== 'failed')
+      .filter(
+        (d) =>
+          (d.amount || 0) > 0 &&
+          d.paymentStatus !== 'failed' &&
+          d.paymentStatus !== 'refunded' &&
+          !seenRegDonationIds.has(d.id)
+      )
       .map((d, idx) => ({
         id: d.id || `DON-STD-${idx}`,
         donor_name: d.donorName,
+        raw_registration_id: d.registrationId,
+        masked_registration_id: d.registrationId ? maskRegistrationId(d.registrationId) : undefined,
         raw_mobile: d.mobileNumber,
         masked_mobile: maskPhone(d.mobileNumber),
         amount: Number(d.amount) || 0,

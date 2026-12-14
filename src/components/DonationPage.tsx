@@ -276,10 +276,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
                 typeof prev.authoritativeTotalRaised === 'number'
                   ? prev.authoritativeTotalRaised + (Number(donation.amount) || principalNet)
                   : prev.authoritativeTotalRaised,
-              authoritativeDonorCount:
-                typeof prev.authoritativeDonorCount === 'number'
-                  ? prev.authoritativeDonorCount + 1
-                  : prev.authoritativeDonorCount,
+              authoritativeDonorCount: null,
             }));
             sessionStorage.removeItem('plscf_pending_donation');
             localStorage.removeItem('plscf_pending_donation');
@@ -323,10 +320,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
               typeof prev.authoritativeTotalRaised === 'number'
                 ? prev.authoritativeTotalRaised + (Number(resolvedDonation.amount) || 0)
                 : prev.authoritativeTotalRaised,
-            authoritativeDonorCount:
-              typeof prev.authoritativeDonorCount === 'number'
-                ? prev.authoritativeDonorCount + 1
-                : prev.authoritativeDonorCount,
+            authoritativeDonorCount: null,
           }));
           setPendingPayment(null);
         } else {
@@ -451,10 +445,7 @@ export const DonationPage: React.FC<DonationPageProps> = ({
             typeof prev.authoritativeTotalRaised === 'number'
               ? prev.authoritativeTotalRaised + (Number(donation.amount) || principalAmt)
               : prev.authoritativeTotalRaised,
-          authoritativeDonorCount:
-            typeof prev.authoritativeDonorCount === 'number'
-              ? prev.authoritativeDonorCount + 1
-              : prev.authoritativeDonorCount,
+          authoritativeDonorCount: null,
         }));
         sessionStorage.removeItem('plscf_pending_donation');
         localStorage.removeItem('plscf_pending_donation');

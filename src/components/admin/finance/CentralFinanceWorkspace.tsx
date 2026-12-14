@@ -31,6 +31,7 @@ import {
   FinanceReportsCenterView,
 } from './FinanceTreasuryViews';
 import { FinanceExpenseEntryModal } from './FinanceExpenseEntryModal';
+import { FinanceHandCashModal } from './FinanceHandCashModal';
 import { FinancialTransparencyControlPanel } from './FinancialTransparencyControlPanel';
 import { Language } from '../../../types';
 
@@ -66,9 +67,10 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
   const [isSyncing, setIsSyncing] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
 
-  // Expense Entry Modal
+  // Expense & Hand Cash Entry Modals
   const [entryModalOpen, setEntryModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<FinanceExpenseRecord | null>(null);
+  const [handCashModalOpen, setHandCashModalOpen] = useState(false);
 
   const loadSnapshot = async () => {
     const res = await CentralFinanceService.getAdminDashboard();
@@ -241,6 +243,7 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
                     setEditingExpense(null);
                     setEntryModalOpen(true);
                   }}
+                  onOpenHandCash={() => setHandCashModalOpen(true)}
                   onNavigateSection={(s) => setSection(s as CentralFinanceSection)}
                 />
               )}
@@ -283,6 +286,8 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
               {section === 'cash' && (
                 <FinanceCashManagementView
                   snapshot={snapshot}
+                  language={language}
+                  onOpenHandCash={() => setHandCashModalOpen(true)}
                   onChanged={() => void loadSnapshot()}
                 />
               )}
@@ -339,6 +344,19 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
           }}
           categories={snapshot.categories}
           editingExpense={editingExpense}
+          language={language}
+          onSaved={() => {
+            void loadSnapshot();
+            setRefreshSignal((s) => s + 1);
+          }}
+        />
+      )}
+
+      {snapshot && handCashModalOpen && (
+        <FinanceHandCashModal
+          isOpen={handCashModalOpen}
+          onClose={() => setHandCashModalOpen(false)}
+          metrics={snapshot.metrics}
           language={language}
           onSaved={() => {
             void loadSnapshot();

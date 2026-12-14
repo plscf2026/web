@@ -6,6 +6,7 @@ import {
   Printer,
   FileText,
   Eye,
+  Banknote,
 } from 'lucide-react';
 import {
   FinanceAdjustment,
@@ -15,6 +16,7 @@ import {
   FinanceCashTransaction,
   FinanceExpenseDocument,
   FinanceExpenseRecord,
+  FinanceHandCashCollection,
   FinanceOperatingMode,
   FinanceReimbursement,
 } from '../../../types/centralFinance';
@@ -194,33 +196,49 @@ export const FinanceBankSettlementsView: React.FC<{
   );
 };
 
-/* ── 2. CASH MANAGEMENT VIEW ── */
+/* ── 2. CASH MANAGEMENT & HAND CASH COLLECTIONS VIEW ── */
 export const FinanceCashManagementView: React.FC<{
   snapshot: FinanceAdminDashboardSnapshot;
+  language?: Language;
+  onOpenHandCash?: () => void;
   onChanged: () => void;
-}> = ({ snapshot, onChanged }) => {
+}> = ({ snapshot, language = 'en', onOpenHandCash, onChanged }) => {
+  const isBn = language === 'bn';
   const [items, setItems] = useState<FinanceCashTransaction[]>([]);
-  const [txType, setTxType] = useState<'CASH_RECEIVED' | 'OPENING_BALANCE' | 'CASH_ADJUSTMENT_ADD' | 'CASH_ADJUSTMENT_DEDUCT'>('CASH_RECEIVED');
+  const [handCashItems, setHandCashItems] = useState<FinanceHandCashCollection[]>([]);
+  const [txType, setTxType] = useState<
+    | 'CASH_RECEIVED'
+    | 'CASH_TO_BANK'
+    | 'OPENING_BALANCE'
+    | 'CASH_ADJUSTMENT_ADD'
+    | 'CASH_ADJUSTMENT_DEDUCT'
+  >('CASH_TO_BANK');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [refNo, setRefNo] = useState('');
   const [description, setDescription] = useState('');
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
-    const res = await CentralFinanceService.listCashTransactions();
-    setItems(res.items);
+    const [txRes, hcRes] = await Promise.all([
+      CentralFinanceService.listCashTransactions(),
+      CentralFinanceService.listHandCashCollections(),
+    ]);
+    setItems(txRes.items);
+    setHandCashItems(hcRes.items);
   };
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [snapshot.metrics.availableCashBalance]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!Number(amount) || Number(amount) <= 0 || !description.trim()) return;
+    setError('');
     setBusy(true);
-    await CentralFinanceService.saveCashTransaction({
+    const res = await CentralFinanceService.saveCashTransaction({
       transactionType: txType,
       amount: Number(amount),
       transactionDate: date,
@@ -228,6 +246,10 @@ export const FinanceCashManagementView: React.FC<{
       description: description.trim(),
     });
     setBusy(false);
+    if (!res.success) {
+      setError(res.error || 'Failed to save cash entry.');
+      return;
+    }
     setAmount('');
     setRefNo('');
     setDescription('');
@@ -235,49 +257,171 @@ export const FinanceCashManagementView: React.FC<{
     onChanged();
   };
 
+  const handleVoidHandCash = async (hc: FinanceHandCashCollection) => {
+    const reason = prompt(`Enter reason (min 5 chars) to void ${hc.receipt_code}:`);
+    if (!reason || reason.trim().length < 5) return;
+    setError('');
+    const res = await CentralFinanceService.voidHandCashCollection(hc.id, reason.trim());
+    if (!res.success) {
+      setError(res.error || 'Failed to void hand cash collection.');
+      return;
+    }
+    await load();
+    onChanged();
+  };
+
+  const numericAmt = Math.max(0, Number(amount) || 0);
+
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm sm:text-base font-black text-slate-900">
+            {isBn ? 'নগদ (হ্যান্ড ক্যাশ) ও ক্যাশ-টু-ব্যাংক ব্যবস্থাপনা' : 'Cash Management & Hand Cash Collections'}
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            {isBn
+              ? 'নগদ সংগ্রহ সরাসরি নগদ স্থিতি ও কালেকশন বাকেটে যোগ হয় এবং খরচ বা অভ্যন্তরীণ ব্যাংক ট্রান্সফারের আগে ব্যাংক ব্যালেন্সে যায় না।'
+              : 'Hand Cash increases Available Cash Balance directly (0% fee), never creates Pending Gateway Settlement, and only enters Bank via Cash-to-Bank transfer.'}
+          </p>
+        </div>
+        {onOpenHandCash && (
+          <button
+            type="button"
+            onClick={onOpenHandCash}
+            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer min-h-[42px] shrink-0 shadow-xs"
+          >
+            <Banknote className="w-4 h-4" />
+            <span>{isBn ? '+ হ্যান্ড ক্যাশ সংগ্রহ' : '+ Record Hand Cash Collection'}</span>
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div className="p-4 rounded-2xl bg-emerald-900 text-white">
           <span className="text-[10px] font-bold uppercase text-emerald-200 block">Available Cash Balance</span>
           <strong className="text-xl font-mono font-black">{formatBdtAmount(snapshot.metrics.availableCashBalance)}</strong>
+        </div>
+        <div className="p-4 rounded-2xl bg-slate-900 text-white">
+          <span className="text-[10px] font-bold uppercase text-slate-300 block">Available Bank Balance</span>
+          <strong className="text-xl font-mono font-black">{formatBdtAmount(snapshot.metrics.availableBankBalance)}</strong>
         </div>
         <div className="p-4 rounded-2xl bg-white border border-slate-200">
           <span className="text-[10px] font-bold uppercase text-slate-500 block">Approved Cash Expenses</span>
           <strong className="text-xl font-mono font-black text-slate-900">{formatBdtAmount(snapshot.metrics.cashExpenses)}</strong>
         </div>
         <div className="p-4 rounded-2xl bg-white border border-slate-200">
-          <span className="text-[10px] font-bold uppercase text-slate-500 block">Cash Ledger Entries</span>
-          <strong className="text-xl font-mono font-black text-slate-900">{items.length}</strong>
+          <span className="text-[10px] font-bold uppercase text-slate-500 block">Cash-to-Bank Transfers</span>
+          <strong className="text-xl font-mono font-black text-indigo-700">{formatBdtAmount(snapshot.metrics.cashToBankTransfers || 0)}</strong>
         </div>
       </div>
 
-      <form onSubmit={handleSave} className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3 text-xs">
-        <h3 className="text-sm font-black text-slate-900">Record Cash Receipt / Adjustment</h3>
+      {error && (
+        <div className="p-3 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-bold">
+          {error}
+        </div>
+      )}
+
+      {/* Optional Cash-to-Bank Internal Transfer & Cash Adjustments */}
+      <form onSubmit={(e) => void handleSave(e)} className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3 text-xs">
+        <h3 className="text-sm font-black text-slate-900">
+          {isBn ? 'ক্যাশ-টু-ব্যাংক ইন্টারনাল ট্রান্সফার বা ক্যাশ সমন্বয়' : 'Cash-to-Bank Internal Transfer & Cash Adjustments'}
+        </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <select value={txType} onChange={(e) => setTxType(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold">
-            <option value="CASH_RECEIVED">Cash Received</option>
+            <option value="CASH_TO_BANK">Cash-to-Bank Internal Transfer</option>
+            <option value="CASH_RECEIVED">Other Cash Received</option>
             <option value="OPENING_BALANCE">Opening Cash Balance</option>
             <option value="CASH_ADJUSTMENT_ADD">Cash Adjustment (+)</option>
             <option value="CASH_ADJUSTMENT_DEDUCT">Cash Adjustment (-)</option>
           </select>
           <input type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (BDT) *" required className="px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold" />
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className="px-3 py-2 rounded-xl border border-slate-300 font-mono" />
-          <input type="text" value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="Voucher / Ref No." className="px-3 py-2 rounded-xl border border-slate-300" />
+          <input type="text" value={refNo} onChange={(e) => setRefNo(e.target.value)} placeholder="Deposit Slip / Ref No." className="px-3 py-2 rounded-xl border border-slate-300" />
           <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Description *" required className="px-3 py-2 rounded-xl border border-slate-300" />
         </div>
-        <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-bold cursor-pointer">
-          {busy ? 'Saving...' : 'Save Cash Entry'}
+
+        {txType === 'CASH_TO_BANK' && numericAmt > 0 && (
+          <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] flex flex-wrap gap-4 text-indigo-950 font-semibold">
+            <span>
+              Available Cash: <strong className="font-mono">{formatBdtAmount(snapshot.metrics.availableCashBalance)} → {formatBdtAmount(snapshot.metrics.availableCashBalance - numericAmt)}</strong>
+            </span>
+            <span>
+              Available Bank: <strong className="font-mono">{formatBdtAmount(snapshot.metrics.availableBankBalance)} → {formatBdtAmount(snapshot.metrics.availableBankBalance + numericAmt)}</strong>
+            </span>
+            <span>Pending Gateway Settlement: <strong className="font-mono">Unchanged</strong></span>
+          </div>
+        )}
+
+        <button type="submit" disabled={busy} className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer">
+          {busy ? 'Saving...' : txType === 'CASH_TO_BANK' ? 'Confirm Cash-to-Bank Transfer' : 'Save Cash Entry'}
         </button>
       </form>
 
+      {/* Hand Cash Collections List */}
+      <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-2.5 text-xs">
+        <div className="flex items-center justify-between">
+          <h4 className="font-black uppercase tracking-wider text-slate-800">
+            Hand Cash Collections ({handCashItems.length})
+          </h4>
+          {onOpenHandCash && (
+            <button type="button" onClick={onOpenHandCash} className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer">
+              + New Hand Cash
+            </button>
+          )}
+        </div>
+        {handCashItems.length === 0 ? (
+          <p className="text-slate-400 py-4 text-center">No Hand Cash Collections recorded yet.</p>
+        ) : (
+          handCashItems.map((hc) => (
+            <div key={hc.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">{hc.receipt_code}</span>
+                  <span>{hc.payer_name}</span>
+                  <span className="text-[10px] font-mono text-slate-500">({hc.mobile_number})</span>
+                  {hc.registration_id && (
+                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sky-100 text-sky-900">
+                      {hc.registration_id}
+                    </span>
+                  )}
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${hc.status === 'VERIFIED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                    {hc.status}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {hc.collection_date} • {hc.collection_type.replace(/_/g, ' ')}
+                  {hc.registration_amount > 0 ? ` • Reg: ${formatBdtAmount(hc.registration_amount)}` : ''}
+                  {hc.donation_amount > 0 ? ` • Don: ${formatBdtAmount(hc.donation_amount)}` : ''}
+                  {hc.donation_id ? ` • Receipt: ${hc.donation_id}` : ''}
+                  {' '}• By {hc.created_by_name}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <strong className="font-mono font-black text-slate-900 text-sm">{formatBdtAmount(hc.total_amount)}</strong>
+                {hc.status === 'VERIFIED' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleVoidHandCash(hc)}
+                    className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Void
+                  </button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
       <div className="bg-white rounded-3xl p-5 border border-slate-200 space-y-2 text-xs">
-        <h4 className="font-black uppercase tracking-wider text-slate-800">Cash Transaction History</h4>
+        <h4 className="font-black uppercase tracking-wider text-slate-800">Cash Ledger Entries ({items.length})</h4>
         {items.map((c) => (
           <div key={c.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
             <div>
               <div className="font-bold text-slate-900">
-                <span className="font-mono">{c.cash_code}</span> • {c.transaction_type}
+                <span className="font-mono">{c.cash_code}</span> • {c.transaction_type} •{' '}
+                <span className={c.status === 'VERIFIED' ? 'text-emerald-700' : 'text-rose-700'}>{c.status}</span>
               </div>
               <div className="text-[11px] text-slate-500">{c.transaction_date} • {c.description}</div>
             </div>

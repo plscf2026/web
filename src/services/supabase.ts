@@ -456,12 +456,15 @@ export function fromDonationDbRow(row: any): DonationRecord {
     paymentMethod: (row.payment_method || row.paymentMethod || 'bkash') as any,
     transactionId: row.transaction_id || row.transactionId || 'TRX',
     gatewayInvoiceNumber: row.gateway_invoice_number || row.gatewayInvoiceNumber || undefined,
+    gatewayProvider: row.gateway_provider || row.gatewayProvider || undefined,
+    registrationId: row.registration_id || row.registrationId || undefined,
     date: row.donation_date || row.date || (row.created_at ? row.created_at.split('T')[0] : '2027-01-01'),
     paymentStatus: (row.payment_status || row.paymentStatus || 'paid') as any,
     year: Number(row.year || 2027),
     createdAt: row.created_at || row.createdAt || undefined,
     token: row.token || row.qr_token || undefined,
     qrToken: row.qr_token || row.token || undefined,
+    isAnonymous: Boolean(row.is_anonymous || row.isAnonymous),
   };
 }
 

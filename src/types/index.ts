@@ -2,7 +2,7 @@ export type StudentCategory = 'former' | 'current';
 
 export type TShirtSize = 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'XXXL' | 'Oversize 50';
 
-export type PaymentMethod = 'paystation' | 'bkash' | 'nagad' | 'rocket' | 'card' | 'amex';
+export type PaymentMethod = 'paystation' | 'bkash' | 'nagad' | 'rocket' | 'card' | 'amex' | 'cash';
 
 export type PaymentStatus = 'paid' | 'pending' | 'failed' | 'refunded';
 
@@ -170,6 +170,7 @@ export interface DonationRecord {
   token?: string;
   qrToken?: string;
   registrationId?: string;
+  isAnonymous?: boolean;
 }
 
 export interface NoticeItem {

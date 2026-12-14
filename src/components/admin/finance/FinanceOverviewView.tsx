@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   PlusCircle,
   RefreshCw,
+  Banknote,
 } from 'lucide-react';
 import { FinanceAdminDashboardSnapshot } from '../../../types/centralFinance';
 import { formatBdtAmount } from '../../../utils/centralFinanceRules';
@@ -17,6 +18,7 @@ interface FinanceOverviewViewProps {
   onSyncNow: () => void;
   isSyncing: boolean;
   onOpenNewExpense: () => void;
+  onOpenHandCash?: () => void;
   onNavigateSection: (section: string) => void;
 }
 
@@ -26,6 +28,7 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
   onSyncNow,
   isSyncing,
   onOpenNewExpense,
+  onOpenHandCash,
   onNavigateSection,
 }) => {
   const isBn = language === 'bn';
@@ -56,9 +59,9 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
     },
     {
       key: 'pendingSettlement',
-      label: isBn ? '৪. বকেয়া সেটেলমেন্ট' : '4. Pending Settlement',
+      label: isBn ? '৪. বকেয়া গেটওয়ে সেটেলমেন্ট' : '4. Pending Gateway Settlement',
       value: formatBdtAmount(m.pendingSettlement),
-      formula: 'Formula: (Registration Collection + Donation Collection) - Total Bank Settlement',
+      formula: 'Formula: (Online/Gateway Reg + Online/Gateway Don) - Total Bank Settlement (Hand Cash excluded)',
       tone: 'bg-amber-50 border-amber-200 text-amber-950',
     },
     {
@@ -100,14 +103,14 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
       key: 'availableBank',
       label: isBn ? '১০. ব্যাংক স্থিতি' : '10. Available Bank Balance',
       value: formatBdtAmount(m.availableBankBalance),
-      formula: 'Opening Bank + Bank Settlements + Bank Adj - Bank Expenses - Bank Reimbursements',
+      formula: 'Opening Bank + Bank Settlements + Cash-to-Bank Transfers + Bank Adj - Bank Expenses - Bank Reimbursements',
       tone: 'bg-slate-900 border-slate-800 text-white',
     },
     {
       key: 'availableCash',
-      label: isBn ? '১১. নগদ স্থিতি' : '11. Available Cash Balance',
+      label: isBn ? '১১. নগদ স্থিতি (হ্যান্ড ক্যাশ)' : '11. Available Cash Balance',
       value: formatBdtAmount(m.availableCashBalance),
-      formula: 'Opening Cash + Cash Received + Cash Adj - Cash Expenses - Cash Reimbursements',
+      formula: 'Opening Cash + Hand Cash & Cash Received + Cash Adj - Cash-to-Bank - Cash Expenses - Cash Reimbursements',
       tone: 'bg-emerald-900 border-emerald-800 text-white',
     },
   ];
@@ -152,6 +155,16 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
             <span>{isBn ? 'এখনই সিঙ্ক করুন' : 'Sync Now'}</span>
           </button>
+          {onOpenHandCash && (
+            <button
+              type="button"
+              onClick={onOpenHandCash}
+              className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer min-h-[42px] shadow-xs"
+            >
+              <Banknote className="w-4 h-4" />
+              <span>{isBn ? '+ হ্যান্ড ক্যাশ সংগ্রহ' : '+ Hand Cash'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenNewExpense}

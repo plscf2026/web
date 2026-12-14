@@ -12,6 +12,10 @@ import {
   FinanceExpenseRecord,
   FinanceExpenseSearchFilters,
   FinanceExpenseStatus,
+  FinanceHandCashCollection,
+  FinanceHandCashCollectionType,
+  FinanceHandCashPreview,
+  FinanceHandCashSearchRegItem,
   FinancePublicProjection,
   FinanceReimbursement,
 } from '../types/centralFinance';
@@ -496,6 +500,137 @@ export class CentralFinanceService {
     }
   }
 
+  static async listHandCashCollections(): Promise<{
+    items: FinanceHandCashCollection[];
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase
+        .from('finance_hand_cash_collections')
+        .select('*')
+        .order('collection_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (error) {
+        return { items: [], error: formatSupabaseError(error, 'Failed to load hand cash collections.') };
+      }
+      return { items: (data || []) as FinanceHandCashCollection[] };
+    } catch (err: any) {
+      return { items: [], error: formatSupabaseError(err, 'Failed to load hand cash collections.') };
+    }
+  }
+
+  static async searchRegistrationsForHandCash(
+    query: string
+  ): Promise<{ items: FinanceHandCashSearchRegItem[]; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_search_registrations_for_cash', {
+        p_query: query.trim(),
+      });
+      if (error || !data?.success) {
+        return {
+          items: [],
+          error: formatSupabaseError(error, 'Failed to search registrations.'),
+        };
+      }
+      return { items: (data.items || []) as FinanceHandCashSearchRegItem[] };
+    } catch (err: any) {
+      return {
+        items: [],
+        error: formatSupabaseError(err, 'Failed to search registrations.'),
+      };
+    }
+  }
+
+  static async previewHandCashCollection(payload: {
+    collectionType: FinanceHandCashCollectionType;
+    registrationId?: string | null;
+    registrationAmount?: number;
+    donationAmount?: number;
+  }): Promise<{ data?: FinanceHandCashPreview; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_preview_hand_cash', {
+        p_payload: payload,
+      });
+      if (error || !data?.success) {
+        return { error: formatSupabaseError(error, 'Failed to compute live balance preview.') };
+      }
+      return { data: data as FinanceHandCashPreview };
+    } catch (err: any) {
+      return { error: formatSupabaseError(err, 'Failed to compute live balance preview.') };
+    }
+  }
+
+  static async recordHandCashCollection(payload: {
+    collectionType: FinanceHandCashCollectionType;
+    payerName: string;
+    mobileNumber: string;
+    email?: string | null;
+    batchName?: string | null;
+    registrationId?: string | null;
+    registrationAmount: number;
+    donationAmount: number;
+    purpose?: string | null;
+    collectionDate: string;
+    notes?: string | null;
+    isAnonymous?: boolean;
+  }): Promise<{
+    success: boolean;
+    collection?: FinanceHandCashCollection;
+    donationId?: string | null;
+    donationToken?: string | null;
+    markedRegistrationPaid?: boolean;
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_record_hand_cash', {
+        p_payload: payload,
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          error: formatSupabaseError(error, 'Failed to confirm hand cash collection.'),
+        };
+      }
+      return {
+        success: true,
+        collection: data.collection as FinanceHandCashCollection,
+        donationId: data.donationId || null,
+        donationToken: data.donationToken || null,
+        markedRegistrationPaid: Boolean(data.markedRegistrationPaid),
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatSupabaseError(err, 'Failed to confirm hand cash collection.'),
+      };
+    }
+  }
+
+  static async voidHandCashCollection(
+    collectionId: string,
+    reason: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_void_hand_cash', {
+        p_collection_id: collectionId,
+        p_reason: reason.trim(),
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          error: formatSupabaseError(error, 'Failed to void hand cash collection.'),
+        };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatSupabaseError(err, 'Failed to void hand cash collection.'),
+      };
+    }
+  }
+
   static async listPersonalAdvanceExpensesAndReimbursements(): Promise<{
     advances: FinanceExpenseRecord[];
     reimbursements: FinanceReimbursement[];
@@ -698,6 +833,7 @@ export class CentralFinanceService {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_expense_documents' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_bank_settlements' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_cash_transactions' }, onChanged)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_hand_cash_collections' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_reimbursements' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_adjustments' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_publication_settings' }, onChanged)

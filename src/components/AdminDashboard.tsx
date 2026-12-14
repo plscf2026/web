@@ -122,7 +122,7 @@ import { StudentIdService } from '../services/studentIdStore';
 import { PayStationService } from '../services/paystation';
 import { EventStore } from '../services/eventStore';
 import { IdCardStore } from '../services/idCardStore';
-import { FinancialService } from '../services/financialService';
+import { FinancialService, aggregateTopDonors } from '../services/financialService';
 import { GlobalPagination } from './common/GlobalPagination';
 import { paginate } from '../utils/pagination';
 import { ErrorBoundary } from './common/ErrorBoundary';
@@ -5045,13 +5045,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {/* Top Metric Cards */}
               {(() => {
-                const totalAmount = donations.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
-                const count = donations.length;
-                const avgAmount = count > 0 ? Math.round(totalAmount / count) : 0;
-                const topDonor = donations.reduce<DonationRecord | null>(
-                  (max, d) => (!max || Number(d.amount) > Number(max.amount) ? d : max),
-                  null
+                const paidDonations = donations.filter(
+                  (d) =>
+                    (Number(d.amount) || 0) > 0 &&
+                    d.paymentStatus !== 'failed' &&
+                    d.paymentStatus !== 'refunded'
                 );
+                const totalAmount = paidDonations.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+                const count = paidDonations.length;
+                const avgAmount = count > 0 ? Math.round(totalAmount / count) : 0;
+                const aggregatedDonors = aggregateTopDonors(
+                  paidDonations.map((d) => ({
+                    id: d.id,
+                    donor_name: d.donorName,
+                    raw_registration_id: d.registrationId,
+                    raw_mobile: d.mobileNumber,
+                    amount: Number(d.amount) || 0,
+                    purpose: d.purpose,
+                    payment_method: d.paymentMethod,
+                    donation_date: d.date,
+                    is_anonymous: Boolean(d.isAnonymous) || d.donorName.includes('Anonymous'),
+                  })),
+                  0
+                );
+                const uniqueDonorCount = aggregatedDonors.length;
+                const topPerson = aggregatedDonors[0] || null;
 
                 return (
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -5063,19 +5081,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         ৳{totalAmount.toLocaleString()}
                       </p>
                       <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {language === 'bn' ? `${count}টি নিশ্চিত অনুদান` : `${count} verified contributions`}
+                        {language === 'bn' ? `${count}টি পৃথক রসিদ/লেনদেন` : `${count} separate receipt(s)`}
                       </span>
                     </div>
 
                     <div className="bg-slate-900 text-white rounded-2xl p-4 border border-slate-800 shadow-xs">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
-                        {language === 'bn' ? 'মোট অনুদাতা' : 'Total Donors'}
+                        {language === 'bn' ? 'মোট অনুদাতা (ব্যক্তি)' : 'Verified Donors (People)'}
                       </span>
                       <p className="text-xl font-black text-white mt-1 tabular-nums font-mono">
-                        {count}
+                        {uniqueDonorCount}
                       </p>
                       <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        {language === 'bn' ? 'সুপাবেস লাইভ রেকর্ড' : 'Supabase Live Records'}
+                        {language === 'bn'
+                          ? `${count}টি লেনদেন থেকে একত্রিত`
+                          : `Aggregated from ${count} transaction(s)`}
                       </span>
                     </div>
 
@@ -5093,13 +5113,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <div className="bg-slate-900 text-white rounded-2xl p-4 border border-slate-800 shadow-xs">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-purple-400 block">
-                        {language === 'bn' ? 'সর্বোচ্চ একক অনুদান' : 'Top Contribution'}
+                        {language === 'bn' ? 'শীর্ষ দাতা (মোট)' : 'Top Donor (Cumulative)'}
                       </span>
                       <p className="text-xl font-black text-white mt-1 tabular-nums">
-                        ৳{topDonor ? Number(topDonor.amount).toLocaleString() : 0}
+                        ৳{topPerson ? Number(topPerson.amount).toLocaleString() : 0}
                       </p>
-                      <span className="text-[10px] text-slate-400 mt-0.5 block truncate" title={topDonor?.donorName}>
-                        {topDonor ? topDonor.donorName : '—'}
+                      <span className="text-[10px] text-slate-400 mt-0.5 block truncate" title={topPerson?.donor_name}>
+                        {topPerson ? `${topPerson.donor_name} (${topPerson.donation_count}x)` : '—'}
                       </span>
                     </div>
                   </div>
@@ -5221,8 +5241,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   ৳{Number(d.amount).toLocaleString('en-US')}
                                 </td>
                                 <td className="py-3 px-3.5">
-                                  <span className="inline-block text-[10px] uppercase font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 mb-1">
-                                    {d.paymentMethod}
+                                  <span
+                                    className={`inline-block text-[10px] uppercase font-bold px-2 py-0.5 rounded border mb-1 ${
+                                      d.paymentMethod === 'cash' || d.gatewayProvider === 'HAND_CASH'
+                                        ? 'text-emerald-900 bg-emerald-50 border-emerald-200'
+                                        : 'text-slate-700 bg-slate-100 border-slate-200'
+                                    }`}
+                                  >
+                                    {d.paymentMethod === 'cash' || d.gatewayProvider === 'HAND_CASH' ? 'Hand Cash' : d.paymentMethod}
                                   </span>
                                   <span className="font-mono text-[10px] text-slate-500 block truncate max-w-[120px]" title={d.transactionId}>
                                     {d.transactionId}
