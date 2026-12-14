@@ -456,7 +456,6 @@ export const PORTAL_ROLE_CONFIGS: Record<PortalRole, PortalRoleConfig> = {
       'manualApproval',
       'allBookings',
       'staffManagement',
-      'budgetManagement',
       'centralFinance',
       'dailyAnalytics',
       'auditHistory',
@@ -569,9 +568,8 @@ export const PORTAL_ROLE_CONFIGS: Record<PortalRole, PortalRoleConfig> = {
     accentText: 'text-amber-500',
     accentButton: 'bg-amber-600 hover:bg-amber-700 text-white font-bold shadow-amber-600/20',
     iconName: 'DollarSign',
-    defaultTab: 'budgetManagement',
+    defaultTab: 'finances',
     allowedTabs: [
-      'budgetManagement',
       'finances',
       'payments',
       'donations',

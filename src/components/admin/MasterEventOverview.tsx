@@ -409,7 +409,7 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
               </div>
             </div>
             <button
-              onClick={() => onNavigateTab('budgetManagement')}
+              onClick={() => onNavigateTab('centralFinance')}
               className="text-xs text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1 cursor-pointer"
             >
               <span>Manage</span>

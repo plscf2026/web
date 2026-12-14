@@ -138,7 +138,8 @@ test('5. Strict Role Authentication - Allowed vs Unauthorized Mismatch', async (
 test('6. Role Module Permission Isolation (Allowed Tabs)', () => {
   // Requirement 4: Users must only access the dashboard and permissions assigned to their role
   const financeTabs = PORTAL_ROLE_CONFIGS.finance_manager.allowedTabs;
-  assert.ok(financeTabs.includes('budgetManagement'));
+  assert.ok(financeTabs.includes('finances'));
+  assert.equal(financeTabs.includes('budgetManagement'), false);
   assert.ok(financeTabs.includes('dailyAnalytics'));
   assert.ok(financeTabs.includes('manualApproval'));
   assert.equal(financeTabs.includes('tickets'), false);

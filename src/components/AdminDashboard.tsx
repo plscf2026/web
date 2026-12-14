@@ -107,7 +107,6 @@ import {
   supabase,
 } from '../services/supabase';
 import { MasterEventOverview } from './admin/MasterEventOverview';
-import { BudgetManagementTab } from './admin/BudgetManagementTab';
 import { DailyAnalyticsTab } from './admin/DailyAnalyticsTab';
 import { StaffManagementTab } from './admin/StaffManagementTab';
 import { AuditHistoryTab } from './admin/AuditHistoryTab';
@@ -375,7 +374,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'manualRegistration'
     | 'manualApproval'
     | 'masterOverview'
-    | 'budgetManagement'
     | 'centralFinance'
     | 'dailyAnalytics'
     | 'staffManagement'
@@ -418,8 +416,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       try {
         const sp = new URLSearchParams(window.location.search);
         const tabParam = sp.get('tab');
+        if (tabParam === 'budgetManagement') return 'centralFinance';
         if (tabParam && tabParam !== 'reunionManagement') return tabParam as AdminTab;
         const saved = sessionStorage.getItem('plscf_admin_active_tab');
+        if (saved === 'budgetManagement') return 'centralFinance';
         if (saved && saved !== 'reunionManagement') return saved as AdminTab;
       } catch (_) { }
     }
@@ -1885,12 +1885,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ]
       : []),
     {
-      id: 'budgetManagement',
-      label: language === 'bn' ? 'বাজেট ও ব্যয় হিসাব' : 'Budget & Expenses',
-      icon: DollarSign,
-      category: 'finance',
-    },
-    {
       id: 'donations',
       label: language === 'bn' ? 'অনুদান ও ডোনার্স তালিকা' : 'Donations & Patrons',
       icon: Heart,
@@ -2636,21 +2630,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 isSuperAdmin={isSuperAdminAccount}
               />
             </Suspense>
-          )}
-
-          {/* TAB: BUDGET & EXPENSE MANAGEMENT (PART 8) */}
-          {activeTab === 'budgetManagement' && (
-            <BudgetManagementTab
-              language={language}
-              adminSession={{
-                id: adminSession?.id || effectiveAdmin.id,
-                fullName: adminSession?.fullName || effectiveAdmin.fullName,
-                username: adminSession?.username || effectiveAdmin.username,
-              }}
-              adminId={adminSession?.id || effectiveAdmin.id}
-              adminName={adminSession?.fullName || effectiveAdmin.fullName}
-              adminRole={adminSession?.role || effectiveAdmin.role}
-            />
           )}
 
           {/* TAB: DAILY REGISTRATION & PAYMENT ANALYTICS (PARTS 6 & 7) */}
