@@ -510,7 +510,7 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
                 <h3 className="text-base font-black mt-1">{selectedExpense.title}</h3>
               </div>
               <div className="flex items-center gap-2">
-                {selectedExpense.status !== 'VOIDED' && (
+                {selectedExpense.status !== 'VOIDED' && selectedExpense.status !== 'DELETED' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -656,7 +656,7 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
               </div>
 
               {/* Correction & Void Controls (No pending approval queue) */}
-              {selectedExpense.status !== 'VOIDED' && (
+              {selectedExpense.status !== 'VOIDED' && selectedExpense.status !== 'DELETED' && (
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>

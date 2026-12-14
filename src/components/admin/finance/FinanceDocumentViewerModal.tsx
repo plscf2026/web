@@ -140,7 +140,7 @@ export const FinanceDocumentViewerModal: React.FC<FinanceDocumentViewerModalProp
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5"
+      className="fixed inset-0 z-[80] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5"
       onClick={onClose}
     >
       <div

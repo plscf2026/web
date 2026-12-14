@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Eye,
   HeartHandshake,
   Info,
   Landmark,
@@ -20,12 +21,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
+  FinanceAccountBucket,
   FinanceAdminDashboardSnapshot,
   FinanceOverviewTransactionFilter,
   FinanceOverviewTransactionItem,
 } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
 import { formatBdtAmount } from '../../../utils/centralFinanceRules';
+import { FinanceAccountHistoryModal } from './FinanceAccountHistoryModal';
 import { Language } from '../../../types';
 
 interface FinanceOverviewViewProps {
@@ -36,6 +39,7 @@ interface FinanceOverviewViewProps {
   onOpenNewExpense: () => void;
   onOpenHandCash?: () => void;
   onNavigateSection: (section: string) => void;
+  onDataChanged?: () => void;
 }
 
 const DEFAULT_FILTERS: FinanceOverviewTransactionFilter = {
@@ -59,12 +63,14 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
   onOpenNewExpense,
   onOpenHandCash,
   onNavigateSection,
+  onDataChanged,
 }) => {
   const isBn = language === 'bn';
   const m = snapshot.metrics;
 
   const [showFormulaDetail, setShowFormulaDetail] = useState<string | null>(null);
   const [showCategoryBreakdown, setShowCategoryBreakdown] = useState(false);
+  const [historyBucket, setHistoryBucket] = useState<FinanceAccountBucket | null>(null);
 
   // Database-driven Financial Transaction History state
   const [filters, setFilters] = useState<FinanceOverviewTransactionFilter>(DEFAULT_FILTERS);
@@ -234,8 +240,20 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* 1. Available Cash (Green) */}
-          <div className="rounded-3xl p-5 bg-emerald-50 border-2 border-emerald-200 text-emerald-950 space-y-3 shadow-xs">
+          {/* 1. Available Cash (Green) — Clickable Card + Eye Icon */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setHistoryBucket('CASH')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setHistoryBucket('CASH');
+              }
+            }}
+            className="rounded-3xl p-5 bg-emerald-50 border-2 border-emerald-200 hover:border-emerald-400 hover:shadow-md transition text-emerald-950 space-y-3 shadow-xs cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+            aria-label="Available Cash — click to inspect complete Cash transaction history"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
@@ -248,18 +266,39 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
                   <span className="text-[11px] text-emerald-700">Physical Hand Cash on Hand</span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowFormulaDetail(showFormulaDetail === 'cash' ? null : 'cash')}
-                className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                aria-label="Explain Available Cash formula"
-              >
-                <Info className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setHistoryBucket('CASH');
+                  }}
+                  className="p-1.5 rounded-lg bg-emerald-100/80 text-emerald-800 hover:bg-emerald-200 cursor-pointer"
+                  aria-label="View Available Cash transaction history"
+                  title="View Cash Transaction History"
+                >
+                  <Eye className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowFormulaDetail(showFormulaDetail === 'cash' ? null : 'cash');
+                  }}
+                  className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                  aria-label="Explain Available Cash formula"
+                  title="Formula details"
+                >
+                  <Info className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-emerald-900">
-              {formatBdtAmount(availableCash)}
+            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-emerald-900 flex items-center justify-between gap-2">
+              <span>{formatBdtAmount(availableCash)}</span>
+              <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 group-hover:bg-emerald-600 group-hover:text-white transition">
+                History →
+              </span>
             </div>
 
             <div className="pt-2 border-t border-emerald-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-emerald-800">
@@ -282,14 +321,29 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
             </div>
 
             {showFormulaDetail === 'cash' && (
-              <p className="text-[10px] bg-white/80 rounded-xl p-2 border border-emerald-200 text-emerald-900">
+              <p
+                onClick={(e) => e.stopPropagation()}
+                className="text-[10px] bg-white/80 rounded-xl p-2 border border-emerald-200 text-emerald-900"
+              >
                 Available Cash = Opening Cash + Offline Registration + Offline Donation + Other Cash Receipts + Bank-to-Cash Transfers - Cash Expenses - Cash Deposits to Bank.
               </p>
             )}
           </div>
 
-          {/* 2. Available Bank Balance (Blue) */}
-          <div className="rounded-3xl p-5 bg-sky-50 border-2 border-sky-200 text-sky-950 space-y-3 shadow-xs">
+          {/* 2. Available Bank Balance (Blue) — Clickable Card + Eye Icon */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setHistoryBucket('BANK')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setHistoryBucket('BANK');
+              }
+            }}
+            className="rounded-3xl p-5 bg-sky-50 border-2 border-sky-200 hover:border-blue-400 hover:shadow-md transition text-sky-950 space-y-3 shadow-xs cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+            aria-label="Available Bank Balance — click to inspect complete Bank transaction history"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
@@ -302,18 +356,39 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
                   <span className="text-[11px] text-blue-700">Reconciled Bank Funds</span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowFormulaDetail(showFormulaDetail === 'bank' ? null : 'bank')}
-                className="p-1.5 rounded-lg text-blue-700 hover:bg-sky-100 cursor-pointer"
-                aria-label="Explain Available Bank Balance formula"
-              >
-                <Info className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setHistoryBucket('BANK');
+                  }}
+                  className="p-1.5 rounded-lg bg-sky-100 text-blue-800 hover:bg-sky-200 cursor-pointer"
+                  aria-label="View Available Bank transaction history"
+                  title="View Bank Transaction History"
+                >
+                  <Eye className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowFormulaDetail(showFormulaDetail === 'bank' ? null : 'bank');
+                  }}
+                  className="p-1.5 rounded-lg text-blue-700 hover:bg-sky-100 cursor-pointer"
+                  aria-label="Explain Available Bank Balance formula"
+                  title="Formula details"
+                >
+                  <Info className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-blue-950">
-              {formatBdtAmount(availableBank)}
+            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-blue-950 flex items-center justify-between gap-2">
+              <span>{formatBdtAmount(availableBank)}</span>
+              <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-full bg-sky-100 text-blue-800 group-hover:bg-blue-600 group-hover:text-white transition">
+                History →
+              </span>
             </div>
 
             <div className="pt-2 border-t border-sky-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-blue-900">
@@ -336,14 +411,29 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
             </div>
 
             {showFormulaDetail === 'bank' && (
-              <p className="text-[10px] bg-white/80 rounded-xl p-2 border border-sky-200 text-blue-950">
+              <p
+                onClick={(e) => e.stopPropagation()}
+                className="text-[10px] bg-white/80 rounded-xl p-2 border border-sky-200 text-blue-950"
+              >
                 Available Bank Balance = Opening Bank + Verified Gateway Settlements + Cash-to-Bank Transfers - Bank-to-Cash Transfers + Bank Adjustments - Bank Expenses - Bank Reimbursements.
               </p>
             )}
           </div>
 
-          {/* 3. Pending Gateway Settlement (Orange) */}
-          <div className="rounded-3xl p-5 bg-amber-50 border-2 border-amber-200 text-amber-950 space-y-3 shadow-xs">
+          {/* 3. Pending Gateway Settlement (Orange) — Clickable Card + Eye Icon */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setHistoryBucket('PENDING_GATEWAY')}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setHistoryBucket('PENDING_GATEWAY');
+              }
+            }}
+            className="rounded-3xl p-5 bg-amber-50 border-2 border-amber-200 hover:border-amber-400 hover:shadow-md transition text-amber-950 space-y-3 shadow-xs cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+            aria-label="Pending Gateway Settlement — click to inspect complete Online Payment and Settlement history"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
@@ -356,20 +446,39 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
                   <span className="text-[11px] text-amber-800">Not Yet Settled into Bank</span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setShowFormulaDetail(showFormulaDetail === 'pending' ? null : 'pending')
-                }
-                className="p-1.5 rounded-lg text-amber-800 hover:bg-amber-100 cursor-pointer"
-                aria-label="Explain Pending Settlement formula"
-              >
-                <Info className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setHistoryBucket('PENDING_GATEWAY');
+                  }}
+                  className="p-1.5 rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
+                  aria-label="View Pending Gateway Settlement history"
+                  title="View Gateway Settlement History"
+                >
+                  <Eye className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowFormulaDetail(showFormulaDetail === 'pending' ? null : 'pending');
+                  }}
+                  className="p-1.5 rounded-lg text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  aria-label="Explain Pending Settlement formula"
+                  title="Formula details"
+                >
+                  <Info className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-amber-950">
-              {formatBdtAmount(pendingSettlement)}
+            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-amber-950 flex items-center justify-between gap-2">
+              <span>{formatBdtAmount(pendingSettlement)}</span>
+              <span className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 group-hover:bg-amber-600 group-hover:text-white transition">
+                History →
+              </span>
             </div>
 
             <div className="pt-2 border-t border-amber-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-amber-900">
@@ -387,7 +496,10 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
             </div>
 
             {showFormulaDetail === 'pending' && (
-              <p className="text-[10px] bg-white/80 rounded-xl p-2 border border-amber-200 text-amber-950">
+              <p
+                onClick={(e) => e.stopPropagation()}
+                className="text-[10px] bg-white/80 rounded-xl p-2 border border-amber-200 text-amber-950"
+              >
                 Pending Gateway Settlement = Eligible Online Collections (Online Reg + Online Donations) - Verified Gateway Settlements.
               </p>
             )}
@@ -1115,6 +1227,20 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
           </>
         )}
       </section>
+
+      {/* Interactive Balance History & Transaction Management Popup */}
+      <FinanceAccountHistoryModal
+        isOpen={Boolean(historyBucket)}
+        bucket={historyBucket}
+        onClose={() => setHistoryBucket(null)}
+        metrics={m}
+        categories={snapshot.categories}
+        language={language}
+        onDataChanged={() => {
+          void loadTransactions();
+          onDataChanged?.();
+        }}
+      />
     </div>
   );
 };

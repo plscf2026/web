@@ -2,7 +2,13 @@ import { jsPDF } from 'jspdf';
 import { formatCsvRow } from '../utils/security';
 import { CentralFinanceService } from './centralFinanceService';
 import { formatBdtAmount } from '../utils/centralFinanceRules';
-import { FinanceAdminDashboardSnapshot } from '../types/centralFinance';
+import {
+  FinanceAccountBucket,
+  FinanceAccountHistoryFilter,
+  FinanceAccountHistoryItem,
+  FinanceAccountHistorySummary,
+  FinanceAdminDashboardSnapshot,
+} from '../types/centralFinance';
 import { supabase } from './supabase';
 
 export type FinanceReportType =
@@ -476,5 +482,141 @@ export class CentralFinanceReportService {
       <script>window.onload=function(){window.print();}</script>
       </body></html>`);
     win.document.close();
+  }
+
+  /**
+   * Builds a database-backed export dataset for Available Cash, Available Bank Balance,
+   * or Pending Gateway Settlement respecting active filters, with opening, credits, debits,
+   * closing balance, and Asia/Dhaka generation timestamp.
+   */
+  static async buildAccountHistoryDataset(
+    bucket: FinanceAccountBucket,
+    filters: FinanceAccountHistoryFilter,
+    summaryFallback?: FinanceAccountHistorySummary
+  ): Promise<GeneratedReportDataset> {
+    const generatedAt = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }) + ' (Asia/Dhaka)';
+    const first = await CentralFinanceService.getAccountHistory(bucket, {
+      ...filters,
+      page: 1,
+      pageSize: 100,
+    });
+    let allItems: FinanceAccountHistoryItem[] = [...first.items];
+    const totalPages = Math.min(25, Math.ceil((first.totalCount || 0) / 100));
+    for (let p = 2; p <= totalPages; p++) {
+      const next = await CentralFinanceService.getAccountHistory(bucket, {
+        ...filters,
+        page: p,
+        pageSize: 100,
+      });
+      allItems = allItems.concat(next.items);
+    }
+
+    const s = first.success ? first.summary : summaryFallback || first.summary;
+    const title =
+      bucket === 'CASH'
+        ? 'Available Cash — Transaction Statement'
+        : bucket === 'BANK'
+        ? 'Available Bank Balance — Transaction Statement'
+        : 'Pending Gateway Settlement — Online & Settlement Statement';
+
+    const activeFilterDesc = [
+      filters.dateFrom || filters.dateTo ? `Dates: ${filters.dateFrom || '...'} to ${filters.dateTo || '...'}` : 'Dates: All Time',
+      filters.txType && filters.txType !== 'ALL' ? `Type: ${filters.txType}` : null,
+      filters.flowType && filters.flowType !== 'ALL' ? `Flow: ${filters.flowType}` : null,
+      filters.paymentStatus && filters.paymentStatus !== 'ALL' ? `Status: ${filters.paymentStatus}` : null,
+      filters.lifecycleState && filters.lifecycleState !== 'ALL' ? `State: ${filters.lifecycleState}` : null,
+      filters.search ? `Search: "${filters.search}"` : null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    if (bucket === 'PENDING_GATEWAY') {
+      return {
+        title,
+        generatedAt,
+        headers: [
+          'Transaction ID',
+          'Date',
+          'Type',
+          'Participant / Donor',
+          'Description',
+          'Gateway Ref',
+          'Gross (BDT)',
+          'Charge (BDT)',
+          'Net Eligible (BDT)',
+          'Settled (BDT)',
+          'Outstanding (BDT)',
+          'Running Pending (BDT)',
+          'Settlement Status',
+          'Linked Bank Ref',
+          'Modified By',
+        ],
+        rows: allItems.map((it) => [
+          it.tx_code,
+          it.tx_date,
+          it.transaction_type,
+          it.party_name || '',
+          it.description,
+          it.reference_no || '',
+          it.gross_amount ?? it.credit_amount,
+          it.gateway_charge ?? 0,
+          it.net_settlement_amount ?? it.credit_amount,
+          it.settled_amount ?? it.debit_amount,
+          it.outstanding_amount ?? 0,
+          it.running_balance,
+          it.payment_status,
+          it.linked_bank_settlement_ref || '',
+          it.last_modified_by || it.created_by_name,
+        ]),
+        summaryLines: [
+          `Online Collection (Net): ${formatBdtAmount(s.onlineNetCollection)} | Gateway Charges: ${formatBdtAmount(s.onlineGatewayCharges)}`,
+          `Total Settled to Bank: ${formatBdtAmount(s.totalDebits)} | Unallocated Aggregate Settlements: ${formatBdtAmount(s.unallocatedSettlementAmount)}`,
+          `Pending Gateway Settlement: ${formatBdtAmount(s.closingBalance)} | Filtered Records: ${allItems.length}`,
+          `Applied Filters: ${activeFilterDesc}`,
+        ],
+      };
+    }
+
+    return {
+      title,
+      generatedAt,
+      headers: [
+        'Transaction ID',
+        'Date',
+        'Type',
+        'Party / Responsible',
+        'Description',
+        'Source / Method',
+        'Reference',
+        'Credit (BDT)',
+        'Debit (BDT)',
+        'Running Balance (BDT)',
+        'Status',
+        'State',
+        'Created By',
+        'Modified By',
+      ],
+      rows: allItems.map((it) => [
+        it.tx_code,
+        it.tx_date,
+        it.transaction_type,
+        it.party_name || '',
+        it.description,
+        `${it.payment_source} (${it.payment_method})`,
+        it.reference_no || '',
+        it.credit_amount,
+        it.debit_amount,
+        it.running_balance,
+        it.payment_status,
+        it.lifecycle_state,
+        it.created_by_name,
+        it.last_modified_by || it.created_by_name,
+      ]),
+      summaryLines: [
+        `Opening Balance: ${formatBdtAmount(s.openingBalance)} | Total Credits: ${formatBdtAmount(s.totalCredits)} | Total Debits: ${formatBdtAmount(s.totalDebits)} | Current Closing Balance: ${formatBdtAmount(s.closingBalance)}`,
+        `Filtered Records: ${allItems.length} | Active: ${s.activeCount} | Voided: ${s.voidedCount} | Deleted: ${s.deletedCount}`,
+        `Applied Filters: ${activeFilterDesc}`,
+      ],
+    };
   }
 }

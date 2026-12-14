@@ -7,7 +7,8 @@ export type FinanceExpenseStatus =
   | 'VERIFIED'
   | 'APPROVED'
   | 'REJECTED'
-  | 'VOIDED';
+  | 'VOIDED'
+  | 'DELETED';
 
 export type FinancePaymentSource = 'BANK' | 'CASH' | 'PERSONAL_ADVANCE';
 
@@ -626,4 +627,120 @@ export interface FinanceExpenseSearchFilters {
   dateFrom?: string;
   dateTo?: string;
   responsiblePerson?: string;
+}
+
+export type FinanceAccountBucket = 'CASH' | 'BANK' | 'PENDING_GATEWAY';
+
+export type FinanceQuickDatePreset = 'ALL' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'THIS_MONTH' | 'CUSTOM';
+
+export type FinanceAccountEntityKind =
+  | 'OPENING_SETTING'
+  | 'HAND_CASH'
+  | 'CASH_LEDGER'
+  | 'EXPENSE'
+  | 'BANK_SETTLEMENT'
+  | 'REIMBURSEMENT'
+  | 'ADJUSTMENT'
+  | 'ONLINE_REGISTRATION'
+  | 'ONLINE_DONATION'
+  | 'AUDIT_DELETED';
+
+export interface FinanceAccountHistoryFilter {
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  txType?: string;
+  flowType?: 'ALL' | 'CREDIT' | 'DEBIT';
+  paymentStatus?: string;
+  lifecycleState?: 'ALL' | 'ACTIVE' | 'VOIDED' | 'DELETED' | 'CORRECTED';
+  minAmount?: string;
+  maxAmount?: string;
+  sortOrder?: 'DESC' | 'ASC';
+  page?: number;
+  pageSize?: number;
+}
+
+export interface FinanceAccountHistoryItem {
+  entity_kind: FinanceAccountEntityKind;
+  entity_id: string;
+  tx_code: string;
+  sort_date: string;
+  sort_at: string;
+  tx_date: string;
+  tx_at: string;
+  transaction_type: string;
+  party_name?: string | null;
+  party_mobile?: string | null;
+  description: string;
+  payment_source: string;
+  payment_method: string;
+  reference_no?: string | null;
+  credit_amount: number;
+  debit_amount: number;
+  net_effect: number;
+  running_balance: number;
+  original_amount?: number | null;
+  gross_amount?: number | null;
+  gateway_charge?: number | null;
+  net_settlement_amount?: number | null;
+  settled_amount?: number | null;
+  outstanding_amount?: number | null;
+  settlement_date?: string | null;
+  linked_bank_settlement_ref?: string | null;
+  payment_status: string;
+  lifecycle_state: 'ACTIVE' | 'VOIDED' | 'DELETED' | 'CORRECTED';
+  is_corrected: boolean;
+  receipt_count: number;
+  receipt_missing: boolean;
+  primary_doc_id?: string | null;
+  created_by_name: string;
+  created_at: string;
+  last_modified_by?: string | null;
+  last_modified_at?: string | null;
+  raw_payload?: Record<string, any> | null;
+}
+
+export interface FinanceAccountHistorySummary {
+  openingBalance: number;
+  totalCredits: number;
+  totalDebits: number;
+  closingBalance: number;
+  unallocatedSettlementAmount: number;
+  onlineGrossCollection: number;
+  onlineGatewayCharges: number;
+  onlineNetCollection: number;
+  activeCount: number;
+  voidedCount: number;
+  deletedCount: number;
+  correctedCount: number;
+}
+
+export interface FinanceAccountHistoryResponse {
+  success: boolean;
+  bucket: FinanceAccountBucket;
+  summary: FinanceAccountHistorySummary;
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  items: FinanceAccountHistoryItem[];
+  error?: string;
+}
+
+export interface FinanceMutationImpactSnapshot {
+  availableCashBalance: number;
+  availableBankBalance: number;
+  pendingSettlement: number;
+  totalAvailableBalance: number;
+  totalApprovedExpenses: number;
+  totalRegistrationCollection: number;
+  totalDonationCollection: number;
+}
+
+export interface FinanceMutationImpactPreview {
+  success: boolean;
+  allowed: boolean;
+  blockedReason?: string | null;
+  before: FinanceMutationImpactSnapshot;
+  after: FinanceMutationImpactSnapshot;
+  error?: string;
 }

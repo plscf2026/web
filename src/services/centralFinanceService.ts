@@ -1,5 +1,8 @@
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY, isNetworkException } from './supabase';
 import {
+  FinanceAccountBucket,
+  FinanceAccountHistoryFilter,
+  FinanceAccountHistoryResponse,
   FinanceAdjustment,
   FinanceAdminDashboardSnapshot,
   FinanceApprovalHistoryItem,
@@ -16,6 +19,7 @@ import {
   FinanceHandCashCollectionType,
   FinanceHandCashPreview,
   FinanceHandCashSearchRegItem,
+  FinanceMutationImpactPreview,
   FinanceOverviewTransactionFilter,
   FinanceOverviewTransactionItem,
   FinanceOverviewTransactionsResponse,
@@ -978,8 +982,11 @@ export class CentralFinanceService {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_hand_cash_collections' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_reimbursements' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_adjustments' }, onChanged)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_sync_settings' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_publication_settings' }, onChanged)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'finance_homepage_layouts' }, onChanged)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'registrations_2027' }, onChanged)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, onChanged)
         .subscribe();
 
       return () => {
@@ -989,6 +996,248 @@ export class CentralFinanceService {
       };
     } catch {
       return () => {};
+    }
+  }
+
+  static async getAccountHistory(
+    bucket: FinanceAccountBucket,
+    filters: FinanceAccountHistoryFilter = {}
+  ): Promise<FinanceAccountHistoryResponse> {
+    const emptySummary = {
+      openingBalance: 0,
+      totalCredits: 0,
+      totalDebits: 0,
+      closingBalance: 0,
+      unallocatedSettlementAmount: 0,
+      onlineGrossCollection: 0,
+      onlineGatewayCharges: 0,
+      onlineNetCollection: 0,
+      activeCount: 0,
+      voidedCount: 0,
+      deletedCount: 0,
+      correctedCount: 0,
+    };
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_get_account_history', {
+        p_bucket: bucket,
+        p_filters: filters,
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          bucket,
+          summary: emptySummary,
+          totalCount: 0,
+          page: filters.page || 1,
+          pageSize: filters.pageSize || 20,
+          items: [],
+          error: formatSupabaseError(error, 'Failed to load account transaction history.'),
+        };
+      }
+      return {
+        success: true,
+        bucket: data.bucket || bucket,
+        summary: { ...emptySummary, ...(data.summary || {}) },
+        totalCount: Number(data.totalCount) || 0,
+        page: Number(data.page) || filters.page || 1,
+        pageSize: Number(data.pageSize) || filters.pageSize || 20,
+        items: Array.isArray(data.items) ? data.items : [],
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        bucket,
+        summary: emptySummary,
+        totalCount: 0,
+        page: filters.page || 1,
+        pageSize: filters.pageSize || 20,
+        items: [],
+        error: formatSupabaseError(err, 'Failed to load account transaction history.'),
+      };
+    }
+  }
+
+  static async previewTxMutation(
+    kind: string,
+    action: string,
+    id: string,
+    payload: Record<string, any> = {}
+  ): Promise<FinanceMutationImpactPreview> {
+    const emptySnap = {
+      availableCashBalance: 0,
+      availableBankBalance: 0,
+      pendingSettlement: 0,
+      totalAvailableBalance: 0,
+      totalApprovedExpenses: 0,
+      totalRegistrationCollection: 0,
+      totalDonationCollection: 0,
+    };
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_preview_tx_mutation', {
+        p_kind: kind,
+        p_action: action,
+        p_id: id,
+        p_payload: payload,
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          allowed: false,
+          blockedReason: formatSupabaseError(error, 'Unable to preview financial impact.'),
+          before: emptySnap,
+          after: emptySnap,
+          error: formatSupabaseError(error, 'Unable to preview financial impact.'),
+        };
+      }
+      return {
+        success: true,
+        allowed: Boolean(data.allowed),
+        blockedReason: data.blockedReason || null,
+        before: data.before,
+        after: data.after,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        allowed: false,
+        blockedReason: formatSupabaseError(err, 'Unable to preview financial impact.'),
+        before: emptySnap,
+        after: emptySnap,
+        error: formatSupabaseError(err, 'Unable to preview financial impact.'),
+      };
+    }
+  }
+
+  static async updateCashTransaction(
+    id: string,
+    payload: Record<string, any>
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_update_cash_transaction', {
+        p_id: id,
+        p_payload: payload,
+      });
+      if (error || !data?.success) {
+        return { success: false, error: formatSupabaseError(error, 'Failed to update cash entry.') };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Failed to update cash entry.') };
+    }
+  }
+
+  static async voidCashTransaction(id: string, reason: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_void_cash_transaction', {
+        p_id: id,
+        p_reason: reason.trim(),
+      });
+      if (error || !data?.success) {
+        return { success: false, error: formatSupabaseError(error, 'Failed to void cash transaction.') };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Failed to void cash transaction.') };
+    }
+  }
+
+  static async deleteCashTransaction(id: string, reason: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_delete_cash_transaction', {
+        p_id: id,
+        p_reason: reason.trim(),
+      });
+      if (error || !data?.success) {
+        return { success: false, error: formatSupabaseError(error, 'Failed to delete cash transaction.') };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Failed to delete cash transaction.') };
+    }
+  }
+
+  static async deleteExpense(expenseId: string, reason: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_delete_expense', {
+        p_expense_id: expenseId,
+        p_reason: reason.trim(),
+      });
+      if (error || !data?.success) {
+        return { success: false, error: formatSupabaseError(error, 'Failed to delete expense.') };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Failed to delete expense.') };
+    }
+  }
+
+  static async voidReimbursement(id: string, reason: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_void_reimbursement', {
+        p_id: id,
+        p_reason: reason.trim(),
+      });
+      if (error || !data?.success) {
+        return { success: false, error: formatSupabaseError(error, 'Failed to void reimbursement.') };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Failed to void reimbursement.') };
+    }
+  }
+
+  static async performOnlinePaymentAction(
+    entityType: 'ONLINE_REGISTRATION' | 'ONLINE_DONATION',
+    entityId: string,
+    action: 'AUTHORIZED_REFUND' | 'CREATE_ADJUSTMENT',
+    payload: Record<string, any>
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_online_payment_action', {
+        p_entity_type: entityType,
+        p_entity_id: entityId,
+        p_action: action,
+        p_payload: payload,
+      });
+      if (error || !data?.success) {
+        return { success: false, error: formatSupabaseError(error, 'Online payment action failed.') };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Online payment action failed.') };
+    }
+  }
+
+  static async getEntityAuditHistory(
+    entityId: string,
+    secondaryId?: string | null
+  ): Promise<{
+    auditLogs: FinanceAuditLogRecord[];
+    approvalHistory: FinanceApprovalHistoryItem[];
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_get_entity_audit_history', {
+        p_entity_id: entityId,
+        p_secondary_id: secondaryId || null,
+      });
+      if (error || !data?.success) {
+        return {
+          auditLogs: [],
+          approvalHistory: [],
+          error: formatSupabaseError(error, 'Failed to load transaction audit history.'),
+        };
+      }
+      return {
+        auditLogs: (data.auditLogs || []) as FinanceAuditLogRecord[],
+        approvalHistory: (data.approvalHistory || []) as FinanceApprovalHistoryItem[],
+      };
+    } catch (err: any) {
+      return {
+        auditLogs: [],
+        approvalHistory: [],
+        error: formatSupabaseError(err, 'Failed to load transaction audit history.'),
+      };
     }
   }
 }

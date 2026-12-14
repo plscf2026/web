@@ -476,7 +476,7 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[75] bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -1056,6 +1056,16 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                     </span>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-800/80 flex items-center justify-between gap-2">
+                    <span className="text-slate-300">Total Available Bal:</span>
+                    <span className="font-mono font-bold">
+                      {formatBdtAmount(preview.before.availableCashBalance + preview.before.availableBankBalance)}{' '}
+                      <ArrowRight className="w-3 h-3 inline text-emerald-400" />{' '}
+                      <strong className="text-emerald-300">
+                        {formatBdtAmount(preview.after.availableCashBalance + preview.after.availableBankBalance)}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-800/80 flex items-center justify-between gap-2">
                     <span className="text-slate-300">Pending Gateway Stl:</span>
                     <span className="font-mono font-bold text-amber-300">
                       {formatBdtAmount(preview.before.pendingGatewaySettlement)} (Unchanged)
@@ -1071,7 +1081,7 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                       </strong>
                     </span>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-slate-800/80 flex items-center justify-between gap-2">
+                  <div className="p-2.5 rounded-xl bg-slate-800/80 flex items-center justify-between gap-2 sm:col-span-2">
                     <span className="text-slate-300">Donation Collection:</span>
                     <span className="font-mono font-bold">
                       {formatBdtAmount(preview.before.totalDonationCollection)}{' '}
@@ -1082,6 +1092,23 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                     </span>
                   </div>
                 </div>
+
+                {isEditMode && (
+                  <div className="pt-2 border-t border-slate-800">
+                    <label className="text-[11px] font-bold text-amber-300 block mb-1">
+                      {isBn ? 'সংশোধনের কারণ (বাধ্যতামূলক) *' : 'Mandatory Audit Correction Reason *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editReason}
+                      onChange={(e) => setEditReason(e.target.value)}
+                      required
+                      minLength={5}
+                      placeholder="Explain why this Hand Cash collection is being modified..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-700 bg-slate-800 text-white text-xs"
+                    />
+                  </div>
+                )}
 
                 {preview.donorAggregationPreview &&
                   (preview.donorAggregationPreview.currentDonationCount > 0 || numericDon > 0) && (

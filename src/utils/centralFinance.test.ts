@@ -11,6 +11,8 @@ import {
   calculateDressWarehouseInventory,
   deriveMasterEventLedgerSummary,
   computeExpenseDeductionPreview,
+  getAsiaDhakaQuickDateRange,
+  computeChronologicalRunningBalances,
 } from './centralFinanceRules';
 import { DEFAULT_HOME_PAGE_SECTIONS, PORTAL_ROLE_CONFIGS } from '../types';
 import { FinanceExpenseRecord } from '../types/centralFinance';
@@ -401,4 +403,51 @@ test('14. Editing or voiding an expense credits back original payment source acc
   assert.equal(editCrossSource.effectiveAvailable, 53426.5);
   assert.equal(editCrossSource.remainingBalance, 48926.5);
   assert.equal(editCrossSource.isSufficient, true);
+});
+
+test('15. Asia/Dhaka (UTC+6) quick date presets resolve exact calendar ranges across midnight boundary', () => {
+  // 2026-12-14T20:30:00Z = 2026-12-15T02:30:00+06:00 in Asia/Dhaka!
+  const dhakaAfterMidnightMs = Date.parse('2026-12-14T20:30:00Z');
+  assert.deepEqual(getAsiaDhakaQuickDateRange('TODAY', dhakaAfterMidnightMs), {
+    dateFrom: '2026-12-15',
+    dateTo: '2026-12-15',
+  });
+  assert.deepEqual(getAsiaDhakaQuickDateRange('YESTERDAY', dhakaAfterMidnightMs), {
+    dateFrom: '2026-12-14',
+    dateTo: '2026-12-14',
+  });
+  assert.deepEqual(getAsiaDhakaQuickDateRange('LAST_7_DAYS', dhakaAfterMidnightMs), {
+    dateFrom: '2026-12-09',
+    dateTo: '2026-12-15',
+  });
+  assert.deepEqual(getAsiaDhakaQuickDateRange('THIS_MONTH', dhakaAfterMidnightMs), {
+    dateFrom: '2026-12-01',
+    dateTo: '2026-12-15',
+  });
+  assert.deepEqual(getAsiaDhakaQuickDateRange('ALL', dhakaAfterMidnightMs), {
+    dateFrom: '',
+    dateTo: '',
+  });
+});
+
+test('16. Chronological running balance computes over full ledger regardless of display order or voided rows', () => {
+  const fullLedger = [
+    { id: 'CSH-00013', sortDate: '2026-12-14', sortAt: '2026-12-14T08:00:00Z', creditAmount: 5500, debitAmount: 0 },
+    { id: 'CSH-00018', sortDate: '2026-12-14', sortAt: '2026-12-14T09:00:00Z', creditAmount: 11000, debitAmount: 0 },
+    { id: 'CSH-00019', sortDate: '2026-12-14', sortAt: '2026-12-14T10:00:00Z', creditAmount: 35000, debitAmount: 0 },
+    { id: 'CSH-00020', sortDate: '2026-12-14', sortAt: '2026-12-14T11:00:00Z', creditAmount: 17500, debitAmount: 0 },
+    { id: 'CSH-00021', sortDate: '2026-12-14', sortAt: '2026-12-14T12:00:00Z', creditAmount: 0, debitAmount: 3000 },
+    { id: 'EXP-VOID', sortDate: '2026-12-14', sortAt: '2026-12-14T12:30:00Z', creditAmount: 0, debitAmount: 0 },
+    { id: 'CSH-00022', sortDate: '2026-12-14', sortAt: '2026-12-14T13:00:00Z', creditAmount: 0, debitAmount: 51500 },
+  ];
+  const withRunning = computeChronologicalRunningBalances(fullLedger);
+  assert.equal(withRunning[0].runningBalance, 5500);
+  assert.equal(withRunning[1].runningBalance, 16500);
+  assert.equal(withRunning[2].runningBalance, 51500);
+  assert.equal(withRunning[3].runningBalance, 69000);
+  assert.equal(withRunning[4].runningBalance, 66000);
+  // Voided row retains prior running balance cleanly (0 impact)
+  assert.equal(withRunning[5].runningBalance, 66000);
+  // Final balance strictly matches live Available Cash (৳14,500)
+  assert.equal(withRunning[6].runningBalance, 14500);
 });

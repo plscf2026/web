@@ -55,6 +55,11 @@ export const FINANCE_STATUS_LABELS: Record<
     bn: 'বাতিল',
     badgeClass: 'bg-slate-200 text-slate-700 border-slate-400',
   },
+  DELETED: {
+    en: 'Deleted',
+    bn: 'মুছে ফেলা হয়েছে',
+    badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+  },
 };
 
 export const ALLOWED_EXPENSE_TRANSITIONS: Record<FinanceExpenseStatus, FinanceExpenseStatus[]> = {
@@ -65,6 +70,7 @@ export const ALLOWED_EXPENSE_TRANSITIONS: Record<FinanceExpenseStatus, FinanceEx
   APPROVED: ['VOIDED'],
   REJECTED: ['DRAFT', 'VOIDED'],
   VOIDED: [],
+  DELETED: [],
 };
 
 export function canTransitionExpenseStatus(
@@ -582,4 +588,65 @@ export function computeExpenseDeductionPreview(params: {
         ? `Insufficient ${sourceLabel}. Available: ${formatBdtAmount(effectiveAvailable)}, Required: ${formatBdtAmount(expAmt)}.`
         : null,
   };
+}
+
+/**
+ * Returns Asia/Dhaka (UTC+6) calendar date ranges for quick presets
+ * ('TODAY', 'YESTERDAY', 'LAST_7_DAYS', 'THIS_MONTH', 'ALL').
+ */
+export function getAsiaDhakaQuickDateRange(
+  preset: 'ALL' | 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'THIS_MONTH',
+  nowMs: number = Date.now()
+): { dateFrom: string; dateTo: string } {
+  if (preset === 'ALL') return { dateFrom: '', dateTo: '' };
+
+  // Shift UTC ms by +06:00 so UTC getters represent Asia/Dhaka wall-clock date
+  const dhakaOffsetMs = 6 * 60 * 60 * 1000;
+  const dhakaNow = new Date(nowMs + dhakaOffsetMs);
+  const fmt = (d: Date) => {
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const todayStr = fmt(dhakaNow);
+
+  if (preset === 'TODAY') {
+    return { dateFrom: todayStr, dateTo: todayStr };
+  }
+  if (preset === 'YESTERDAY') {
+    const yest = new Date(dhakaNow.getTime() - 24 * 60 * 60 * 1000);
+    const yestStr = fmt(yest);
+    return { dateFrom: yestStr, dateTo: yestStr };
+  }
+  if (preset === 'LAST_7_DAYS') {
+    const start = new Date(dhakaNow.getTime() - 6 * 24 * 60 * 60 * 1000);
+    return { dateFrom: fmt(start), dateTo: todayStr };
+  }
+  // THIS_MONTH
+  const firstOfMonth = new Date(Date.UTC(dhakaNow.getUTCFullYear(), dhakaNow.getUTCMonth(), 1));
+  return { dateFrom: fmt(firstOfMonth), dateTo: todayStr };
+}
+
+/**
+ * Computes chronological running balances across a full ledger snapshot so filtered/paged views
+ * preserve the true ledger running balance at each transaction point.
+ */
+export function computeChronologicalRunningBalances<
+  T extends { id: string; sortDate: string; sortAt?: string; creditAmount: number; debitAmount: number }
+>(items: T[]): Array<T & { runningBalance: number }> {
+  const sorted = [...items].sort((a, b) => {
+    const dCmp = a.sortDate.localeCompare(b.sortDate);
+    if (dCmp !== 0) return dCmp;
+    const tCmp = String(a.sortAt || '').localeCompare(String(b.sortAt || ''));
+    if (tCmp !== 0) return tCmp;
+    return a.id.localeCompare(b.id);
+  });
+
+  let bal = 0;
+  return sorted.map((item) => {
+    bal = Math.round((bal + (Number(item.creditAmount) || 0) - (Number(item.debitAmount) || 0)) * 100) / 100;
+    return { ...item, runningBalance: bal };
+  });
 }

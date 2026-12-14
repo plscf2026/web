@@ -245,6 +245,10 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
                   }}
                   onOpenHandCash={() => setHandCashModalOpen(true)}
                   onNavigateSection={(s) => setSection(s as CentralFinanceSection)}
+                  onDataChanged={() => {
+                    void loadSnapshot();
+                    setRefreshSignal((s) => s + 1);
+                  }}
                 />
               )}
 

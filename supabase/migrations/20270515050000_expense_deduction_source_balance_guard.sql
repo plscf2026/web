@@ -40,14 +40,23 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Expense record not found.' USING ERRCODE = 'P0002';
     END IF;
-    IF v_prev.status = 'VOIDED' THEN
-      RAISE EXCEPTION 'Voided expenses cannot be edited.' USING ERRCODE = '22023';
+    IF v_prev.status IN ('VOIDED', 'DELETED') THEN
+      RAISE EXCEPTION 'Voided or deleted expenses cannot be edited.' USING ERRCODE = '22023';
     END IF;
     IF v_reason IS NULL OR length(v_reason) < 5 THEN
       RAISE EXCEPTION 'A correction reason (at least 5 characters) is mandatory when editing an expense.'
         USING ERRCODE = '22023';
     END IF;
     v_payment_source := COALESCE(v_payment_source, v_prev.payment_source);
+    IF v_prev.payment_source = 'PERSONAL_ADVANCE'
+       AND v_payment_source <> 'PERSONAL_ADVANCE'
+       AND EXISTS (
+         SELECT 1 FROM public.finance_reimbursements r
+         WHERE r.expense_id = v_id AND r.status = 'PAID'
+       ) THEN
+      RAISE EXCEPTION 'Cannot switch payment source away from Personal Advance while active PAID reimbursement(s) exist. Void those reimbursements first.'
+        USING ERRCODE = '22023';
+    END IF;
   END IF;
 
   IF v_payment_source IS NULL OR v_payment_source NOT IN ('CASH', 'BANK', 'PERSONAL_ADVANCE') THEN
@@ -67,8 +76,10 @@ BEGIN
 
     IF v_payment_source = 'CASH' THEN
       v_avail_cash := COALESCE((v_metrics->>'availableCashBalance')::numeric, 0);
-      IF v_id IS NOT NULL AND v_prev.status = 'APPROVED' AND v_prev.payment_source = 'CASH' THEN
-        v_avail_cash := v_avail_cash + COALESCE(v_prev.amount, 0);
+      IF v_id IS NOT NULL THEN
+        IF v_prev.status = 'APPROVED' AND v_prev.payment_source = 'CASH' THEN
+          v_avail_cash := v_avail_cash + COALESCE(v_prev.amount, 0);
+        END IF;
       END IF;
       IF v_amount > v_avail_cash THEN
         RAISE EXCEPTION 'Insufficient Available Cash Balance. Available: BDT %, Required: BDT %.', v_avail_cash, v_amount
@@ -76,8 +87,10 @@ BEGIN
       END IF;
     ELSIF v_payment_source = 'BANK' THEN
       v_avail_bank := COALESCE((v_metrics->>'availableBankBalance')::numeric, 0);
-      IF v_id IS NOT NULL AND v_prev.status = 'APPROVED' AND v_prev.payment_source = 'BANK' THEN
-        v_avail_bank := v_avail_bank + COALESCE(v_prev.amount, 0);
+      IF v_id IS NOT NULL THEN
+        IF v_prev.status = 'APPROVED' AND v_prev.payment_source = 'BANK' THEN
+          v_avail_bank := v_avail_bank + COALESCE(v_prev.amount, 0);
+        END IF;
       END IF;
       IF v_amount > v_avail_bank THEN
         RAISE EXCEPTION 'Insufficient Available Bank Balance. Available: BDT %, Required: BDT %.', v_avail_bank, v_amount
