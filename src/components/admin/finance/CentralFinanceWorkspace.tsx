@@ -343,6 +343,7 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
             setEditingExpense(null);
           }}
           categories={snapshot.categories}
+          metrics={snapshot.metrics}
           editingExpense={editingExpense}
           language={language}
           onSaved={() => {

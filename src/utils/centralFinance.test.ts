@@ -10,6 +10,7 @@ import {
   findPossibleDuplicateExpenses,
   calculateDressWarehouseInventory,
   deriveMasterEventLedgerSummary,
+  computeExpenseDeductionPreview,
 } from './centralFinanceRules';
 import { DEFAULT_HOME_PAGE_SECTIONS, PORTAL_ROLE_CONFIGS } from '../types';
 import { FinanceExpenseRecord } from '../types/centralFinance';
@@ -326,4 +327,78 @@ test('12. Internal Bank-to-Cash and Cash-to-Bank transfers keep Total Available 
   assert.equal(afterBoth.availableBankBalance, 46426.5);
   assert.equal(afterBoth.availableCashBalance, 12500);
   assert.equal(afterBoth.totalAvailableBalance, 58926.5);
+});
+
+test('13. Expense deduction source enforces explicit selection and prevents saving with insufficient balance', () => {
+  // Missing source must be rejected
+  const unselected = computeExpenseDeductionPreview({
+    availableCashBalance: 5500,
+    availableBankBalance: 53426.5,
+    paymentSource: '',
+    amount: 1000,
+  });
+  assert.equal(unselected.hasExplicitSource, false);
+  assert.equal(unselected.isSufficient, false);
+
+  // Available Cash sufficient
+  const cashOk = computeExpenseDeductionPreview({
+    availableCashBalance: 5500,
+    availableBankBalance: 53426.5,
+    paymentSource: 'CASH',
+    amount: 2000,
+  });
+  assert.equal(cashOk.hasExplicitSource, true);
+  assert.equal(cashOk.currentBalance, 5500);
+  assert.equal(cashOk.remainingBalance, 3500);
+  assert.equal(cashOk.isSufficient, true);
+
+  // Available Cash insufficient (even though Bank has 53,426.50, never auto-switches to Bank!)
+  const cashInsufficient = computeExpenseDeductionPreview({
+    availableCashBalance: 5500,
+    availableBankBalance: 53426.5,
+    paymentSource: 'CASH',
+    amount: 6000,
+  });
+  assert.equal(cashInsufficient.paymentSource, 'CASH');
+  assert.equal(cashInsufficient.remainingBalance, -500);
+  assert.equal(cashInsufficient.isSufficient, false);
+  assert.ok(cashInsufficient.errorMessage?.includes('Insufficient Available Cash'));
+
+  // Available Bank Balance sufficient
+  const bankOk = computeExpenseDeductionPreview({
+    availableCashBalance: 5500,
+    availableBankBalance: 53426.5,
+    paymentSource: 'BANK',
+    amount: 10000,
+  });
+  assert.equal(bankOk.currentBalance, 53426.5);
+  assert.equal(bankOk.remainingBalance, 43426.5);
+  assert.equal(bankOk.isSufficient, true);
+});
+
+test('14. Editing or voiding an expense credits back original payment source accurately without cross-source contamination', () => {
+  // Cash was 5,500 before; after a 3,000 approved Cash expense, Cash = 2,500.
+  // Editing that SAME 3,000 Cash expense to 4,500 has effectiveAvailable = 2,500 + 3,000 = 5,500 -> remaining 1,000 (sufficient!).
+  const editSameSource = computeExpenseDeductionPreview({
+    availableCashBalance: 2500,
+    availableBankBalance: 53426.5,
+    paymentSource: 'CASH',
+    amount: 4500,
+    editingExpense: { amount: 3000, payment_source: 'CASH', status: 'APPROVED' },
+  });
+  assert.equal(editSameSource.effectiveAvailable, 5500);
+  assert.equal(editSameSource.remainingBalance, 1000);
+  assert.equal(editSameSource.isSufficient, true);
+
+  // Switching that Cash expense (3,000) to BANK only checks Available Bank Balance (never adds Cash credit to Bank)
+  const editCrossSource = computeExpenseDeductionPreview({
+    availableCashBalance: 2500,
+    availableBankBalance: 53426.5,
+    paymentSource: 'BANK',
+    amount: 4500,
+    editingExpense: { amount: 3000, payment_source: 'CASH', status: 'APPROVED' },
+  });
+  assert.equal(editCrossSource.effectiveAvailable, 53426.5);
+  assert.equal(editCrossSource.remainingBalance, 48926.5);
+  assert.equal(editCrossSource.isSufficient, true);
 });

@@ -492,3 +492,94 @@ export function deriveMasterEventLedgerSummary(params: {
     outstandingReimbursements: null,
   };
 }
+
+export interface ExpenseDeductionPreview {
+  hasExplicitSource: boolean;
+  paymentSource: 'CASH' | 'BANK' | 'PERSONAL_ADVANCE' | '';
+  sourceLabel: string;
+  currentBalance: number;
+  effectiveAvailable: number;
+  expenseAmount: number;
+  remainingBalance: number;
+  isSufficient: boolean;
+  errorMessage: string | null;
+}
+
+/**
+ * Computes live Before -> After balance preview & sufficiency guard for a new or
+ * edited expense without automatically switching the selected payment source.
+ */
+export function computeExpenseDeductionPreview(params: {
+  availableCashBalance: number;
+  availableBankBalance: number;
+  paymentSource: 'CASH' | 'BANK' | 'PERSONAL_ADVANCE' | '';
+  amount: number;
+  editingExpense?: {
+    amount: number;
+    payment_source: 'CASH' | 'BANK' | 'PERSONAL_ADVANCE';
+    status: string;
+  } | null;
+}): ExpenseDeductionPreview {
+  const cashBal = Number(params.availableCashBalance) || 0;
+  const bankBal = Number(params.availableBankBalance) || 0;
+  const expAmt = Math.max(0, Number(params.amount) || 0);
+  const src = params.paymentSource;
+
+  if (!src) {
+    return {
+      hasExplicitSource: false,
+      paymentSource: '',
+      sourceLabel: 'Select Payment Source',
+      currentBalance: 0,
+      effectiveAvailable: 0,
+      expenseAmount: expAmt,
+      remainingBalance: 0,
+      isSufficient: false,
+      errorMessage: 'Please select whether to deduct from Available Cash or Available Bank Balance.',
+    };
+  }
+
+  if (src === 'PERSONAL_ADVANCE') {
+    return {
+      hasExplicitSource: true,
+      paymentSource: 'PERSONAL_ADVANCE',
+      sourceLabel: 'Personal Advance (Reimbursement Liability)',
+      currentBalance: cashBal + bankBal,
+      effectiveAvailable: cashBal + bankBal,
+      expenseAmount: expAmt,
+      remainingBalance: cashBal + bankBal,
+      isSufficient: expAmt > 0,
+      errorMessage: expAmt <= 0 ? 'Please enter a valid positive amount.' : null,
+    };
+  }
+
+  const rawCurrent = src === 'CASH' ? cashBal : bankBal;
+  const sourceLabel = src === 'CASH' ? 'Available Cash (Hand Cash)' : 'Available Bank Balance';
+  const sameSourceEditCredit =
+    params.editingExpense &&
+    params.editingExpense.status === 'APPROVED' &&
+    params.editingExpense.payment_source === src
+      ? Number(params.editingExpense.amount) || 0
+      : 0;
+
+  const effectiveAvailable = rawCurrent + sameSourceEditCredit;
+  const remainingBalance = effectiveAvailable - expAmt;
+  const isSufficient = expAmt > 0 && remainingBalance >= 0;
+
+  return {
+    hasExplicitSource: true,
+    paymentSource: src,
+    sourceLabel,
+    currentBalance: effectiveAvailable,
+    effectiveAvailable,
+    expenseAmount: expAmt,
+    remainingBalance,
+    isSufficient,
+    errorMessage:
+      expAmt <= 0
+        ? null
+        : remainingBalance < 0
+        ? `Insufficient ${sourceLabel}. Available: ${formatBdtAmount(effectiveAvailable)}, Required: ${formatBdtAmount(expAmt)}.`
+        : null,
+  };
+}

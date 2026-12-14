@@ -10,18 +10,23 @@ import {
   Trash2,
   FileText,
   ShieldAlert,
+  Wallet,
+  Landmark,
+  HandCoins,
 } from 'lucide-react';
 import {
   FinanceCategory,
   FinanceDocumentPublicVisibility,
   FinanceDocumentType,
   FinanceExpenseRecord,
+  FinanceKpiMetrics,
   FinancePaymentMethod,
   FinancePaymentSource,
 } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
 import {
   FINANCE_DOCUMENT_TYPE_LABELS,
+  computeExpenseDeductionPreview,
   formatBdtAmount,
   validateFinanceDocumentFile,
 } from '../../../utils/centralFinanceRules';
@@ -40,6 +45,7 @@ interface FinanceExpenseEntryModalProps {
   isOpen: boolean;
   onClose: () => void;
   categories: FinanceCategory[];
+  metrics?: FinanceKpiMetrics | null;
   editingExpense?: FinanceExpenseRecord | null;
   language?: Language;
   onSaved: () => void;
@@ -49,6 +55,7 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
   isOpen,
   onClose,
   categories,
+  metrics,
   editingExpense,
   language = 'en',
   onSaved,
@@ -82,9 +89,9 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
   const [vendorName, setVendorName] = useState(editingExpense?.vendor_name || '');
   const [location, setLocation] = useState(editingExpense?.location || '');
 
-  // Step 3: Payment Info
-  const [paymentSource, setPaymentSource] = useState<FinancePaymentSource>(
-    editingExpense?.payment_source || 'BANK'
+  // Deduction Source (Explicit choice required for new expense; pre-filled only when editing)
+  const [paymentSource, setPaymentSource] = useState<FinancePaymentSource | ''>(
+    editingExpense?.payment_source || ''
   );
   const [paymentMethod, setPaymentMethod] = useState<FinancePaymentMethod>(
     editingExpense?.payment_method || 'BANK_TRANSFER'
@@ -118,12 +125,54 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
   const selectedCategory = categories.find((c) => c.id === categoryId);
   const availableSubcategories = (selectedCategory?.subcategories || []).filter((s) => s.status === 'ACTIVE');
 
+  const cashBal = Number(metrics?.availableCashBalance ?? 0);
+  const bankBal = Number(metrics?.availableBankBalance ?? 0);
+  const deductionPreview = computeExpenseDeductionPreview({
+    availableCashBalance: cashBal,
+    availableBankBalance: bankBal,
+    paymentSource,
+    amount: Number(amount) || 0,
+    editingExpense: editingExpense
+      ? {
+          amount: Number(editingExpense.amount) || 0,
+          payment_source: editingExpense.payment_source,
+          status: editingExpense.status,
+        }
+      : null,
+  });
+
+  const handleSelectDeductionSource = (src: FinancePaymentSource) => {
+    setError('');
+    setPaymentSource(src);
+    if (src === 'CASH') setPaymentMethod('CASH');
+    else if (src === 'PERSONAL_ADVANCE') setPaymentMethod('PERSONAL_ADVANCE');
+    else if (paymentMethod === 'CASH' || paymentMethod === 'PERSONAL_ADVANCE') {
+      setPaymentMethod('BANK_TRANSFER');
+    }
+  };
+
+  const validateDeductionConstraint = (): string | null => {
+    if (!paymentSource) {
+      return isBn
+        ? 'অনুগ্রহ করে ব্যয়টি কোন অ্যাকাউন্ট থেকে কাটা হবে তা নির্বাচন করুন (Available Cash বা Available Bank Balance)।'
+        : 'Please select where this expense should be deducted from (Available Cash or Available Bank Balance).';
+    }
+    if (metrics && (paymentSource === 'CASH' || paymentSource === 'BANK') && deductionPreview.remainingBalance < 0) {
+      return isBn
+        ? `নির্বাচিত অ্যাকাউন্টে পর্যাপ্ত ব্যালেন্স নেই। বর্তমান ব্যালেন্স: ${formatBdtAmount(deductionPreview.currentBalance)}, প্রয়োজন: ${formatBdtAmount(deductionPreview.expenseAmount)}।`
+        : deductionPreview.errorMessage || 'Insufficient balance in selected payment source.';
+    }
+    return null;
+  };
+
   const validateStep = (s: number): string | null => {
     if (s === 1) {
       if (!categoryId) return isBn ? 'ক্যাটাগরি নির্বাচন করুন।' : 'Please select a major category.';
       if (!title.trim()) return isBn ? 'ব্যয়ের শিরোনাম লিখুন।' : 'Please enter an expense title.';
       if (!Number(amount) || Number(amount) <= 0) return isBn ? 'সঠিক পরিমাণ (BDT) দিন।' : 'Please enter a valid positive amount.';
       if (!expenseDate || !expenseTime) return isBn ? 'তারিখ ও সময় দিন।' : 'Expense date and time are required.';
+      const srcErr = validateDeductionConstraint();
+      if (srcErr) return srcErr;
       if (!description.trim()) return isBn ? 'বিস্তারিত বিবরণ লিখুন।' : 'Please enter a detailed description.';
     }
     if (s === 2) {
@@ -136,9 +185,13 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
       if (!location.trim()) return isBn ? 'অবস্থান (Location) লিখুন।' : 'Location is required.';
     }
     if (s === 3) {
+      const srcErr = validateDeductionConstraint();
+      if (srcErr) return srcErr;
       if (!paymentDate) return isBn ? 'পেমেন্টের তারিখ দিন।' : 'Payment date is required.';
     }
     if (s === 4) {
+      const srcErr = validateDeductionConstraint();
+      if (srcErr) return srcErr;
       if (receiptMissing && missingReceiptReason.trim().length < 5) {
         return isBn
           ? 'রসিদ না থাকলে ন্যূনতম ৫ অক্ষরের কারণ উল্লেখ করা বাধ্যতামূলক।'
@@ -151,6 +204,185 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
       }
     }
     return null;
+  };
+
+  const renderDeductionSourceSelector = () => {
+    const expNum = Math.max(0, Number(amount) || 0);
+    const cashAfterEditBonus =
+      editingExpense && editingExpense.status === 'APPROVED' && editingExpense.payment_source === 'CASH'
+        ? Number(editingExpense.amount) || 0
+        : 0;
+    const bankAfterEditBonus =
+      editingExpense && editingExpense.status === 'APPROVED' && editingExpense.payment_source === 'BANK'
+        ? Number(editingExpense.amount) || 0
+        : 0;
+    const availCashDisplay = cashBal + cashAfterEditBonus;
+    const availBankDisplay = bankBal + bankAfterEditBonus;
+
+    return (
+      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <label className="text-xs font-black text-slate-900 block">
+            {isBn
+              ? 'ব্যয়টি কোথা থেকে কাটা হবে? (বাধ্যতামূলক) *'
+              : 'Deduct From (Required) — Where should this expense be deducted from? *'}
+          </label>
+          {!paymentSource && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+              Select Source Required
+            </span>
+          )}
+        </div>
+
+        {/* Two Primary Deduction Options */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleSelectDeductionSource('CASH')}
+            className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-start gap-2.5 ${
+              paymentSource === 'CASH'
+                ? 'bg-emerald-900 text-white border-emerald-700 shadow-sm'
+                : 'bg-white text-slate-800 border-slate-200 hover:border-emerald-300'
+            }`}
+          >
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                paymentSource === 'CASH' ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-black">Available Cash (Hand Cash)</div>
+              <div
+                className={`text-[11px] font-mono font-bold mt-0.5 ${
+                  paymentSource === 'CASH' ? 'text-emerald-200' : 'text-emerald-700'
+                }`}
+              >
+                Current: {metrics ? formatBdtAmount(availCashDisplay) : 'Live DB Balance'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectDeductionSource('BANK')}
+            className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-start gap-2.5 ${
+              paymentSource === 'BANK'
+                ? 'bg-slate-900 text-white border-blue-600 shadow-sm'
+                : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
+            }`}
+          >
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                paymentSource === 'BANK' ? 'bg-blue-600 text-white' : 'bg-sky-50 text-blue-700'
+              }`}
+            >
+              <Landmark className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-black">Available Bank Balance</div>
+              <div
+                className={`text-[11px] font-mono font-bold mt-0.5 ${
+                  paymentSource === 'BANK' ? 'text-sky-200' : 'text-blue-700'
+                }`}
+              >
+                Current: {metrics ? formatBdtAmount(availBankDisplay) : 'Live DB Balance'}
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {/* Preserved Secondary Option: Personal Advance */}
+        <button
+          type="button"
+          onClick={() => handleSelectDeductionSource('PERSONAL_ADVANCE')}
+          className={`w-full px-3 py-2 rounded-xl border text-left transition cursor-pointer flex items-center justify-between gap-2 text-[11px] ${
+            paymentSource === 'PERSONAL_ADVANCE'
+              ? 'bg-purple-900 text-white border-purple-700 font-bold'
+              : 'bg-white text-slate-600 border-slate-200 hover:border-purple-300'
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            <HandCoins className="w-3.5 h-3.5 shrink-0" />
+            <span>Personal Advance (Committee Member Paid Personally — Creates Reimbursement Liability)</span>
+          </span>
+          {paymentSource === 'PERSONAL_ADVANCE' && (
+            <span className="text-[10px] font-black uppercase bg-purple-700 px-2 py-0.5 rounded-full">
+              Selected
+            </span>
+          )}
+        </button>
+
+        {/* Dynamic Before -> After Balance Preview */}
+        {paymentSource && metrics && (
+          <div
+            className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+              deductionPreview.remainingBalance < 0 && paymentSource !== 'PERSONAL_ADVANCE'
+                ? 'bg-rose-50 border-rose-300 text-rose-950'
+                : paymentSource === 'PERSONAL_ADVANCE'
+                ? 'bg-purple-50 border-purple-200 text-purple-950'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            {paymentSource === 'PERSONAL_ADVANCE' ? (
+              <div className="flex items-center justify-between flex-wrap gap-2 text-[11px]">
+                <span className="font-bold">Reimbursement Liability Recorded:</span>
+                <span className="font-mono font-black">
+                  +{formatBdtAmount(expNum)} (Cash &amp; Bank balances unchanged until reimbursed)
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                  <div>
+                    <span className="text-slate-500 block">
+                      {paymentSource === 'CASH'
+                        ? 'Current Available Cash Balance:'
+                        : 'Current Available Bank Balance:'}
+                    </span>
+                    <strong className="font-mono font-black text-slate-900">
+                      {formatBdtAmount(deductionPreview.currentBalance)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Expense Amount:</span>
+                    <strong className="font-mono font-black text-rose-700">
+                      -{formatBdtAmount(deductionPreview.expenseAmount)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">
+                      {paymentSource === 'CASH'
+                        ? 'Remaining Cash Balance After Expense:'
+                        : 'Remaining Bank Balance After Expense:'}
+                    </span>
+                    <strong
+                      className={`font-mono font-black ${
+                        deductionPreview.remainingBalance < 0 ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatBdtAmount(deductionPreview.remainingBalance)}
+                    </strong>
+                  </div>
+                </div>
+
+                {deductionPreview.remainingBalance < 0 && (
+                  <div className="pt-1.5 border-t border-rose-200 flex items-start gap-1.5 text-[11px] font-bold text-rose-800">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      Insufficient {paymentSource === 'CASH' ? 'Available Cash Balance' : 'Available Bank Balance'}.
+                      Available: {formatBdtAmount(deductionPreview.currentBalance)}, Required:{' '}
+                      {formatBdtAmount(deductionPreview.expenseAmount)}. Save is blocked until balance is sufficient or you choose another source.
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   const handleNextStep = () => {
@@ -523,6 +755,8 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
                 </div>
               </div>
 
+              {renderDeductionSourceSelector()}
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Detailed Description (EN) *</label>
                 <textarea
@@ -656,39 +890,7 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
           {/* STEP 3: PAYMENT INFORMATION */}
           {step === 3 && (
             <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Funding Source *</label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {(
-                    [
-                      { id: 'BANK', label: 'Bank Account', desc: 'Reduces Bank Balance' },
-                      { id: 'CASH', label: 'Cash in Hand', desc: 'Reduces Cash Balance' },
-                      { id: 'PERSONAL_ADVANCE', label: 'Personal Advance', desc: 'Creates Reimbursement Liability' },
-                    ] as const
-                  ).map((src) => (
-                    <button
-                      key={src.id}
-                      type="button"
-                      onClick={() => {
-                        setPaymentSource(src.id);
-                        if (src.id === 'CASH') setPaymentMethod('CASH');
-                        else if (src.id === 'PERSONAL_ADVANCE') setPaymentMethod('PERSONAL_ADVANCE');
-                        else if (paymentMethod === 'CASH' || paymentMethod === 'PERSONAL_ADVANCE') {
-                          setPaymentMethod('BANK_TRANSFER');
-                        }
-                      }}
-                      className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
-                        paymentSource === src.id
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                          : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="text-xs font-black">{src.label}</div>
-                      <div className="text-[10px] opacity-75 mt-0.5">{src.desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {renderDeductionSourceSelector()}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -955,6 +1157,31 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
                       : 'Saves immediately as Approved so balances update at once. Created By, timestamp, receipt status, and immutable audit history are recorded automatically.'}
                   </p>
                 )}
+
+                {metrics && paymentSource && (
+                  <div className="p-3 rounded-xl bg-slate-900 text-white text-[11px] flex items-center justify-between gap-2 flex-wrap">
+                    <span>
+                      Deduct From: <strong>{deductionPreview.sourceLabel}</strong>
+                    </span>
+                    {paymentSource !== 'PERSONAL_ADVANCE' ? (
+                      <span className="font-mono font-bold">
+                        {formatBdtAmount(deductionPreview.currentBalance)}{' '}
+                        <ArrowRight className="w-3 h-3 inline text-emerald-400" />{' '}
+                        <strong
+                          className={
+                            deductionPreview.remainingBalance < 0 ? 'text-rose-400' : 'text-emerald-300'
+                          }
+                        >
+                          {formatBdtAmount(deductionPreview.remainingBalance)}
+                        </strong>
+                      </span>
+                    ) : (
+                      <span className="font-mono font-bold text-purple-300">
+                        +{formatBdtAmount(deductionPreview.expenseAmount)} Liability
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -996,7 +1223,13 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
           ) : (
             <button
               type="button"
-              disabled={submitting}
+              disabled={
+                submitting ||
+                !paymentSource ||
+                (Boolean(metrics) &&
+                  (paymentSource === 'CASH' || paymentSource === 'BANK') &&
+                  deductionPreview.remainingBalance < 0)
+              }
               onClick={() => void handleSubmit(false)}
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer min-h-[44px]"
             >
