@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Info,
   AlertTriangle,
-  Clock,
   Receipt,
   CheckCircle2,
   PlusCircle,
@@ -70,10 +69,10 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
       tone: 'bg-rose-50 border-rose-200 text-rose-950',
     },
     {
-      key: 'pendingVerification',
-      label: isBn ? '৬. যাচাইয়ের অপেক্ষায়' : '6. Pending Verification',
-      value: formatBdtAmount(m.pendingVerification),
-      formula: `Sum of ${m.pendingApprovalCount} expense(s) in SUBMITTED, PENDING_VERIFICATION, or VERIFIED status`,
+      key: 'missingReceipts',
+      label: isBn ? '৬. রসিদহীন / বাকি রসিদ' : '6. Missing Receipt Expenses',
+      value: formatBdtAmount(m.missingReceiptAmount),
+      formula: `${m.missingReceiptCount} active expense(s) declared missing receipt or awaiting voucher upload`,
       tone: 'bg-orange-50 border-orange-200 text-orange-950',
     },
     {
@@ -342,7 +341,7 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
         </div>
       </div>
 
-      {/* Recent Transactions & Pending Approvals */}
+      {/* Recent Transactions & Receipt Verification Follow-up */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
@@ -366,9 +365,15 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
                 <div key={exp.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900 truncate">{exp.title}</div>
-                    <div className="text-[11px] text-slate-500 font-mono">
-                      {exp.expense_code} • {exp.expense_date} • {exp.status}
+                    <div className="text-[11px] text-slate-500 font-mono truncate">
+                      {exp.expense_code} • {exp.expense_date} • {exp.receipt_missing ? 'Missing Receipt' : 'Receipt Checked'}
                     </div>
+                    {(exp.created_by_name || exp.created_at) && (
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {exp.created_by_name ? `By ${exp.created_by_name}` : ''}
+                        {exp.created_at ? ` • ${new Date(exp.created_at).toLocaleString()}` : ''}
+                      </div>
+                    )}
                   </div>
                   <strong className="font-mono font-black text-slate-900 shrink-0">
                     {formatBdtAmount(exp.amount)}
@@ -382,34 +387,35 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
         <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-amber-600" />
-              <span>Pending Approvals ({snapshot.pendingApprovals.length})</span>
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+              <span>Missing / Unverified Receipts ({snapshot.pendingApprovals.length})</span>
             </h3>
             <button
               type="button"
               onClick={() => onNavigateSection('expenses')}
               className="text-xs font-bold text-amber-700 hover:underline cursor-pointer"
             >
-              Review Queue →
+              Inspect Expenses →
             </button>
           </div>
           {snapshot.pendingApprovals.length === 0 ? (
             <div className="py-6 text-center text-xs text-emerald-700 font-semibold flex items-center justify-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" />
-              <span>All submitted expenses have been reviewed.</span>
+              <span>All active expenses have supporting receipts attached.</span>
             </div>
           ) : (
             <div className="space-y-2">
-              {snapshot.pendingApprovals.slice(0, 5).map((pa) => (
-                <div key={pa.id} className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2 text-xs">
+              {snapshot.pendingApprovals.slice(0, 5).map((mr) => (
+                <div key={mr.id} className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2 text-xs">
                   <div className="min-w-0">
-                    <div className="font-bold text-slate-900 truncate">{pa.title}</div>
-                    <div className="text-[11px] text-amber-900 font-mono">
-                      {pa.expense_code} • {pa.responsible_name} • {pa.status}
+                    <div className="font-bold text-slate-900 truncate">{mr.title}</div>
+                    <div className="text-[11px] text-amber-900 font-mono truncate">
+                      {mr.expense_code} • {mr.responsible_name} •{' '}
+                      {mr.receipt_missing ? 'Missing Receipt' : 'No Receipt File'}
                     </div>
                   </div>
                   <strong className="font-mono font-black text-amber-950 shrink-0">
-                    {formatBdtAmount(pa.amount)}
+                    {formatBdtAmount(mr.amount)}
                   </strong>
                 </div>
               ))}

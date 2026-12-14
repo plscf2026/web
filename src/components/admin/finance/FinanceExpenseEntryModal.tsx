@@ -103,7 +103,7 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
     Boolean(editingExpense?.show_responsible_person)
   );
   const [showVendor, setShowVendor] = useState(editingExpense?.show_vendor !== false);
-  const [saveAsDraft, setSaveAsDraft] = useState(false);
+  const [correctionReason, setCorrectionReason] = useState('');
 
   // Camera & Duplicate warning state
   const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -143,6 +143,11 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
         return isBn
           ? 'রসিদ না থাকলে ন্যূনতম ৫ অক্ষরের কারণ উল্লেখ করা বাধ্যতামূলক।'
           : 'A reason (minimum 5 characters) is mandatory when declaring Missing Receipt.';
+      }
+      if (editingExpense && correctionReason.trim().length < 5) {
+        return isBn
+          ? 'ব্যয় সংশোধনের জন্য ন্যূনতম ৫ অক্ষরের কারণ উল্লেখ করা বাধ্যতামূলক।'
+          : 'A correction reason (minimum 5 characters) is required for the audit trail.';
       }
     }
     return null;
@@ -254,14 +259,16 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
       receiptMissing,
       missingReceiptReason: receiptMissing ? missingReceiptReason.trim() : null,
       alternativeEvidence: receiptMissing ? alternativeEvidence.trim() || null : null,
-      status: saveAsDraft ? 'DRAFT' : 'SUBMITTED',
+      status: 'APPROVED',
       publicVisibility,
       showResponsiblePerson,
       showVendor,
       duplicateWarningAcknowledged: forceConfirmDuplicate || duplicateAcknowledged,
       duplicateReviewNote: duplicateReviewNote.trim() || null,
       duplicateOfExpenseId: duplicateMatches[0]?.id || null,
-      auditReason: editingExpense ? 'Updated expense details' : 'Recorded new individual expense transaction',
+      auditReason: editingExpense
+        ? correctionReason.trim()
+        : 'Recorded new direct-approved expense transaction',
     });
 
     if (!res.success || !res.expense) {
@@ -315,8 +322,8 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
               </h3>
               <p className="text-[11px] text-slate-300">
                 {isBn
-                  ? 'প্রতিটি ব্যয় সর্বদা স্বতন্ত্র লেনদেন হিসেবে সংরক্ষিত হবে।'
-                  : 'Every expense is stored as a separate immutable transaction.'}
+                  ? 'প্রতিটি ব্যয় সরাসরি অনুমোদিত লেনদেন হিসেবে সংরক্ষিত হবে এবং ব্যালেন্স তাৎক্ষণিক আপডেট হবে।'
+                  : 'Saved directly as Approved with immediate balance update & full audit trail.'}
               </p>
             </div>
             <button
@@ -887,10 +894,10 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
                 )}
               </div>
 
-              {/* Public Visibility Settings */}
-              <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-2">
+              {/* Public Visibility & Audit Settings */}
+              <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
                 <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
-                  Public Transparency Settings (Requires Approval First)
+                  {isBn ? 'পাবলিক প্রদর্শন ও অডিট তথ্য' : 'Public Transparency & Audit Info'}
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -921,16 +928,32 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
                     <span>Show Vendor</span>
                   </label>
                 </div>
-                {!editingExpense && (
-                  <label className="flex items-center gap-2 text-xs text-slate-600 pt-2 border-t border-slate-100 cursor-pointer">
+
+                {editingExpense ? (
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                    <label className="text-xs font-bold text-slate-800 block">
+                      {isBn
+                        ? 'সংশোধনের কারণ (অডিট ট্রেইলের জন্য বাধ্যতামূলক) *'
+                        : 'Correction / Edit Reason (Mandatory for Audit Trail) *'}
+                    </label>
                     <input
-                      type="checkbox"
-                      checked={saveAsDraft}
-                      onChange={(e) => setSaveAsDraft(e.target.checked)}
-                      className="h-4 w-4 rounded"
+                      type="text"
+                      value={correctionReason}
+                      onChange={(e) => setCorrectionReason(e.target.value)}
+                      placeholder={
+                        isBn
+                          ? 'উদাহরণ: ক্যাশ মেমো অনুযায়ী সঠিক পরিমাণ সংশোধন (ন্যূনতম ৫ অক্ষর)'
+                          : 'e.g. Corrected amount/vendor per final shop memo (min 5 chars)'
+                      }
+                      className="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/40 text-xs"
                     />
-                    <span>Save as DRAFT (instead of submitting for verification)</span>
-                  </label>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 font-medium">
+                    {isBn
+                      ? 'সংরক্ষণ করার সাথে সাথে ব্যয়টি অনুমোদিত হিসেবে যুক্ত হবে এবং Created By, সময়, রসিদ অবস্থা ও অডিট লগ সংরক্ষিত থাকবে।'
+                      : 'Saves immediately as Approved so balances update at once. Created By, timestamp, receipt status, and immutable audit history are recorded automatically.'}
+                  </p>
                 )}
               </div>
             </div>
@@ -982,10 +1005,8 @@ export const FinanceExpenseEntryModal: React.FC<FinanceExpenseEntryModalProps> =
                 {submitting
                   ? isBn ? 'সংরক্ষণ হচ্ছে...' : 'Saving...'
                   : editingExpense
-                  ? isBn ? 'পরিবর্তন সংরক্ষণ' : 'Save Changes'
-                  : saveAsDraft
-                  ? isBn ? 'খসড়া সংরক্ষণ' : 'Save Draft'
-                  : isBn ? 'লেনদেন জমা দিন' : 'Submit Expense'}
+                  ? isBn ? 'সংশোধন সংরক্ষণ' : 'Save Correction'
+                  : isBn ? 'ব্যয় সংরক্ষণ করুন' : 'Save Expense'}
               </span>
             </button>
           )}

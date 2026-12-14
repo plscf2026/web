@@ -7,7 +7,6 @@ import {
   FileText,
   AlertTriangle,
   X,
-  CheckCircle2,
   XCircle,
   Upload,
   Edit2,
@@ -19,11 +18,9 @@ import {
   FinanceExpenseDocument,
   FinanceExpenseRecord,
   FinanceExpenseSearchFilters,
-  FinanceExpenseStatus,
 } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
 import {
-  ALLOWED_EXPENSE_TRANSITIONS,
   FINANCE_STATUS_LABELS,
   formatBdtAmount,
 } from '../../../utils/centralFinanceRules';
@@ -65,15 +62,14 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Detail inspector & workflow review states
+  // Detail inspector & void/correction states
   const [selectedExpense, setSelectedExpense] = useState<FinanceExpenseRecord | null>(null);
   const [detailDocs, setDetailDocs] = useState<FinanceExpenseDocument[]>([]);
   const [detailHistory, setDetailHistory] = useState<FinanceApprovalHistoryItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [transitionReason, setTransitionReason] = useState('');
-  const [verificationNotes, setVerificationNotes] = useState('');
-  const [transitionBusy, setTransitionBusy] = useState(false);
-  const [transitionError, setTransitionError] = useState('');
+  const [voidReason, setVoidReason] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerDocId, setViewerDocId] = useState<string | undefined>(undefined);
 
@@ -105,9 +101,8 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
 
   const openDetail = async (exp: FinanceExpenseRecord) => {
     setSelectedExpense(exp);
-    setVerificationNotes(exp.verification_notes || '');
-    setTransitionReason('');
-    setTransitionError('');
+    setVoidReason('');
+    setActionError('');
     setLoadingDetail(true);
     const det = await CentralFinanceService.getExpenseDocumentsAndHistory(exp.id);
     setDetailDocs(det.documents);
@@ -115,31 +110,31 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
     setLoadingDetail(false);
   };
 
-  const handleTransition = async (nextStatus: FinanceExpenseStatus) => {
+  const handleVoidExpense = async () => {
     if (!selectedExpense) return;
-    setTransitionError('');
-    if ((nextStatus === 'REJECTED' || nextStatus === 'VOIDED') && transitionReason.trim().length < 5) {
-      setTransitionError('Please enter a verifiable reason (at least 5 characters) before rejecting or voiding.');
+    setActionError('');
+    if (voidReason.trim().length < 5) {
+      setActionError('Please enter a verifiable reason (at least 5 characters) before voiding this expense.');
       return;
     }
 
-    setTransitionBusy(true);
+    setActionBusy(true);
     const res = await CentralFinanceService.transitionExpense(
       selectedExpense.id,
-      nextStatus,
-      transitionReason.trim() || `Transitioned to ${nextStatus}`,
-      verificationNotes.trim() || undefined,
-      selectedExpense.public_visibility
+      'VOIDED',
+      voidReason.trim(),
+      undefined,
+      false
     );
-    setTransitionBusy(false);
+    setActionBusy(false);
 
     if (!res.success) {
-      setTransitionError(res.error || 'Status update failed.');
+      setActionError(res.error || 'Failed to void expense.');
       return;
     }
 
     onDataChanged();
-    const updated = { ...selectedExpense, status: nextStatus };
+    const updated: FinanceExpenseRecord = { ...selectedExpense, status: 'VOIDED', public_visibility: false };
     await openDetail(updated);
     void loadExpenses();
   };
@@ -147,7 +142,7 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
   const handleQuickUploadAdditionalDoc = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedExpense) return;
-    setTransitionBusy(true);
+    setActionBusy(true);
     const res = await CentralFinanceService.uploadAndAttachDocument({
       expenseId: selectedExpense.id,
       expenseCode: selectedExpense.expense_code,
@@ -155,9 +150,9 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
       documentType: (file.type === 'application/pdf' ? 'PDF_DOCUMENT' : 'SHOP_RECEIPT') as FinanceDocumentType,
       publicVisibility: 'ADMIN_ONLY',
     });
-    setTransitionBusy(false);
+    setActionBusy(false);
     if (!res.success) {
-      setTransitionError(res.error || 'Failed to upload document.');
+      setActionError(res.error || 'Failed to upload document.');
     } else {
       await openDetail(selectedExpense);
       void loadExpenses();
@@ -255,9 +250,8 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
               className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
             >
               <option value="ALL">All Statuses</option>
-              {Object.entries(FINANCE_STATUS_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>{v.en}</option>
-              ))}
+              <option value="APPROVED">{FINANCE_STATUS_LABELS.APPROVED.en}</option>
+              <option value="VOIDED">{FINANCE_STATUS_LABELS.VOIDED.en}</option>
             </select>
 
             <select
@@ -363,14 +357,23 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
                         <span className="px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-900 border border-amber-300">
                           Missing Receipt
                         </span>
-                      ) : (
+                      ) : Number(exp.doc_count || 0) > 0 ? (
                         <span className="px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
-                          {exp.doc_count || 0} Doc(s)
+                          {exp.doc_count} Receipt(s)
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                          No Receipt
                         </span>
                       )}
                       <span className="text-slate-600 font-semibold truncate">
                         • {exp.responsible_name}
                       </span>
+                    </div>
+
+                    <div className="text-[10px] text-slate-500">
+                      Recorded by <strong className="text-slate-700">{exp.created_by_name}</strong> •{' '}
+                      {new Date(exp.created_at).toLocaleString()}
                     </div>
 
                     <button
@@ -421,7 +424,9 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-slate-800">{exp.responsible_name}</div>
-                          <div className="text-[10px] font-mono text-slate-500">{exp.vendor_name}</div>
+                          <div className="text-[10px] text-slate-500">
+                            By {exp.created_by_name} • {new Date(exp.created_at).toLocaleDateString()}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 text-[11px] font-semibold text-slate-700">
                           {exp.payment_source}
@@ -432,11 +437,15 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
                         <td className="py-2.5 px-3 text-center">
                           {exp.receipt_missing ? (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                              Missing
+                              Missing Receipt
+                            </span>
+                          ) : Number(exp.doc_count || 0) > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              {exp.doc_count} File(s)
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
-                              {exp.doc_count || 0} File(s)
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                              No Receipt
                             </span>
                           )}
                         </td>
@@ -512,7 +521,7 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
                     className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
-                    <span>Edit</span>
+                    <span>Correct / Edit</span>
                   </button>
                 )}
                 <button
@@ -544,6 +553,26 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
                   <span className="text-[10px] font-bold uppercase text-slate-500 block">Payment Source</span>
                   <strong className="text-slate-800">
                     {selectedExpense.payment_source} ({selectedExpense.payment_method})
+                  </strong>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-500 block">Created By</span>
+                  <strong className="text-slate-800 block truncate">{selectedExpense.created_by_name}</strong>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-500 block">Recorded Timestamp</span>
+                  <strong className="font-mono text-[11px] text-slate-800">
+                    {new Date(selectedExpense.created_at).toLocaleString()}
+                  </strong>
+                </div>
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-500 block">Receipt Status</span>
+                  <strong className="text-slate-800">
+                    {selectedExpense.receipt_missing
+                      ? 'Missing Receipt Declared'
+                      : detailDocs.filter((d) => d.is_current).length > 0
+                      ? `Attached (${detailDocs.filter((d) => d.is_current).length})`
+                      : 'No Receipt Uploaded'}
                   </strong>
                 </div>
               </div>
@@ -626,68 +655,71 @@ export const FinanceExpensesView: React.FC<FinanceExpensesViewProps> = ({
                 )}
               </div>
 
-              {/* Verification & Approval Workflow */}
-              {ALLOWED_EXPENSE_TRANSITIONS[selectedExpense.status].length > 0 && (
+              {/* Correction & Void Controls (No pending approval queue) */}
+              {selectedExpense.status !== 'VOIDED' && (
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                  <h4 className="font-black uppercase tracking-wider text-slate-800">
-                    Verification & Approval Workflow
-                  </h4>
-                  {transitionError && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-black uppercase tracking-wider text-slate-800">
+                        Correction & Void Actions
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Expenses save directly as Approved. Use Correction to amend details or Void to cancel and restore balance.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = selectedExpense;
+                        setSelectedExpense(null);
+                        onEditExpense(target);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer min-h-[40px]"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>Correct / Edit Expense</span>
+                    </button>
+                  </div>
+
+                  {actionError && (
                     <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 font-bold">
-                      {transitionError}
+                      {actionError}
                     </div>
                   )}
-                  <input
-                    type="text"
-                    value={verificationNotes}
-                    onChange={(e) => setVerificationNotes(e.target.value)}
-                    placeholder="Verification notes (optional)..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                  />
-                  <input
-                    type="text"
-                    value={transitionReason}
-                    onChange={(e) => setTransitionReason(e.target.value)}
-                    placeholder="Decision reason (mandatory for Reject / Void)..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    {ALLOWED_EXPENSE_TRANSITIONS[selectedExpense.status].map((nextSt) => {
-                      const isDanger = nextSt === 'REJECTED' || nextSt === 'VOIDED';
-                      const isGood = nextSt === 'APPROVED' || nextSt === 'VERIFIED';
-                      return (
-                        <button
-                          key={nextSt}
-                          type="button"
-                          disabled={transitionBusy}
-                          onClick={() => void handleTransition(nextSt)}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer flex items-center gap-1.5 min-h-[40px] ${
-                            isDanger
-                              ? 'bg-rose-600 hover:bg-rose-700'
-                              : isGood
-                              ? 'bg-emerald-600 hover:bg-emerald-700'
-                              : 'bg-slate-800 hover:bg-slate-900'
-                          }`}
-                        >
-                          {isDanger ? <XCircle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                          <span>Mark {FINANCE_STATUS_LABELS[nextSt].en}</span>
-                        </button>
-                      );
-                    })}
+
+                  <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={voidReason}
+                      onChange={(e) => setVoidReason(e.target.value)}
+                      placeholder="Mandatory reason to void this expense (min 5 chars)..."
+                      className="flex-1 px-3 py-2 rounded-xl border border-rose-200 bg-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void handleVoidExpense()}
+                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5 min-h-[40px] shrink-0"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>{actionBusy ? 'Voiding...' : 'Void Expense'}</span>
+                    </button>
                   </div>
                 </div>
               )}
 
-              {/* Approval History */}
+              {/* Audit & Correction History */}
               <div className="space-y-2">
                 <h4 className="font-black uppercase tracking-wider text-slate-700">
-                  Approval & Audit History ({detailHistory.length})
+                  Audit & Correction History ({detailHistory.length})
                 </h4>
                 <div className="space-y-1.5">
                   {detailHistory.map((h) => (
                     <div key={h.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between gap-2">
                       <div>
-                        <strong>{h.previous_status} → {h.new_status}</strong>
+                        <strong>
+                          {h.decision || 'EVENT'}: {h.previous_status} → {h.new_status}
+                        </strong>
                         {h.reason && <p className="text-slate-600">{h.reason}</p>}
                       </div>
                       <div className="text-right text-[10px] text-slate-500 shrink-0">
