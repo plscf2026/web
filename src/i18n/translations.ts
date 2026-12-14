@@ -175,7 +175,7 @@ export const translations = {
 
     // Donation Page
     donationPageTitle: 'Contribute to Police Lines School & College Reunion Fund',
-    donationPageSubtitle: 'Your generous contribution fosters educational heritage, student scholarships, and campus facilities.',
+    donationPageSubtitle: 'Your generous contribution helps us make Reunion 65 a grand, meaningful, and memorable celebration for everyone.',
     donorName: 'Donor Full Name',
     donorBatch: 'Batch / Affiliation (optional)',
     donationPurpose: 'Donation Purpose',
@@ -437,7 +437,7 @@ export const translations = {
 
     // Donation Page
     donationPageTitle: 'পুলিশ লাইন্স স্কুল অ্যান্ড কলেজ পুনর্মিলনী তহবিলে অনুদান',
-    donationPageSubtitle: 'আপনার আন্তরিক অবদান আমাদের শিক্ষা ঐতিহ্য ও ক্যাম্পাস উন্নয়নে চিরস্মরণীয় হয়ে থাকবে।',
+    donationPageSubtitle: 'আপনার আন্তরিক সহযোগিতা আমাদের পুনর্মিলনী ৬৫-কে আরও সুন্দর, আনন্দময় ও স্মরণীয় করে তুলতে সাহায্য করবে।',
     donorName: 'অনুদানকারীর পূর্ণ নাম',
     donorBatch: 'ব্যাচ / সম্পর্ক (ঐচ্ছিক)',
     donationPurpose: 'অনুদানের খাত',
