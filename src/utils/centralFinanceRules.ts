@@ -329,3 +329,155 @@ export async function validateFinanceDocumentFile(file: File): Promise<{
     fileFormat: formatMap[file.type] || 'FILE',
   };
 }
+
+export interface DressWarehouseInventorySummary {
+  totalStudents: number;
+  distributedCount: number;
+  remainingInventory: number;
+}
+
+/**
+ * Calculates Dress Distribution warehouse inventory directly from registered students:
+ * Total warehouse target equals total registered students, so remaining stock is
+ * totalStudents - unique distributed count.
+ */
+export function calculateDressWarehouseInventory(
+  registrations: Array<{ id: string; studentId?: string | null; isTShirtCollected?: boolean }>,
+  dressDistributions: Array<{ registrationId: string; status: string }>
+): DressWarehouseInventorySummary {
+  const totalStudents = registrations.length;
+  const distributedRegIds = new Set<string>();
+
+  for (const r of registrations) {
+    if (r.isTShirtCollected) {
+      distributedRegIds.add(r.id);
+      continue;
+    }
+    const matched = dressDistributions.some(
+      (d) =>
+        d.status === 'RECEIVED' &&
+        (d.registrationId === r.id || (r.studentId && d.registrationId === r.studentId))
+    );
+    if (matched) {
+      distributedRegIds.add(r.id);
+    }
+  }
+
+  const distributedCount = distributedRegIds.size;
+  const remainingInventory = Math.max(0, totalStudents - distributedCount);
+
+  return {
+    totalStudents,
+    distributedCount,
+    remainingInventory,
+  };
+}
+
+export interface MasterEventLedgerSummary {
+  source: 'CENTRAL_FINANCE' | 'TRANSPARENCY_SUMMARY' | 'NONE';
+  totalCollection: number;
+  registrationCollection: number;
+  donationCollection: number;
+  availableBankBalance: number | null;
+  availableCashBalance: number | null;
+  totalAvailableLiquid: number | null;
+  pendingSettlement: number | null;
+  totalApprovedExpenses: number;
+  netFundReserve: number;
+  allocatedCategoryBudget: number;
+  outstandingReimbursements: number | null;
+}
+
+/**
+ * Derives authoritative Event Budget & Ledger figures for MasterEventOverview
+ * from Central Finance 2027 (Super Admin) or Transparency Summary fallback.
+ */
+export function deriveMasterEventLedgerSummary(params: {
+  centralMetrics?: {
+    totalRegistrationCollection: number;
+    totalDonationCollection: number;
+    availableBankBalance: number;
+    availableCashBalance: number;
+    pendingSettlement: number;
+    totalApprovedExpenses: number;
+    outstandingReimbursements: number;
+  } | null;
+  centralCategories?: Array<{ budgetAllocated?: number; status?: string }>;
+  transparencySummary?: {
+    total_collected: number;
+    total_registration_fees: number;
+    total_donations: number;
+    total_expenses: number;
+    remaining_balance: number;
+    categories?: Array<{ budget_allocated?: number }>;
+  } | null;
+}): MasterEventLedgerSummary {
+  const { centralMetrics, centralCategories, transparencySummary } = params;
+
+  if (centralMetrics) {
+    const registrationCollection = Number(centralMetrics.totalRegistrationCollection) || 0;
+    const donationCollection = Number(centralMetrics.totalDonationCollection) || 0;
+    const totalCollection = registrationCollection + donationCollection;
+    const availableBankBalance = Number(centralMetrics.availableBankBalance) || 0;
+    const availableCashBalance = Number(centralMetrics.availableCashBalance) || 0;
+    const pendingSettlement = Number(centralMetrics.pendingSettlement) || 0;
+    const totalApprovedExpenses = Number(centralMetrics.totalApprovedExpenses) || 0;
+    const allocatedCategoryBudget = (centralCategories || [])
+      .filter((c) => !c.status || c.status === 'ACTIVE')
+      .reduce((sum, c) => sum + (Number(c.budgetAllocated) || 0), 0);
+
+    return {
+      source: 'CENTRAL_FINANCE',
+      totalCollection,
+      registrationCollection,
+      donationCollection,
+      availableBankBalance,
+      availableCashBalance,
+      totalAvailableLiquid: availableBankBalance + availableCashBalance,
+      pendingSettlement,
+      totalApprovedExpenses,
+      netFundReserve: totalCollection - totalApprovedExpenses,
+      allocatedCategoryBudget,
+      outstandingReimbursements: Number(centralMetrics.outstandingReimbursements) || 0,
+    };
+  }
+
+  if (transparencySummary) {
+    const totalCollection = Number(transparencySummary.total_collected) || 0;
+    const totalApprovedExpenses = Number(transparencySummary.total_expenses) || 0;
+    const allocatedCategoryBudget = (transparencySummary.categories || []).reduce(
+      (sum, c) => sum + (Number(c.budget_allocated) || 0),
+      0
+    );
+
+    return {
+      source: 'TRANSPARENCY_SUMMARY',
+      totalCollection,
+      registrationCollection: Number(transparencySummary.total_registration_fees) || 0,
+      donationCollection: Number(transparencySummary.total_donations) || 0,
+      availableBankBalance: null,
+      availableCashBalance: null,
+      totalAvailableLiquid: Number(transparencySummary.remaining_balance) || 0,
+      pendingSettlement: null,
+      totalApprovedExpenses,
+      netFundReserve: Number(transparencySummary.remaining_balance) || 0,
+      allocatedCategoryBudget,
+      outstandingReimbursements: null,
+    };
+  }
+
+  return {
+    source: 'NONE',
+    totalCollection: 0,
+    registrationCollection: 0,
+    donationCollection: 0,
+    availableBankBalance: null,
+    availableCashBalance: null,
+    totalAvailableLiquid: null,
+    pendingSettlement: null,
+    totalApprovedExpenses: 0,
+    netFundReserve: 0,
+    allocatedCategoryBudget: 0,
+    outstandingReimbursements: null,
+  };
+}

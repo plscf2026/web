@@ -1,3 +1,4 @@
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   Users,
   CreditCard,
@@ -13,33 +14,76 @@ import {
   RegistrationRecord,
   Language,
 } from '../../types';
+import { FinanceAdminDashboardSnapshot } from '../../types/centralFinance';
 import { AppStore } from '../../services/store';
 import { EventStore } from '../../services/eventStore';
+import { CentralFinanceService } from '../../services/centralFinanceService';
+import {
+  FinancialService,
+  FinancialTransparencySummary,
+} from '../../services/financialService';
 import {
   aggregateRegistrationAnalytics,
   aggregatePaymentAnalytics,
-  calculateCentralBudgetOverview,
 } from '../../utils/eventRules';
+import {
+  calculateDressWarehouseInventory,
+  deriveMasterEventLedgerSummary,
+  formatBdtAmount,
+} from '../../utils/centralFinanceRules';
 
 interface MasterEventOverviewProps {
   language?: Language;
   registrations?: RegistrationRecord[];
+  isSuperAdmin?: boolean;
   onNavigateTab: (tabId: string) => void;
 }
 
 export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
   language: _language = 'en',
   registrations: passedRegistrations,
+  isSuperAdmin = false,
   onNavigateTab,
 }) => {
   const registrations = passedRegistrations || AppStore.getRegistrations();
   const foodDistributions = EventStore.getFoodDistributions();
   const gateEvents = EventStore.getGateEvents();
   const dressDistributions = EventStore.getDressDistributions();
-  const centralBudget = EventStore.getCentralBudget();
-  const staffAllocations = EventStore.getStaffAllocations();
-  const staffExpenses = EventStore.getStaffExpenses();
-  const financialLedger = EventStore.getFinancialLedger();
+
+  const [centralSnapshot, setCentralSnapshot] =
+    useState<FinanceAdminDashboardSnapshot | null>(null);
+  const [transparencySummary, setTransparencySummary] =
+    useState<FinancialTransparencySummary | null>(null);
+  const [financeLoading, setFinanceLoading] = useState(true);
+
+  const loadFinanceLedger = useCallback(async () => {
+    setFinanceLoading(true);
+    try {
+      if (isSuperAdmin) {
+        const res = await CentralFinanceService.getAdminDashboard();
+        if (res.data) {
+          setCentralSnapshot(res.data);
+          setFinanceLoading(false);
+          return;
+        }
+      }
+      const summary = await FinancialService.getFinancialTransparencySummary();
+      setTransparencySummary(summary);
+    } finally {
+      setFinanceLoading(false);
+    }
+  }, [isSuperAdmin]);
+
+  useEffect(() => {
+    void loadFinanceLedger();
+    if (!isSuperAdmin) return;
+    const unsubscribe = CentralFinanceService.subscribeRealtime(() => {
+      void loadFinanceLedger();
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [isSuperAdmin, loadFinanceLedger]);
 
   // Registration & Payment Analytics in Asia/Dhaka Timezone
   const regAnalytics = aggregateRegistrationAnalytics(registrations);
@@ -64,10 +108,10 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
     EventStore.isStudentCurrentlyInside(id)
   ).length;
 
-  // Dress Metrics
-  const dressTotalReceived = dressDistributions.filter((d) => d.status === 'RECEIVED').length;
-  const targetTshirtInventory = 10000;
-  const remainingDressInventory = Math.max(0, targetTshirtInventory - dressTotalReceived);
+  // Dress Metrics (Remaining Warehouse Inventory = Total Registered Students - Unique Kits Distributed)
+  const dressInventory = calculateDressWarehouseInventory(registrations, dressDistributions);
+  const dressTotalReceived = dressInventory.distributedCount;
+  const remainingDressInventory = dressInventory.remainingInventory;
 
   const sizeBreakdownMap: Record<string, number> = {
     XS: 0,
@@ -84,13 +128,12 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
     }
   });
 
-  // Finance Metrics
-  const budgetOverview = calculateCentralBudgetOverview(
-    centralBudget.totalBudget,
-    staffAllocations,
-    staffExpenses,
-    financialLedger
-  );
+  // Authoritative Event Budget & Ledger from Central Finance 2027 (or public summary fallback)
+  const eventLedger = deriveMasterEventLedgerSummary({
+    centralMetrics: centralSnapshot?.metrics,
+    centralCategories: centralSnapshot?.categories,
+    transparencySummary,
+  });
 
   return (
     <div className="space-y-6">
@@ -372,13 +415,18 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
             <div className="flex justify-between items-baseline">
               <span className="text-xs font-bold text-slate-600">Total Kits Distributed</span>
               <span className="text-2xl font-black text-indigo-700 font-mono">
-                {dressTotalReceived}
+                {dressTotalReceived.toLocaleString()}
               </span>
             </div>
 
             <div className="flex justify-between text-xs text-slate-500">
               <span>Remaining Warehouse Inventory:</span>
-              <strong className="font-mono text-slate-800">{remainingDressInventory.toLocaleString()} pcs</strong>
+              <strong className="font-mono text-slate-800">
+                {remainingDressInventory.toLocaleString()} pcs
+                <span className="text-[10px] text-slate-400 font-normal ml-1">
+                  (/ {dressInventory.totalStudents.toLocaleString()} students)
+                </span>
+              </strong>
             </div>
 
             <div className="pt-1">
@@ -396,7 +444,7 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
           </div>
         </div>
 
-        {/* 6. CENTRAL BUDGET & EXPENSE SECTION */}
+        {/* 6. CENTRAL BUDGET & EXPENSE SECTION (LIVE CENTRAL FINANCE 2027) */}
         <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs space-y-4 hover:border-emerald-300 transition-all">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2.5">
@@ -404,48 +452,85 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
                 <DollarSign className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="font-black text-slate-900 text-sm">Event Budget & Ledger</h3>
-                <span className="text-[10px] text-slate-400">Digital Cash System</span>
-              </div>
-            </div>
-            <button
-              onClick={() => onNavigateTab('centralFinance')}
-              className="text-xs text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <span>Manage</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex justify-between items-baseline">
-              <span className="text-xs font-bold text-slate-600">Central Event Budget</span>
-              <span className="text-2xl font-black text-slate-900 font-mono">
-                BDT {budgetOverview.totalCentralBudget.toLocaleString()}
-              </span>
-            </div>
-
-            <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Total Allocated to Staff:</span>
-                <strong className="font-mono text-slate-900">
-                  BDT {budgetOverview.totalAllocatedToStaff.toLocaleString()}
-                </strong>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Total Expenses Approved:</span>
-                <strong className="font-mono text-emerald-700">
-                  BDT {budgetOverview.totalApprovedExpenses.toLocaleString()}
-                </strong>
-              </div>
-              <div className="flex justify-between text-emerald-800 font-bold pt-1 border-t border-slate-100">
-                <span>Unallocated Reserve Balance:</span>
-                <span className="font-mono">
-                  BDT {budgetOverview.remainingUnallocatedBudget.toLocaleString()}
+                <h3 className="font-black text-slate-900 text-sm">Event Budget &amp; Ledger</h3>
+                <span className="text-[10px] text-slate-400">
+                  {eventLedger.source === 'CENTRAL_FINANCE'
+                    ? `Central Finance 2027 (${centralSnapshot?.metrics.operatingMode || 'HYBRID'})`
+                    : 'Supabase Verified Finance'}
                 </span>
               </div>
             </div>
+            {isSuperAdmin && (
+              <button
+                onClick={() => onNavigateTab('centralFinance')}
+                className="text-xs text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <span>Manage</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
+
+          {financeLoading && eventLedger.source === 'NONE' ? (
+            <div className="py-6 text-center text-xs text-slate-400 font-medium">
+              Syncing live Central Finance ledger...
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex justify-between items-baseline">
+                <span className="text-xs font-bold text-slate-600">Total Event Collection</span>
+                <span className="text-2xl font-black text-slate-900 font-mono">
+                  {formatBdtAmount(eventLedger.totalCollection)}
+                </span>
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                {eventLedger.source === 'CENTRAL_FINANCE' && (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Available Bank + Cash:</span>
+                      <strong className="font-mono text-slate-900">
+                        {formatBdtAmount(eventLedger.totalAvailableLiquid || 0)}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-slate-400 pl-2">
+                      <span>Bank / Hand Cash Split:</span>
+                      <span className="font-mono">
+                        {formatBdtAmount(eventLedger.availableBankBalance || 0)} /{' '}
+                        {formatBdtAmount(eventLedger.availableCashBalance || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-amber-700">
+                      <span>Pending Gateway Settlement:</span>
+                      <strong className="font-mono">
+                        {formatBdtAmount(eventLedger.pendingSettlement || 0)}
+                      </strong>
+                    </div>
+                  </>
+                )}
+                <div className="flex justify-between text-slate-600">
+                  <span>Total Expenses Approved:</span>
+                  <strong className="font-mono text-rose-700">
+                    {formatBdtAmount(eventLedger.totalApprovedExpenses)}
+                  </strong>
+                </div>
+                {eventLedger.allocatedCategoryBudget > 0 && (
+                  <div className="flex justify-between text-slate-500 text-[11px]">
+                    <span>Allocated Category Budget:</span>
+                    <span className="font-mono font-bold">
+                      {formatBdtAmount(eventLedger.allocatedCategoryBudget)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between text-emerald-800 font-bold pt-1.5 border-t border-slate-100">
+                  <span>Net Event Fund Balance:</span>
+                  <span className="font-mono">
+                    {formatBdtAmount(eventLedger.netFundReserve)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

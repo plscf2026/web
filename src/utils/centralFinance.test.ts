@@ -8,6 +8,8 @@ import {
   isWithinAsiaDhakaSchedule,
   resolveFinancialHomepageOrder,
   findPossibleDuplicateExpenses,
+  calculateDressWarehouseInventory,
+  deriveMasterEventLedgerSummary,
 } from './centralFinanceRules';
 import { DEFAULT_HOME_PAGE_SECTIONS, PORTAL_ROLE_CONFIGS } from '../types';
 import { FinanceExpenseRecord } from '../types/centralFinance';
@@ -194,4 +196,68 @@ test('9. Performance sanity: 10,000+ synthetic transactions paginate and search 
 
   assert.equal(pageItems.length, 20);
   assert.ok(elapsedMs < 150, `Expected <150ms, took ${elapsedMs.toFixed(2)}ms`);
+});
+
+test('10. Dress Distribution Remaining Warehouse Inventory equals total students minus unique collected kits', () => {
+  const regs = [
+    { id: 'PLSCF-2027-001', isTShirtCollected: true },
+    { id: 'PLSCF-2027-002', isTShirtCollected: false },
+    { id: 'PLSCF-2027-003', studentId: 'STU-3', isTShirtCollected: false },
+    { id: 'PLSCF-2027-004', isTShirtCollected: false },
+  ];
+  // Even if both isTShirtCollected AND dressDistributions mark #001, it must only count once
+  const distributions = [
+    { registrationId: 'PLSCF-2027-001', status: 'RECEIVED' },
+    { registrationId: 'STU-3', status: 'RECEIVED' },
+    { registrationId: 'PLSCF-2027-004', status: 'RETURNED' },
+  ];
+
+  const inv = calculateDressWarehouseInventory(regs, distributions);
+  assert.equal(inv.totalStudents, 4);
+  assert.equal(inv.distributedCount, 2);
+  assert.equal(inv.remainingInventory, 2);
+
+  // Zero distributed -> remainingInventory equals exact totalStudents
+  const untouched = calculateDressWarehouseInventory(
+    regs.map((r) => ({ id: r.id, isTShirtCollected: false })),
+    []
+  );
+  assert.equal(untouched.remainingInventory, 4);
+});
+
+test('11. Event Budget & Ledger derives live Central Finance 2027 metrics and safe Transparency fallback', () => {
+  const central = deriveMasterEventLedgerSummary({
+    centralMetrics: {
+      totalRegistrationCollection: 213001,
+      totalDonationCollection: 7000,
+      availableBankBalance: 53426.5,
+      availableCashBalance: 3000,
+      pendingSettlement: 166574.5,
+      totalApprovedExpenses: 15000,
+      outstandingReimbursements: 2000,
+    },
+    centralCategories: [
+      { budgetAllocated: 100000, status: 'ACTIVE' },
+      { budgetAllocated: 50000, status: 'ARCHIVED' },
+    ],
+  });
+  assert.equal(central.source, 'CENTRAL_FINANCE');
+  assert.equal(central.totalCollection, 220001);
+  assert.equal(central.totalAvailableLiquid, 56426.5);
+  assert.equal(central.netFundReserve, 205001);
+  assert.equal(central.allocatedCategoryBudget, 100000);
+
+  const fallback = deriveMasterEventLedgerSummary({
+    transparencySummary: {
+      total_collected: 220001,
+      total_registration_fees: 213001,
+      total_donations: 7000,
+      total_expenses: 15000,
+      remaining_balance: 205001,
+    },
+  });
+  assert.equal(fallback.source, 'TRANSPARENCY_SUMMARY');
+  assert.equal(fallback.totalCollection, 220001);
+  assert.equal(fallback.availableBankBalance, null);
+  assert.equal(fallback.netFundReserve, 205001);
 });

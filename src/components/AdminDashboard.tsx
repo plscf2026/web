@@ -2610,6 +2610,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <MasterEventOverview
               language={language}
               registrations={registrations}
+              isSuperAdmin={isSuperAdminAccount}
               onNavigateTab={(tab) => {
                 if (tab === 'dailyRegAnalytics' || tab === 'dailyPayAnalytics') {
                   handleTabChange('dailyAnalytics');
