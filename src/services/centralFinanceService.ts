@@ -640,6 +640,74 @@ export class CentralFinanceService {
     }
   }
 
+  static async updateHandCashCollection(
+    collectionId: string,
+    payload: {
+      collectionType: FinanceHandCashCollectionType;
+      payerName: string;
+      mobileNumber: string;
+      email?: string | null;
+      batchName?: string | null;
+      registrationAmount: number;
+      donationAmount: number;
+      purpose?: string | null;
+      collectionDate: string;
+      notes?: string | null;
+      isAnonymous?: boolean;
+      reason?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    collection?: FinanceHandCashCollection;
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_update_hand_cash', {
+        p_collection_id: collectionId,
+        p_payload: payload,
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          error: formatSupabaseError(error, 'Failed to update hand cash collection.'),
+        };
+      }
+      return {
+        success: true,
+        collection: data.collection as FinanceHandCashCollection,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatSupabaseError(err, 'Failed to update hand cash collection.'),
+      };
+    }
+  }
+
+  static async deleteHandCashCollection(
+    collectionId: string,
+    reason: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_delete_hand_cash', {
+        p_collection_id: collectionId,
+        p_reason: reason.trim() || 'Deleted by Super Admin',
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          error: formatSupabaseError(error, 'Failed to delete hand cash collection.'),
+        };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: formatSupabaseError(err, 'Failed to delete hand cash collection.'),
+      };
+    }
+  }
+
   static async linkDonorToRegistration(
     donationId: string,
     registrationId: string | null,

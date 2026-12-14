@@ -12,6 +12,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import {
+  FinanceHandCashCollection,
   FinanceHandCashCollectionType,
   FinanceHandCashPreview,
   FinanceHandCashSearchRegItem,
@@ -26,6 +27,7 @@ interface FinanceHandCashModalProps {
   onClose: () => void;
   metrics: FinanceKpiMetrics;
   language?: Language;
+  editingCollection?: FinanceHandCashCollection | null;
   onSaved: () => void;
 }
 
@@ -34,9 +36,11 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
   onClose,
   metrics,
   language = 'en',
+  editingCollection = null,
   onSaved,
 }) => {
   const isBn = language === 'bn';
+  const isEditMode = Boolean(editingCollection);
 
   const [collectionType, setCollectionType] =
     useState<FinanceHandCashCollectionType>('CASH_DONATION');
@@ -58,6 +62,53 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
   const [collectionDate, setCollectionDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
+  const [editReason, setEditReason] = useState('Super Admin edit of Hand Cash receipt');
+
+  // Pre-populate form fields when opened in Edit mode
+  useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    setConfirmedResult(null);
+    if (editingCollection) {
+      setCollectionType(editingCollection.collection_type);
+      setPayerName(editingCollection.payer_name || '');
+      setMobileNumber(editingCollection.mobile_number || '');
+      setEmail(editingCollection.email || '');
+      setBatchName(editingCollection.batch_name || '');
+      setRegistrationAmount(
+        editingCollection.registration_amount > 0
+          ? String(editingCollection.registration_amount)
+          : ''
+      );
+      setDonationAmount(
+        editingCollection.donation_amount > 0 ? String(editingCollection.donation_amount) : ''
+      );
+      setPurpose(editingCollection.purpose || 'Reunion Patronage & Welfare Fund');
+      setCollectionDate(
+        editingCollection.collection_date || new Date().toISOString().split('T')[0]
+      );
+      setNotes(editingCollection.notes || '');
+      setIsAnonymous(Boolean(editingCollection.is_anonymous));
+      setEditReason('Super Admin correction of Hand Cash receipt');
+      setSelectedReg(null);
+      setShowDropdown(false);
+    } else {
+      setCollectionType('CASH_DONATION');
+      setPayerName('');
+      setMobileNumber('');
+      setEmail('');
+      setBatchName('');
+      setRegistrationAmount('');
+      setDonationAmount('');
+      setPurpose('Reunion Patronage & Welfare Fund');
+      setCollectionDate(new Date().toISOString().split('T')[0]);
+      setNotes('');
+      setIsAnonymous(false);
+      setSelectedReg(null);
+      setRegSearchQuery('');
+      setShowDropdown(false);
+    }
+  }, [isOpen, editingCollection]);
 
   const [serverPreview, setServerPreview] = useState<FinanceHandCashPreview | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -72,7 +123,7 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
 
   // Debounced unified search across BOTH registrations_2027 and verified donations
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isEditMode) return;
     let active = true;
     const t = setTimeout(async () => {
       setSearchingReg(true);
@@ -98,10 +149,16 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
   const numericDon =
     collectionType === 'CASH_REGISTRATION' ? 0 : Math.max(0, Number(donationAmount) || 0);
   const totalCash = numericReg + numericDon;
+  const deltaCash = isEditMode && editingCollection ? totalCash - editingCollection.total_amount : totalCash;
+  const deltaReg = isEditMode && editingCollection ? numericReg - editingCollection.registration_amount : numericReg;
+  const deltaDon = isEditMode && editingCollection ? numericDon - editingCollection.donation_amount : numericDon;
 
   // Fetch authoritative before/after balance + per-person donor aggregation preview
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isEditMode) {
+      setServerPreview(null);
+      return;
+    }
     let active = true;
     const t = setTimeout(async () => {
       const res = await CentralFinanceService.previewHandCashCollection({
@@ -129,7 +186,7 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
   ]);
 
   const preview = useMemo(() => {
-    if (serverPreview) return serverPreview;
+    if (serverPreview && !isEditMode) return serverPreview;
     return {
       before: {
         availableCashBalance: metrics.availableCashBalance,
@@ -139,10 +196,10 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
         pendingGatewaySettlement: metrics.pendingSettlement,
       },
       after: {
-        availableCashBalance: metrics.availableCashBalance + totalCash,
+        availableCashBalance: metrics.availableCashBalance + deltaCash,
         availableBankBalance: metrics.availableBankBalance,
-        totalRegistrationCollection: metrics.totalRegistrationCollection + numericReg,
-        totalDonationCollection: metrics.totalDonationCollection + numericDon,
+        totalRegistrationCollection: metrics.totalRegistrationCollection + deltaReg,
+        totalDonationCollection: metrics.totalDonationCollection + deltaDon,
         pendingGatewaySettlement: metrics.pendingSettlement,
       },
       registrationPreview:
@@ -178,7 +235,7 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
           (selectedReg?.donation_count || 0) + (numericDon > 0 ? 1 : 0),
       },
     };
-  }, [serverPreview, metrics, totalCash, numericReg, numericDon, selectedReg, collectionType]);
+  }, [serverPreview, isEditMode, metrics, deltaCash, deltaReg, deltaDon, numericReg, numericDon, selectedReg, collectionType]);
 
   if (!isOpen) return null;
 
@@ -324,6 +381,36 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
     }
 
     setSubmitting(true);
+    if (isEditMode && editingCollection) {
+      const updRes = await CentralFinanceService.updateHandCashCollection(editingCollection.id, {
+        collectionType,
+        payerName: payerName.trim(),
+        mobileNumber: mobileNumber.trim(),
+        email: email.trim() || null,
+        batchName: batchName.trim() || null,
+        registrationAmount: numericReg,
+        donationAmount: numericDon,
+        purpose: purpose.trim() || 'Reunion Patronage & Welfare Fund',
+        collectionDate,
+        notes: notes.trim() || null,
+        isAnonymous,
+        reason: editReason.trim() || 'Super Admin correction of Hand Cash receipt',
+      });
+      setSubmitting(false);
+      if (!updRes.success || !updRes.collection) {
+        setError(updRes.error || 'Failed to update Hand Cash collection.');
+        return;
+      }
+      setConfirmedResult({
+        receiptCode: updRes.collection.receipt_code,
+        totalAmount: updRes.collection.total_amount,
+        donationId: updRes.collection.donation_id,
+        markedRegistrationPaid: updRes.collection.marked_registration_paid,
+      });
+      onSaved();
+      return;
+    }
+
     const res = await CentralFinanceService.recordHandCashCollection({
       collectionType,
       payerName: payerName.trim(),
@@ -404,12 +491,20 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-black">
-                {isBn
+                {isEditMode
+                  ? isBn
+                    ? `হ্যান্ড ক্যাশ এডিট (${editingCollection?.receipt_code})`
+                    : `Edit Hand Cash (${editingCollection?.receipt_code})`
+                  : isBn
                   ? 'হ্যান্ড ক্যাশ সংগ্রহ (নগদ জমা নিশ্চিতকরণ)'
                   : 'Hand Cash Collection (Super Admin)'}
               </h3>
               <p className="text-[11px] text-emerald-200">
-                {isBn
+                {isEditMode
+                  ? isBn
+                    ? 'ডাটাবেসে সরাসরি আপডেট ও অডিট লগ সংরক্ষিত হবে'
+                    : 'Updates Supabase ledger, receipt, and audit trail atomically'
+                  : isBn
                   ? '০% গেটওয়ে চার্জ • সরাসরি নগদ ব্যালেন্স ও কালেকশন বাকেটে যুক্ত হবে'
                   : '0% Gateway Charge • Updates Cash Balance & Collection Bucket immediately'}
               </p>
@@ -514,7 +609,29 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                 </div>
               </div>
 
-              {/* 2. Unified Donor & Registration Search */}
+              {/* 2. Unified Donor & Registration Search (Read-only info bar during Edit mode) */}
+              {isEditMode && editingCollection ? (
+                <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-300 text-[11px] flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <span className="font-black text-slate-800 uppercase block">
+                      Editing Receipt {editingCollection.receipt_code}
+                    </span>
+                    <span className="text-slate-600">
+                      {editingCollection.registration_id
+                        ? `Linked Reg: ${editingCollection.registration_id}`
+                        : 'Standalone Donor'}
+                      {editingCollection.donation_id ? ` • Donation Receipt: ${editingCollection.donation_id}` : ''}
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    placeholder="Edit reason for audit log..."
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs min-w-[210px]"
+                  />
+                </div>
+              ) : (
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
@@ -778,6 +895,7 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
 
               {/* 3. Payer / Donor Info + Split Amounts */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1026,7 +1144,13 @@ export const FinanceHandCashModal: React.FC<FinanceHandCashModalProps> = ({
                 {submitting
                   ? isBn
                     ? 'সংরক্ষণ হচ্ছে...'
+                    : isEditMode
+                    ? 'Saving Changes...'
                     : 'Confirming Hand Cash...'
+                  : isEditMode
+                  ? isBn
+                    ? `পরিবর্তন সেভ করুন (${formatBdtAmount(totalCash)})`
+                    : `Save Changes (${formatBdtAmount(totalCash)})`
                   : isBn
                   ? `৳${totalCash.toLocaleString('en-IN')} নগদ গ্রহণ নিশ্চিত করুন`
                   : `Confirm ${formatBdtAmount(totalCash)} Hand Cash Received`}

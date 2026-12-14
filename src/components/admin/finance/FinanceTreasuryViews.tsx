@@ -7,6 +7,8 @@ import {
   FileText,
   Eye,
   Banknote,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import {
   FinanceAdjustment,
@@ -29,6 +31,7 @@ import {
 import { formatBdtAmount } from '../../../utils/centralFinanceRules';
 import { GlobalPagination } from '../../common/GlobalPagination';
 import { FinanceDocumentViewerModal } from './FinanceDocumentViewerModal';
+import { FinanceHandCashModal } from './FinanceHandCashModal';
 import { Language } from '../../../types';
 
 /* ── 1. BANK SETTLEMENTS VIEW (WITH WEEKLY/MONTHLY REPORTS) ── */
@@ -206,6 +209,10 @@ export const FinanceCashManagementView: React.FC<{
   const isBn = language === 'bn';
   const [items, setItems] = useState<FinanceCashTransaction[]>([]);
   const [handCashItems, setHandCashItems] = useState<FinanceHandCashCollection[]>([]);
+  const [editingHandCash, setEditingHandCash] = useState<FinanceHandCashCollection | null>(null);
+  const [deletingHandCash, setDeletingHandCash] = useState<FinanceHandCashCollection | null>(null);
+  const [deleteReason, setDeleteReason] = useState('Deleted by Super Admin');
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const [txType, setTxType] = useState<
     | 'CASH_RECEIVED'
     | 'CASH_TO_BANK'
@@ -266,6 +273,24 @@ export const FinanceCashManagementView: React.FC<{
       setError(res.error || 'Failed to void hand cash collection.');
       return;
     }
+    await load();
+    onChanged();
+  };
+
+  const handleConfirmDeleteHandCash = async () => {
+    if (!deletingHandCash) return;
+    setError('');
+    setDeletingBusy(true);
+    const res = await CentralFinanceService.deleteHandCashCollection(
+      deletingHandCash.id,
+      deleteReason.trim() || 'Deleted by Super Admin'
+    );
+    setDeletingBusy(false);
+    if (!res.success) {
+      setError(res.error || 'Failed to delete hand cash collection.');
+      return;
+    }
+    setDeletingHandCash(null);
     await load();
     onChanged();
   };
@@ -397,17 +422,40 @@ export const FinanceCashManagementView: React.FC<{
                   {' '}• By {hc.created_by_name}
                 </div>
               </div>
-              <div className="flex items-center gap-3">
-                <strong className="font-mono font-black text-slate-900 text-sm">{formatBdtAmount(hc.total_amount)}</strong>
+              <div className="flex items-center gap-2 flex-wrap">
+                <strong className="font-mono font-black text-slate-900 text-sm mr-1">
+                  {formatBdtAmount(hc.total_amount)}
+                </strong>
                 {hc.status === 'VERIFIED' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleVoidHandCash(hc)}
-                    className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
-                  >
-                    Void
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEditingHandCash(hc)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[11px] font-bold text-sky-800 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>{isBn ? 'এডিট' : 'Edit'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleVoidHandCash(hc)}
+                      className="px-2 py-1.5 rounded-lg text-[11px] font-bold text-amber-700 hover:bg-amber-50 cursor-pointer"
+                    >
+                      {isBn ? 'বাতিল' : 'Void'}
+                    </button>
+                  </>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteReason('Deleted by Super Admin');
+                    setDeletingHandCash(hc);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-bold text-rose-700 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>{isBn ? 'ডিলিট' : 'Delete'}</span>
+                </button>
               </div>
             </div>
           ))
@@ -429,6 +477,94 @@ export const FinanceCashManagementView: React.FC<{
           </div>
         ))}
       </div>
+
+      {/* Edit Hand Cash Modal (100% DB-backed via rpc_finance_update_hand_cash) */}
+      <FinanceHandCashModal
+        isOpen={Boolean(editingHandCash)}
+        onClose={() => setEditingHandCash(null)}
+        metrics={snapshot.metrics}
+        language={language}
+        editingCollection={editingHandCash}
+        onSaved={() => {
+          void load();
+          onChanged();
+        }}
+      />
+
+      {/* Delete Hand Cash Confirmation Modal (100% DB-backed via rpc_finance_delete_hand_cash) */}
+      {deletingHandCash && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDeletingHandCash(null)}
+        >
+          <div
+            className="bg-white rounded-3xl w-full max-w-md p-6 border border-slate-200 shadow-2xl space-y-4 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5 text-rose-700">
+              <div className="w-9 h-9 rounded-xl bg-rose-100 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-sm font-black text-slate-900">
+                  {isBn
+                    ? `হ্যান্ড ক্যাশ ডিলিট (${deletingHandCash.receipt_code})`
+                    : `Delete Hand Cash (${deletingHandCash.receipt_code})?`}
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {deletingHandCash.payer_name} • {formatBdtAmount(deletingHandCash.total_amount)}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-600 leading-relaxed bg-rose-50/70 border border-rose-200 rounded-xl p-3">
+              {isBn
+                ? 'এই রসিদটি ডাটাবেস থেকে স্থায়ীভাবে মুছে ফেলা হবে, নগদ ব্যালেন্স ও লিংক করা অনুদান সমন্বয় হবে এবং অডিট লগে রেকর্ড সংরক্ষিত থাকবে।'
+                : 'This permanently deletes the Hand Cash collection, reverses its cash ledger & linked donation receipt in Supabase, and saves a full snapshot in the immutable audit trail.'}
+            </p>
+
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                {isBn ? 'ডিলিটের কারণ *' : 'Delete Reason (Audit Log) *'}
+              </label>
+              <input
+                type="text"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="Reason for deleting..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingBusy}
+                onClick={() => setDeletingHandCash(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold cursor-pointer"
+              >
+                {isBn ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingBusy || deleteReason.trim().length < 3}
+                onClick={() => void handleConfirmDeleteHandCash()}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-black cursor-pointer"
+              >
+                {deletingBusy
+                  ? isBn
+                    ? 'ডিলিট হচ্ছে...'
+                    : 'Deleting...'
+                  : isBn
+                  ? 'ডাটাবেস থেকে ডিলিট করুন'
+                  : 'Delete Permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
