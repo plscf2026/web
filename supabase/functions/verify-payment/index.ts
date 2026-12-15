@@ -97,6 +97,14 @@ function sanitizeGatewayStatusResponse(raw: any): Record<string, unknown> {
     return { status_code: '500', status: 'error', message: 'Invalid gateway status payload.' };
   }
   const srcData = raw.data && typeof raw.data === 'object' ? raw.data : null;
+  const gatewayReason =
+    typeof srcData?.error_message === 'string' && srcData.error_message.trim()
+      ? srcData.error_message.trim()
+      : typeof srcData?.fail_reason === 'string' && srcData.fail_reason.trim()
+      ? srcData.fail_reason.trim()
+      : typeof srcData?.reason === 'string' && srcData.reason.trim()
+      ? srcData.reason.trim()
+      : undefined;
   return {
     status_code: raw.status_code ?? (srcData ? '200' : '500'),
     status: raw.status ?? 'unknown',
@@ -110,6 +118,7 @@ function sanitizeGatewayStatusResponse(raw: any): Record<string, unknown> {
           payment_method: srcData.payment_method ?? null,
           currency: srcData.currency ?? null,
           order_date_time: srcData.order_date_time ?? null,
+          ...(gatewayReason ? { error_message: gatewayReason } : {}),
         }
       : null,
   };
@@ -500,8 +509,14 @@ serve(async (req) => {
 
       try {
         const statusRes  = await fetch(`${PAYSTATION_BASE_URL}/transaction-status`, {
-          method: 'POST', headers: { 'Accept': 'application/json', 'merchantId': PAYSTATION_MERCHANT_ID! },
+          method: 'POST',
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'merchantId': PAYSTATION_MERCHANT_ID!,
+          },
           body: formBody,
+          signal: AbortSignal.timeout(10000),
         });
         return jsonResponse(sanitizeGatewayStatusResponse(await statusRes.json()), 200, corsHeaders);
       } catch (err: any) {
@@ -522,11 +537,150 @@ serve(async (req) => {
           method: 'POST',
           headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'merchantId': PAYSTATION_MERCHANT_ID! },
           body: JSON.stringify({ trxId }),
+          signal: AbortSignal.timeout(10000),
         });
         return jsonResponse(sanitizeGatewayStatusResponse(await statusRes.json()), 200, corsHeaders);
       } catch (err: any) {
         console.error('[verify-payment transaction-status-v2 Error]', err);
         return jsonResponse({ success: false, error: 'GATEWAY_STATUS_UNAVAILABLE' }, 502, corsHeaders);
+      }
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // 3a. ACTION: check-recovery-status (Public Non-PII Recovery Check)
+    //     Authoritatively tells PaymentRecoveryBanner / PaymentModal whether
+    //     an invoice is paid, superseded by a later paid registration for the
+    //     same applicant, or already marked failed/cancelled — without returning PII.
+    // ────────────────────────────────────────────────────────────────────────
+    if (action === 'check-recovery-status') {
+      const invoice = String(body.invoiceNumber || body.invoice_number || '').trim();
+      if (!invoice) {
+        return jsonResponse({ success: false, error: 'INVALID_INVOICE', message: 'invoice_number is required.' }, 400, corsHeaders);
+      }
+
+      const supabaseUrl        = Deno.env.get('SUPABASE_URL');
+      const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      if (!supabaseUrl || !supabaseServiceKey) {
+        return jsonResponse({ success: false, error: 'DB_CONFIG_MISSING' }, 503, corsHeaders);
+      }
+      const sbAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
+      try {
+        const { data: orderRow, error: orderErr } = await sbAdmin
+          .from('pending_orders')
+          .select('invoice_number, order_type, status, gateway_status, payment_failure_reason, promoted_registration_id, gateway_environment, form_data, customer_phone, customer_name')
+          .eq('invoice_number', invoice)
+          .maybeSingle();
+
+        if (orderErr || !orderRow) {
+          return jsonResponse({
+            success: true,
+            found: false,
+            invoice_number: invoice,
+            order_status: 'unknown',
+            gateway_status: 'unknown',
+            is_paid: false,
+            is_superseded_by_later_paid: false,
+          }, 200, corsHeaders);
+        }
+
+        const isPaid = orderRow.status === 'paid' || Boolean(orderRow.promoted_registration_id);
+        let isSuperseded = false;
+
+        if (!isPaid && String(orderRow.order_type || 'registration') === 'registration') {
+          const fd = (orderRow.form_data || {}) as Record<string, unknown>;
+          const cat = String(fd.category || 'former').toLowerCase();
+          const studentId = typeof fd.studentId === 'string' ? fd.studentId.trim().toUpperCase() : '';
+          if (cat === 'current' && studentId) {
+            const { data: existingCurrent } = await sbAdmin
+              .from('registrations_2027')
+              .select('id')
+              .eq('payment_status', 'paid')
+              .ilike('student_id', studentId)
+              .limit(1)
+              .maybeSingle();
+            if (existingCurrent?.id) isSuperseded = true;
+          } else {
+            const rawPhone = String(fd.mobileNumber || orderRow.customer_phone || '').replace(/[^0-9]/g, '');
+            const normPhone = rawPhone.startsWith('880') ? `0${rawPhone.slice(3)}` : rawPhone;
+            const normName = String(fd.fullName || orderRow.customer_name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+            if (normPhone && normName) {
+              const { data: phoneMatches } = await sbAdmin
+                .from('registrations_2027')
+                .select('id, full_name, mobile_number')
+                .eq('payment_status', 'paid')
+                .limit(20);
+              if (Array.isArray(phoneMatches)) {
+                isSuperseded = phoneMatches.some((r: any) => {
+                  const rDigits = String(r.mobile_number || '').replace(/[^0-9]/g, '');
+                  const rPhone = rDigits.startsWith('880') ? `0${rDigits.slice(3)}` : rDigits;
+                  const rName = String(r.full_name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+                  return rPhone === normPhone && rName === normName;
+                });
+              }
+            }
+          }
+        }
+
+        let effectiveGwStatus = String(orderRow.gateway_status || '').toLowerCase().trim() || 'pending';
+        let failureReason = typeof orderRow.payment_failure_reason === 'string' ? orderRow.payment_failure_reason : null;
+
+        // If still unresolved and in matching environment, do one quick read-only gateway status check
+        if (
+          !isPaid &&
+          !isSuperseded &&
+          !['failed', 'cancelled', 'canceled', 'expired', 'initiation_failed'].includes(effectiveGwStatus) &&
+          !isCrossEnvironmentOrder(orderRow.gateway_environment, PAYSTATION_ENV)
+        ) {
+          try {
+            const formBody = new URLSearchParams();
+            formBody.append('invoice_number', invoice);
+            const statusRes = await fetch(`${PAYSTATION_BASE_URL}/transaction-status`, {
+              method: 'POST',
+              headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'merchantId': PAYSTATION_MERCHANT_ID!,
+              },
+              body: formBody,
+              signal: AbortSignal.timeout(6000),
+            });
+            const statusJson = await statusRes.json().catch(() => null);
+            const rawSt = String(statusJson?.data?.trx_status || '').toLowerCase().trim();
+            if (rawSt) {
+              effectiveGwStatus = rawSt === 'canceled' ? 'cancelled' : rawSt;
+              if (['failed', 'cancelled', 'expired'].includes(effectiveGwStatus)) {
+                const rawDetail = String(statusJson?.data?.error_message || statusJson?.data?.fail_reason || '').trim();
+                failureReason = rawDetail || `PayStation reported ${effectiveGwStatus}`;
+                await sbAdmin
+                  .from('pending_orders')
+                  .update({
+                    gateway_status: effectiveGwStatus,
+                    payment_failure_reason: failureReason.slice(0, 400),
+                    last_gateway_check_at: new Date().toISOString(),
+                  })
+                  .eq('invoice_number', invoice)
+                  .neq('status', 'paid');
+              }
+            }
+          } catch {
+            // Non-blocking fallback to DB state
+          }
+        }
+
+        return jsonResponse({
+          success: true,
+          found: true,
+          invoice_number: invoice,
+          order_status: isPaid ? 'paid' : String(orderRow.status || 'pending'),
+          gateway_status: isPaid ? 'successful' : effectiveGwStatus,
+          is_paid: isPaid,
+          is_superseded_by_later_paid: isSuperseded,
+          failure_reason: isPaid ? null : failureReason,
+        }, 200, corsHeaders);
+      } catch (err: any) {
+        console.error('[check-recovery-status Error]', err);
+        return jsonResponse({ success: false, error: 'RECOVERY_STATUS_UNAVAILABLE' }, 502, corsHeaders);
       }
     }
 
@@ -561,7 +715,7 @@ serve(async (req) => {
       try {
         const { data: existingOrder, error: fetchErr } = await sbAdmin
           .from('pending_orders')
-          .select('invoice_number, status, promoted_registration_id')
+          .select('invoice_number, status, gateway_status, payment_failure_reason, promoted_registration_id')
           .eq('invoice_number', invoice)
           .maybeSingle();
 
@@ -579,12 +733,25 @@ serve(async (req) => {
           }, 200, corsHeaders);
         }
 
+        // Never overwrite an already-recorded failure/cancellation back to generic 'processing'
+        const existingGw = String(existingOrder.gateway_status || '').toLowerCase().trim();
+        const terminalUnpaidStatuses = new Set(['failed', 'cancelled', 'expired', 'initiation_failed']);
+        if (normalizedGatewayStatus === 'processing' && terminalUnpaidStatuses.has(existingGw)) {
+          return jsonResponse({
+            success: true,
+            invoice_number: invoice,
+            gateway_status: existingGw,
+            preserved_terminal_status: true,
+          }, 200, corsHeaders);
+        }
+
         const nowIso = new Date().toISOString();
+        const nextFailureReason = failureReason || existingOrder.payment_failure_reason || null;
         const { error: updateErr } = await sbAdmin
           .from('pending_orders')
           .update({
             gateway_status: normalizedGatewayStatus,
-            payment_failure_reason: failureReason || null,
+            payment_failure_reason: nextFailureReason,
             last_gateway_check_at: nowIso,
             updated_at: nowIso,
           })
@@ -757,14 +924,27 @@ serve(async (req) => {
           }
         }
 
+        const rawFailureText = String(
+          rawData?.error_message ||
+          rawData?.fail_reason ||
+          (statusJson?.message && statusJson.message !== 'Transaction found' ? statusJson.message : '') ||
+          `PayStation gateway status: ${effectiveGwStatus}`
+        ).trim();
         const failureNote = ['failed', 'cancelled', 'canceled', 'expired', 'not_found'].includes(effectiveGwStatus)
-          ? (String(statusJson?.message || rawData?.error_message || `PayStation gateway status: ${effectiveGwStatus}`).slice(0, 400))
+          ? rawFailureText.slice(0, 400)
           : (pendingOrder.payment_failure_reason || null);
+
+        const existingGwStatus = String(pendingOrder.gateway_status || '').toLowerCase().trim();
+        const isExistingTerminalUnpaid = ['failed', 'cancelled', 'expired', 'initiation_failed'].includes(existingGwStatus);
+        const shouldPreserveExistingFailure = isExistingTerminalUnpaid && !['failed', 'cancelled', 'canceled', 'expired', 'not_found', 'success', 'successful', 'paid', 'completed'].includes(effectiveGwStatus);
+        const nextGatewayStatus = shouldPreserveExistingFailure
+          ? existingGwStatus
+          : (effectiveGwStatus === 'canceled' ? 'cancelled' : effectiveGwStatus);
 
         await sbAdmin
           .from('pending_orders')
           .update({
-            gateway_status: effectiveGwStatus === 'canceled' ? 'cancelled' : effectiveGwStatus,
+            gateway_status: nextGatewayStatus,
             last_gateway_check_at: nowIso,
             ...(failureNote ? { payment_failure_reason: failureNote } : {}),
             updated_at: nowIso,
@@ -951,7 +1131,7 @@ serve(async (req) => {
       // Pool 1: Newly created pending orders (last 30m) to catch interrupted client redirects promptly
       const { data: recentRows, error: recentErr } = await sbAdmin
         .from('pending_orders')
-        .select('invoice_number, amount, currency, order_type, gateway_environment, fees, created_at')
+        .select('invoice_number, amount, currency, order_type, gateway_environment, gateway_status, payment_failure_reason, fees, created_at')
         .eq('status', 'pending')
         .is('promoted_registration_id', null)
         .gte('created_at', recentWindowIso)
@@ -966,16 +1146,16 @@ serve(async (req) => {
       const recentInvoices = new Set((recentRows || []).map((r: any) => String(r.invoice_number)));
       const remainingSlots = Math.max(1, 15 - recentInvoices.size);
 
-      // Pool 2: Round-robin scan of older pending orders (up to 48h), ordered by updated_at ASC NULLS FIRST
-      // to ensure all pending orders in the system cycle through without starvation.
+      // Pool 2: Round-robin scan of older pending orders (up to 48h), ordered by last_gateway_check_at ASC NULLS FIRST
+      // to ensure all pending orders cycle cleanly without unnecessary updated_at churn.
       const { data: olderRows, error: olderErr } = await sbAdmin
         .from('pending_orders')
-        .select('invoice_number, amount, currency, order_type, gateway_environment, fees, created_at')
+        .select('invoice_number, amount, currency, order_type, gateway_environment, gateway_status, payment_failure_reason, fees, created_at')
         .eq('status', 'pending')
         .is('promoted_registration_id', null)
         .gte('created_at', cutoffIso)
         .lte('created_at', minAgeIso)
-        .order('updated_at', { ascending: true, nullsFirst: true })
+        .order('last_gateway_check_at', { ascending: true, nullsFirst: true })
         .limit(remainingSlots + recentInvoices.size);
 
       if (olderErr) {
@@ -1001,21 +1181,6 @@ serve(async (req) => {
         }
         checked++;
 
-        // Touch updated_at so this order moves to the back of the round-robin queue.
-        // PostgrestFilterBuilder is a thenable without `.catch()`, so wrap await in try/catch.
-        try {
-          const { error: touchErr } = await sbAdmin
-            .from('pending_orders')
-            .update({ updated_at: new Date().toISOString() })
-            .eq('invoice_number', String(row.invoice_number))
-            .eq('status', 'pending');
-          if (touchErr) {
-            console.warn(`[reconcile-pending-orders] Queue rotation notice for ${row.invoice_number}:`, touchErr.message);
-          }
-        } catch (touchEx: any) {
-          console.warn(`[reconcile-pending-orders] Queue rotation warning for ${row.invoice_number}:`, touchEx?.message || touchEx);
-        }
-
         try {
           const formBody = new URLSearchParams();
           formBody.append('invoice_number', String(row.invoice_number));
@@ -1034,21 +1199,43 @@ serve(async (req) => {
           const trxId = String(statusJson?.data?.trx_id || '').trim();
 
           if (!['success', 'successful'].includes(rawSt) || !trxId) {
-            if (rawSt) {
-              try {
-                await sbAdmin
-                  .from('pending_orders')
-                  .update({
-                    gateway_status: rawSt === 'canceled' ? 'cancelled' : rawSt,
-                    last_gateway_check_at: new Date().toISOString(),
-                    ...(rawSt === 'failed' || rawSt === 'cancelled' || rawSt === 'canceled' || rawSt === 'expired'
-                      ? { payment_failure_reason: String(statusJson?.message || `Gateway reported ${rawSt}`).slice(0, 400) }
-                      : {}),
-                  })
-                  .eq('invoice_number', String(row.invoice_number))
-                  .eq('status', 'pending');
-              } catch { /* non-blocking diagnostics update */ }
-            }
+            const nowCheckIso = new Date().toISOString();
+            const existingGwStatus = String(row.gateway_status || '').toLowerCase().trim();
+            const isExistingTerminalUnpaid = ['failed', 'cancelled', 'expired', 'initiation_failed'].includes(existingGwStatus);
+            const isIncomingTerminalUnpaid = ['failed', 'cancelled', 'canceled', 'expired'].includes(rawSt);
+
+            const normalizedSt = rawSt === 'canceled' ? 'cancelled' : rawSt;
+            const nextGwStatus = !rawSt
+              ? (existingGwStatus || null)
+              : isExistingTerminalUnpaid && !isIncomingTerminalUnpaid
+              ? existingGwStatus
+              : normalizedSt;
+
+            const rawDetail = String(statusJson?.data?.error_message || statusJson?.data?.fail_reason || '').trim();
+            const safeMsg =
+              rawDetail ||
+              (statusJson?.message && statusJson.message !== 'Transaction found' ? String(statusJson.message) : '') ||
+              `Gateway reported ${normalizedSt}`;
+
+            try {
+              await sbAdmin
+                .from('pending_orders')
+                .update({
+                  last_gateway_check_at: nowCheckIso,
+                  ...(nextGwStatus ? { gateway_status: nextGwStatus } : {}),
+                  ...(isIncomingTerminalUnpaid
+                    ? {
+                        payment_failure_reason: (
+                          rawDetail ||
+                          row.payment_failure_reason ||
+                          safeMsg
+                        ).slice(0, 400),
+                      }
+                    : {}),
+                })
+                .eq('invoice_number', String(row.invoice_number))
+                .eq('status', 'pending');
+            } catch { /* non-blocking diagnostics update */ }
             continue;
           }
 

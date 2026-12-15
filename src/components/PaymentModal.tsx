@@ -73,6 +73,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [transactionSummary, setTransactionSummary] = useState<PayStationPaymentResult | null>(null);
   const [activeCardTab, setActiveCardTab] = useState<'student' | 'parent'>('student');
   const [pollCount, setPollCount] = useState(0);
+  const [pollingTimedOut, setPollingTimedOut] = useState(false);
 
   // Uniform 2% gateway charge added on top of every payment subtotal
   const configuredParentFee = AppStore.getFeeSettings().parentFee ?? 1500;
@@ -187,11 +188,32 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
   };
 
+  const handleTerminalGatewayFailure = (
+    outcomeStatus: 'failed' | 'cancelled' | 'expired',
+    detailMsg?: string | null
+  ) => {
+    void PendingBookingService.recordPaymentOutcome({
+      invoiceNumber: invoiceRef.current,
+      outcomeStatus,
+      failureReason: detailMsg || `PayStation gateway status: ${outcomeStatus}`,
+    });
+    PayStationService.clearPendingSession();
+    setPollingTimedOut(false);
+    setErrorMessage(
+      detailMsg ||
+        (isBangla
+          ? 'PayStation গেটওয়েতে পেমেন্ট সম্পন্ন হয়নি বা বাতিল হয়েছে। আপনার নিবন্ধন তথ্য সংরক্ষিত রয়েছে।'
+          : `PayStation reported ${outcomeStatus}. Your registration details remain safely saved.`)
+    );
+    setStep('failed');
+  };
+
   // ── Manual or automatic verification ─────────────────────────────────────
 
   const handleManualVerify = async () => {
     if (isFinalizingRef.current || completedTicket) return;
     setStep('verifying');
+    setPollingTimedOut(false);
     setProcessingStep(isBangla ? 'পেমেন্ট স্ট্যাটাস যাচাই করা হচ্ছে...' : 'Verifying payment status...');
     try {
       const verifyRes = await PayStationService.verifyReturnedPayment(
@@ -202,15 +224,58 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setErrorMessage('');
         amountRef.current = verifyRes.result.amount;
         await finalizeRegistration(verifyRes.result);
-      } else {
-        setErrorMessage(
-          verifyRes.error ||
-            (isBangla ? 'পেমেন্ট নিশ্চিত হয়নি।' : 'Payment not yet confirmed.')
-        );
-        setStep('waiting');
+        return;
       }
+
+      const rawErr = String(verifyRes.error || '').toLowerCase().trim();
+      const failedMatch = /^payment status:\s*(failed|cancelled|canceled|expired)\b/.exec(rawErr);
+      const explicitOutcome =
+        verifyRes.gatewayStatus && ['failed', 'cancelled', 'expired'].includes(verifyRes.gatewayStatus)
+          ? (verifyRes.gatewayStatus as 'failed' | 'cancelled' | 'expired')
+          : failedMatch
+          ? (failedMatch[1] === 'canceled' ? 'cancelled' : (failedMatch[1] as 'failed' | 'cancelled' | 'expired'))
+          : null;
+
+      if (explicitOutcome) {
+        handleTerminalGatewayFailure(explicitOutcome, verifyRes.error);
+        return;
+      }
+
+      // Check backend pending_orders / later-paid state so prior failures or cross-device completions surface accurately
+      const recRes = await PayStationService.checkRecoveryStatus(invoiceRef.current);
+      if (recRes.success) {
+        if (recRes.is_superseded_by_later_paid) {
+          PayStationService.clearPendingSession();
+          setErrorMessage(
+            isBangla
+              ? 'এই নিবন্ধনের জন্য ইতিমধ্যেই একটি সফল পেমেন্ট সম্পন্ন হয়েছে। অনুগ্রহ করে টিকিট / আইডি কার্ড খুঁজুন।'
+              : 'A paid registration has already been completed for this applicant. Please check Find Ticket.'
+          );
+          setStep('failed');
+          return;
+        }
+        const recGw = String(recRes.gateway_status || '').toLowerCase().trim();
+        if (['failed', 'cancelled', 'canceled', 'expired', 'initiation_failed'].includes(recGw)) {
+          const mapped =
+            recGw === 'canceled' || recGw === 'cancelled'
+              ? 'cancelled'
+              : recGw === 'expired'
+              ? 'expired'
+              : 'failed';
+          handleTerminalGatewayFailure(mapped, recRes.failure_reason || verifyRes.error);
+          return;
+        }
+      }
+
+      setErrorMessage(
+        verifyRes.error ||
+          (isBangla ? 'পেমেন্ট নিশ্চিত হয়নি।' : 'Payment not yet confirmed.')
+      );
+      setPollCount(0);
+      setStep('waiting');
     } catch (err: any) {
       setErrorMessage(err.message || 'Verification failed.');
+      setPollCount(0);
       setStep('waiting');
     }
   };
@@ -225,7 +290,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // ── Status polling ───────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!isOpen || step !== 'waiting') return;
+    if (!isOpen || step !== 'waiting' || pollingTimedOut) return;
 
     let attempts = 0;
     const interval = setInterval(async () => {
@@ -252,21 +317,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
         const rawErr = String(verifyRes.error || '').toLowerCase().trim();
         const failedMatch = /^payment status:\s*(failed|cancelled|canceled|expired)\b/.exec(rawErr);
-        if (failedMatch) {
-          const outcomeStatus = failedMatch[1] === 'canceled' ? 'cancelled' : (failedMatch[1] as 'failed' | 'cancelled' | 'expired');
-          void PendingBookingService.recordPaymentOutcome({
-            invoiceNumber: invoiceRef.current,
-            outcomeStatus,
-            failureReason: verifyRes.error || `PayStation gateway status: ${outcomeStatus}`,
-          });
-          setErrorMessage(
-            verifyRes.error ||
-              (isBangla
-                ? 'PayStation গেটওয়েতে পেমেন্ট ব্যর্থ বা বাতিল হয়েছে। আপনার নিবন্ধন সংরক্ষিত রয়েছে।'
-                : `PayStation reported ${outcomeStatus}. Your registration details remain safely saved.`)
-          );
+        const outcomeStatus =
+          verifyRes.gatewayStatus && ['failed', 'cancelled', 'expired'].includes(verifyRes.gatewayStatus)
+            ? (verifyRes.gatewayStatus as 'failed' | 'cancelled' | 'expired')
+            : failedMatch
+            ? (failedMatch[1] === 'canceled' ? 'cancelled' : (failedMatch[1] as 'failed' | 'cancelled' | 'expired'))
+            : null;
+        if (outcomeStatus) {
           clearInterval(interval);
-          setStep('failed');
+          handleTerminalGatewayFailure(outcomeStatus, verifyRes.error);
           return;
         }
 
@@ -277,17 +336,29 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
       if (attempts >= MAX_POLL_ATTEMPTS) {
         clearInterval(interval);
+        setPollingTimedOut(true);
+        const recRes = await PayStationService.checkRecoveryStatus(invoiceRef.current).catch(() => null);
+        const recGw = String(recRes?.gateway_status || '').toLowerCase().trim();
+        if (recRes?.success && ['failed', 'cancelled', 'canceled', 'expired', 'initiation_failed'].includes(recGw)) {
+          const mapped =
+            recGw === 'canceled' || recGw === 'cancelled'
+              ? 'cancelled'
+              : recGw === 'expired'
+              ? 'expired'
+              : 'failed';
+          handleTerminalGatewayFailure(mapped, recRes.failure_reason);
+          return;
+        }
         void PendingBookingService.recordPaymentOutcome({
           invoiceNumber: invoiceRef.current,
           outcomeStatus: 'processing',
           failureReason: 'Awaiting delayed PayStation confirmation after polling window.',
         });
-        // Let user manually check
       }
     }, POLL_INTERVAL_MS);
 
     return () => clearInterval(interval);
-  }, [step]);
+  }, [isOpen, step, pollingTimedOut, completedTicket]);
 
   // ── Hosted checkout launch (real gateway) ───────────────────────────────
 
@@ -756,10 +827,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             </div>
 
             {/* Polling indicator */}
-            <div className="flex items-center gap-2 text-xs text-slate-500 justify-center">
-              <Clock className="w-4 h-4 animate-pulse text-amber-500" />
+            <div className="flex items-center gap-2 text-xs text-slate-500 justify-center text-center">
+              <Clock className={`w-4 h-4 ${pollingTimedOut ? 'text-rose-500' : 'animate-pulse text-amber-500'}`} />
               <span>
-                {isBangla
+                {pollingTimedOut
+                  ? isBangla
+                    ? 'গেটওয়ে থেকে এখনো চূড়ান্ত নিশ্চয়তা পাওয়া যায়নি। নিচের বাটনে যাচাই করুন অথবা পুনরায় শুরু করুন।'
+                    : 'Gateway confirmation has not arrived yet. Verify again or start a fresh payment.'
+                  : isBangla
                   ? `স্বয়ংক্রিয়ভাবে যাচাই করা হচ্ছে... (${pollCount}/${MAX_POLL_ATTEMPTS})`
                   : `Auto-checking payment status... (${pollCount}/${MAX_POLL_ATTEMPTS})`}
               </span>

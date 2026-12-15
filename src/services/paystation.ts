@@ -591,6 +591,34 @@ export class PayStationService {
 
   // ── Post-Checkout Verification ─────────────────────────────────────────────
 
+  static async checkRecoveryStatus(invoiceNumber: string): Promise<{
+    success: boolean;
+    found?: boolean;
+    order_status?: string;
+    gateway_status?: string;
+    is_paid?: boolean;
+    is_superseded_by_later_paid?: boolean;
+    failure_reason?: string | null;
+    error?: string;
+  }> {
+    const cleanInvoice = String(invoiceNumber || '').trim();
+    if (!cleanInvoice) return { success: false, error: 'Missing invoice number' };
+    try {
+      const { data, error } = await supabase.functions.invoke('verify-payment', {
+        body: { action: 'check-recovery-status', invoice_number: cleanInvoice },
+      });
+      if (!error && data?.success) {
+        return data;
+      }
+      return {
+        success: false,
+        error: data?.message || data?.error || error?.message || 'Recovery status unavailable.',
+      };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Recovery status check failed.' };
+    }
+  }
+
   /**
    * Called when the user is redirected back from PayStation checkout.
    * Fetches transaction status (v1) to confirm the payment completed.
@@ -600,46 +628,72 @@ export class PayStationService {
     expectedAmount: number
   ): Promise<{
     verified: boolean;
+    gatewayStatus?: 'success' | 'processing' | 'failed' | 'cancelled' | 'expired' | 'unknown';
     result?: PayStationPaymentResult;
     error?: string;
   }> {
     const statusRes = await this.getTransactionStatusV1(invoiceNumber);
 
     if (!statusRes.success || !statusRes.data) {
-      return { verified: false, error: statusRes.error || 'Status check failed' };
+      return {
+        verified: false,
+        gatewayStatus: 'unknown',
+        error: statusRes.error || 'Status check failed',
+      };
     }
 
     const d = statusRes.data;
     const rawStatus = (d.trx_status || '').toLowerCase().trim();
-    // Critical Security Gate: A transaction in 'processing' or without an authoritative trx_id must NEVER be verified as paid
-    if (rawStatus === 'processing' || !d.trx_id || !d.trx_id.trim()) {
+    const normalizedStatus =
+      rawStatus === 'canceled' ? 'cancelled' : rawStatus;
+
+    if (['failed', 'cancelled', 'expired'].includes(normalizedStatus)) {
+      const gwDetail = String((d as any).error_message || '').trim();
       return {
         verified: false,
+        gatewayStatus: normalizedStatus as 'failed' | 'cancelled' | 'expired',
+        error: gwDetail
+          ? `Payment status: ${normalizedStatus} (${gwDetail})`
+          : `Payment status: ${d.trx_status}`,
+      };
+    }
+
+    // Critical Security Gate: A transaction in 'processing' or without an authoritative trx_id must NEVER be verified as paid
+    if (normalizedStatus === 'processing' || !d.trx_id || !d.trx_id.trim()) {
+      return {
+        verified: false,
+        gatewayStatus: 'processing',
         error: `Payment is still processing by gateway (status: ${d.trx_status || 'processing'}). Awaiting final settlement.`,
       };
     }
 
     const isSuccess =
-      rawStatus === 'success' ||
-      rawStatus === 'successful' ||
-      rawStatus === 'completed' ||
-      rawStatus === 'captured' ||
-      rawStatus === 'paid';
+      normalizedStatus === 'success' ||
+      normalizedStatus === 'successful' ||
+      normalizedStatus === 'completed' ||
+      normalizedStatus === 'captured' ||
+      normalizedStatus === 'paid';
 
     if (!isSuccess) {
-      return { verified: false, error: `Payment status: ${d.trx_status}` };
+      return {
+        verified: false,
+        gatewayStatus: 'unknown',
+        error: `Payment status: ${d.trx_status}`,
+      };
     }
 
     const paidAmount = Number(d.payment_amount);
     if (!Number.isFinite(paidAmount) || paidAmount <= 0 || Math.abs(paidAmount - expectedAmount) > 0.01) {
       return {
         verified: false,
+        gatewayStatus: 'unknown',
         error: `Amount mismatch: paid ${paidAmount}, expected ${expectedAmount}`,
       };
     }
 
     return {
       verified: true,
+      gatewayStatus: 'success',
       result: {
         invoiceNumber,
         trxId: d.trx_id,

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   RefreshCw,
@@ -127,58 +127,86 @@ export function PendingPaymentsPanel({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  const onCountsUpdatedRef = useRef(onCountsUpdated);
+  onCountsUpdatedRef.current = onCountsUpdated;
+  const isLoadingRef = useRef(false);
+  const realtimeTimerRef = useRef<number | null>(null);
+
   const loadPendingBookings = useCallback(async () => {
+    if (isLoadingRef.current) return;
+    isLoadingRef.current = true;
     setIsLoading(true);
     setErrorMsg(null);
-    const res = await PendingBookingService.listPendingBookings({
-      statusFilter,
-      environment: envFilter,
-      year: selectedYear,
-      search: debouncedSearch,
-      limit: pageSize,
-      offset: page * pageSize,
-    });
-    setIsLoading(false);
+    try {
+      const res = await PendingBookingService.listPendingBookings({
+        statusFilter,
+        environment: envFilter,
+        year: selectedYear,
+        search: debouncedSearch,
+        limit: pageSize,
+        offset: page * pageSize,
+      });
 
-    if (!res.success) {
-      setErrorMsg(res.error || 'Failed to load pending bookings from Supabase.');
-      return;
+      if (!res.success) {
+        setErrorMsg(res.error || 'Failed to load pending bookings from Supabase.');
+        return;
+      }
+
+      setItems(res.items);
+      setCounts(res.counts);
+      onCountsUpdatedRef.current?.(res.counts);
+    } finally {
+      isLoadingRef.current = false;
+      setIsLoading(false);
     }
-
-    setItems(res.items);
-    setCounts(res.counts);
-    onCountsUpdated?.(res.counts);
-  }, [statusFilter, envFilter, selectedYear, debouncedSearch, page, onCountsUpdated]);
+  }, [statusFilter, envFilter, selectedYear, debouncedSearch, page]);
 
   useEffect(() => {
     void loadPendingBookings();
   }, [loadPendingBookings]);
 
-  // Automatic real-time synchronization & polling when viewing Pending Payments
+  // Debounced real-time synchronization & fallback polling when viewing Pending Payments
   useEffect(() => {
+    let active = true;
+    const scheduleReload = (delayMs = 1500) => {
+      if (!active) return;
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        if (active) void loadPendingBookings();
+      }, delayMs);
+    };
+
     const channel = supabase
       .channel(`pending-panel-sync-${selectedYear}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'pending_orders' },
         () => {
-          void loadPendingBookings();
+          scheduleReload(1500);
         }
       )
       .subscribe();
 
     const intervalId = window.setInterval(() => {
-      void loadPendingBookings();
-    }, 15000);
+      if (active) void loadPendingBookings();
+    }, 60000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void loadPendingBookings();
+        scheduleReload(500);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
+      active = false;
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+        realtimeTimerRef.current = null;
+      }
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
       void supabase.removeChannel(channel);
@@ -821,6 +849,18 @@ export function PendingPaymentsPanel({
                 <td colSpan={7} className="py-12 text-center text-slate-500">
                   <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-amber-600" />
                   <span>Loading pending registrations directly from Supabase...</span>
+                </td>
+              </tr>
+            ) : errorMsg && items.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-12 text-center text-rose-700">
+                  <AlertTriangle className="w-6 h-6 mx-auto mb-2 text-rose-500" />
+                  <div className="font-semibold">
+                    Unable to load pending registrations from Supabase.
+                  </div>
+                  <div className="text-[11px] text-rose-600 mt-1">
+                    Error: {errorMsg}. Please click Refresh Pending above to retry.
+                  </div>
                 </td>
               </tr>
             ) : items.length === 0 ? (

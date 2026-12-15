@@ -328,15 +328,56 @@ export class PendingBookingService {
     }
   }
 
+  static async getActivePendingCountState(year?: number | null): Promise<{
+    success: boolean;
+    count: number;
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_admin_get_pending_badge_count', {
+        p_year: year ?? null,
+      });
+      if (!error && data && data.success !== false && typeof data.active_unpaid_count === 'number') {
+        return { success: true, count: data.active_unpaid_count };
+      }
+
+      const errMsg = String(error?.message || data?.message || data?.error || '');
+      const isMissingRpc =
+        error?.code === 'PGRST202' ||
+        error?.code === '42883' ||
+        errMsg.includes('rpc_admin_get_pending_badge_count');
+
+      // Fallback cleanly to legacy list RPC if lightweight badge RPC is not yet deployed
+      if (isMissingRpc) {
+        const res = await this.listPendingBookings({
+          statusFilter: 'active_unpaid',
+          environment: 'all',
+          year: year ?? null,
+          limit: 1,
+          offset: 0,
+        });
+        return res.success
+          ? { success: true, count: res.counts.active_unpaid_count }
+          : { success: false, count: 0, error: res.error || 'Failed to load pending count.' };
+      }
+
+      return {
+        success: false,
+        count: 0,
+        error: errMsg || 'Failed to load pending count.',
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        count: 0,
+        error: err?.message || 'Unexpected error fetching pending count.',
+      };
+    }
+  }
+
   static async getActivePendingCount(year?: number | null): Promise<number> {
-    const res = await this.listPendingBookings({
-      statusFilter: 'active_unpaid',
-      environment: 'all',
-      year: year ?? null,
-      limit: 1,
-      offset: 0,
-    });
-    return res.success ? res.counts.active_unpaid_count : 0;
+    const res = await this.getActivePendingCountState(year);
+    return res.success ? res.count : 0;
   }
 
   static async checkGatewayStatus(invoiceNumber: string): Promise<GatewayOrderCheckResult> {

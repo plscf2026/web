@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { Fragment, useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   GuardianBookingRecord,
   countConfirmedGuardianBookings,
@@ -495,18 +495,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [tshirtFilter, setTshirtFilter] = useState<'all' | 'given' | 'pending'>('all');
   const [bookingsSubView, setBookingsSubView] = useState<'all' | 'paid' | 'pending_payments'>('all');
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState<number>(0);
+  const [hasLoadedPendingCount, setHasLoadedPendingCount] = useState<boolean>(false);
+  const [pendingCountError, setPendingCountError] = useState<boolean>(false);
+  const isFetchingPendingCountRef = useRef<boolean>(false);
+  const pendingCountTimerRef = useRef<number | null>(null);
+
+  const handlePendingCountsUpdated = useCallback((nextCounts: { active_unpaid_count: number }) => {
+    setPendingPaymentsCount(nextCounts.active_unpaid_count);
+    setHasLoadedPendingCount(true);
+    setPendingCountError(false);
+  }, []);
+
+  const refreshPendingCount = useCallback(async () => {
+    if (!adminSession?.id || isFetchingPendingCountRef.current) return;
+    isFetchingPendingCountRef.current = true;
+    try {
+      const res = await PendingBookingService.getActivePendingCountState(selectedYear);
+      if (res.success) {
+        setPendingPaymentsCount(res.count);
+        setHasLoadedPendingCount(true);
+        setPendingCountError(false);
+      } else {
+        setPendingCountError(true);
+      }
+    } finally {
+      isFetchingPendingCountRef.current = false;
+    }
+  }, [adminSession?.id, selectedYear]);
 
   useEffect(() => {
     if (!adminSession?.id) return;
     let active = true;
 
-    const refreshPendingCount = () => {
-      PendingBookingService.getActivePendingCount(selectedYear).then((cnt) => {
-        if (active) setPendingPaymentsCount(cnt);
-      });
+    const schedulePendingCountRefresh = (delayMs = 1500) => {
+      if (!active) return;
+      if (pendingCountTimerRef.current !== null) {
+        window.clearTimeout(pendingCountTimerRef.current);
+      }
+      pendingCountTimerRef.current = window.setTimeout(() => {
+        pendingCountTimerRef.current = null;
+        if (active) void refreshPendingCount();
+      }, delayMs);
     };
 
-    refreshPendingCount();
+    void refreshPendingCount();
 
     const channel = supabase
       .channel(`admin-pending-sync-${selectedYear}-${adminSession.id}`)
@@ -514,38 +546,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         'postgres_changes',
         { event: '*', schema: 'public', table: 'pending_orders' },
         () => {
-          if (active) refreshPendingCount();
+          schedulePendingCountRefresh(1500);
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'registrations_2027' },
         () => {
+          schedulePendingCountRefresh(1500);
           if (active) {
-            refreshPendingCount();
             void fetchSupabaseRegistrationsForYear(selectedYear, true);
           }
         }
       )
       .subscribe();
 
-    const intervalId = window.setInterval(refreshPendingCount, 15000);
-    const onFocusOrVisible = () => {
+    const intervalId = window.setInterval(() => {
+      if (active) void refreshPendingCount();
+    }, 60000);
+    const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        refreshPendingCount();
+        schedulePendingCountRefresh(500);
       }
     };
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       active = false;
+      if (pendingCountTimerRef.current !== null) {
+        window.clearTimeout(pendingCountTimerRef.current);
+        pendingCountTimerRef.current = null;
+      }
       window.clearInterval(intervalId);
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onVisibility);
       void supabase.removeChannel(channel);
     };
-  }, [adminSession?.id, selectedYear]);
+  }, [adminSession?.id, selectedYear, refreshPendingCount]);
   const [tshirtSizeFilter, setTshirtSizeFilter] = useState<string>('all');
   const [batchFilter, setBatchFilter] = useState<string>('all');
 
@@ -2820,7 +2856,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     onClick={() => {
                       void fetchSupabaseRegistrationsForYear(selectedYear, true);
-                      void PendingBookingService.getActivePendingCount(selectedYear).then(setPendingPaymentsCount);
+                      void refreshPendingCount();
                     }}
                     disabled={isFetchingFromSupabase}
                     className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer transition-colors"
@@ -2891,6 +2927,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setBookingsSubView('pending_payments')}
+                  title={
+                    pendingCountError
+                      ? 'Pending count refresh failed or timed out — click to view details'
+                      : undefined
+                  }
                   className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
                     bookingsSubView === 'pending_payments'
                       ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
@@ -2899,10 +2940,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 >
                   <Clock className="w-3.5 h-3.5" />
                   <span>
-                    {language === 'bn'
+                    {pendingCountError && !hasLoadedPendingCount
+                      ? language === 'bn'
+                        ? 'অপেক্ষমান পেমেন্ট (!)'
+                        : 'Pending Payments (!)'
+                      : language === 'bn'
                       ? `অপেক্ষমান পেমেন্ট (${pendingPaymentsCount})`
                       : `Pending Payments (${pendingPaymentsCount})`}
                   </span>
+                  {pendingCountError && hasLoadedPendingCount && (
+                    <span
+                      className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-300"
+                      title="Count may be stale due to fetch timeout"
+                    >
+                      !
+                    </span>
+                  )}
                 </button>
               </div>
 
@@ -2913,7 +2966,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   isSuperAdmin={isSuperAdmin}
                   adminId={adminSession?.id}
                   adminName={adminSession?.fullName || adminSession?.username}
-                  onCountsUpdated={(nextCounts) => setPendingPaymentsCount(nextCounts.active_unpaid_count)}
+                  onCountsUpdated={handlePendingCountsUpdated}
                   onOrderPromoted={() => {
                     void fetchSupabaseRegistrationsForYear(selectedYear, true);
                   }}

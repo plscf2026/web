@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Clock, X, RefreshCw, ChevronRight } from 'lucide-react';
+import { Clock, AlertTriangle, X, RefreshCw, ChevronRight } from 'lucide-react';
 import { Language } from '../types';
 import { PayStationService } from '../services/paystation';
 import { AppStore } from '../services/store';
@@ -20,14 +20,11 @@ export interface PaymentRecoveryBannerProps {
  *
  * Shown on app startup when:
  *   1. A pending payment session exists in localStorage (< 30 min old), AND
- *   2. No completed paid registration for that invoice_number is in local AppStore yet.
+ *   2. No completed paid registration for that invoice_number is in local AppStore yet, AND
+ *   3. Server-side read-only recovery check confirms it has not already been paid or superseded.
  *
- * Production safety:
- *   - READ-ONLY: does not modify any state, database row, or payment.
- *   - Does not query RLS-protected pending_orders from anon client.
- *   - Only appears if pendingSession has an invoiceNumber AND was < 30 min ago.
- *   - User can dismiss (stores flag in sessionStorage for this tab).
- *   - Never shown if PaymentModal is already open (parent guards this).
+ * Distinguishes genuinely unresolved (`processing`) sessions from failed/cancelled
+ * gateway attempts so failed payments are not mislabeled as still processing.
  */
 export function PaymentRecoveryBanner({
   language,
@@ -38,11 +35,13 @@ export function PaymentRecoveryBanner({
 
   const [bannerInvoice, setBannerInvoice] = useState<string | null>(null);
   const [studentName, setStudentName] = useState<string>('');
+  const [gatewayOutcome, setGatewayOutcome] = useState<'processing' | 'failed' | 'cancelled' | 'expired'>('processing');
   const [isChecking, setIsChecking] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
-  // On mount: check if a recent pending session needs recovery
+  // On mount: check if a recent pending session needs recovery & verify with backend
   useEffect(() => {
+    let cancelled = false;
     try {
       if (sessionStorage.getItem('plscf_recovery_banner_dismissed') === '1') return;
     } catch {
@@ -67,6 +66,34 @@ export function PaymentRecoveryBanner({
 
     setBannerInvoice(invoice);
     setStudentName(session.formData?.fullName || session.donationData?.donorName || '');
+
+    // Authoritative non-PII check so cross-device paid or already-failed checkouts update accurately
+    PayStationService.checkRecoveryStatus(invoice)
+      .then((rec) => {
+        if (cancelled || !rec?.success) return;
+        if (rec.is_paid || rec.is_superseded_by_later_paid) {
+          PayStationService.clearPendingSession();
+          setBannerInvoice(null);
+          return;
+        }
+        const gw = String(rec.gateway_status || '').toLowerCase().trim();
+        if (gw === 'failed' || gw === 'initiation_failed') {
+          setGatewayOutcome('failed');
+        } else if (gw === 'cancelled' || gw === 'canceled') {
+          setGatewayOutcome('cancelled');
+        } else if (gw === 'expired') {
+          setGatewayOutcome('expired');
+        } else {
+          setGatewayOutcome('processing');
+        }
+      })
+      .catch(() => {
+        /* Keep banner visible safely when offline */
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleCheckStatus = () => {
@@ -78,6 +105,9 @@ export function PaymentRecoveryBanner({
 
   const handleDismiss = () => {
     setDismissed(true);
+    if (gatewayOutcome !== 'processing') {
+      PayStationService.clearPendingSession();
+    }
     try {
       sessionStorage.setItem('plscf_recovery_banner_dismissed', '1');
     } catch {
@@ -88,36 +118,78 @@ export function PaymentRecoveryBanner({
 
   if (dismissed || !bannerInvoice) return null;
 
+  const isTerminalFailure = gatewayOutcome !== 'processing';
+
   return (
     <div
       role="alert"
       aria-live="polite"
       className="no-print fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[9000] w-[calc(100%-2rem)] max-w-lg"
     >
-      <div className="bg-amber-50 border border-amber-300 rounded-xl shadow-lg shadow-amber-900/10 px-4 py-3 flex items-start gap-3">
-        <div className="flex-shrink-0 mt-0.5 w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center">
-          <Clock className="w-4 h-4 text-amber-600" aria-hidden />
+      <div
+        className={`${
+          isTerminalFailure
+            ? 'bg-rose-50 border-rose-300 shadow-rose-900/10'
+            : 'bg-amber-50 border-amber-300 shadow-amber-900/10'
+        } border rounded-xl shadow-lg px-4 py-3 flex items-start gap-3`}
+      >
+        <div
+          className={`flex-shrink-0 mt-0.5 w-8 h-8 rounded-full flex items-center justify-center ${
+            isTerminalFailure ? 'bg-rose-100' : 'bg-amber-100'
+          }`}
+        >
+          {isTerminalFailure ? (
+            <AlertTriangle className="w-4 h-4 text-rose-600" aria-hidden />
+          ) : (
+            <Clock className="w-4 h-4 text-amber-600" aria-hidden />
+          )}
         </div>
 
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-amber-900 leading-snug">
-            {isBn ? '⏳ আপনার পেমেন্ট প্রক্রিয়া চলছে' : '⏳ Your payment is being processed'}
+          <p
+            className={`text-sm font-semibold leading-snug ${
+              isTerminalFailure ? 'text-rose-900' : 'text-amber-900'
+            }`}
+          >
+            {isTerminalFailure
+              ? isBn
+                ? '⚠️ পূর্বের পেমেন্ট সম্পন্ন হয়নি'
+                : '⚠️ Previous payment was not completed'
+              : isBn
+              ? '⏳ আপনার পেমেন্ট যাচাইয়ের অপেক্ষায় রয়েছে'
+              : '⏳ Payment verification pending'}
           </p>
           {studentName && (
-            <p className="text-xs text-amber-700 mt-0.5 truncate">
+            <p
+              className={`text-xs mt-0.5 truncate ${
+                isTerminalFailure ? 'text-rose-700' : 'text-amber-700'
+              }`}
+            >
               {isBn ? `নিবন্ধন: ${studentName}` : `Registration: ${studentName}`}
             </p>
           )}
-          <p className="text-xs text-amber-600 mt-1 leading-relaxed">
-            {isBn
-              ? 'পেমেন্ট সম্পন্ন হয়েছে? স্ট্যাটাস যাচাই করুন — আপনার রেজিস্ট্রেশন তৈরি হবে।'
-              : 'Payment completed? Check status to confirm and generate your Registration ID.'}
+          <p
+            className={`text-xs mt-1 leading-relaxed ${
+              isTerminalFailure ? 'text-rose-700' : 'text-amber-600'
+            }`}
+          >
+            {isTerminalFailure
+              ? isBn
+                ? 'গেটওয়েতে পেমেন্ট ব্যর্থ বা বাতিল হয়েছে। আপনার তথ্য সংরক্ষিত আছে — আবার চেষ্টা করুন।'
+                : 'The gateway attempt failed or was cancelled. Your registration details are saved — click below to check or retry.'
+              : isBn
+              ? 'পেমেন্ট সম্পন্ন হলে স্ট্যাটাস যাচাই করুন — আপনার রেজিস্ট্রেশন নিশ্চিত হবে।'
+              : 'If you completed payment, check status to confirm and generate your Registration ID.'}
           </p>
           <button
             type="button"
             onClick={handleCheckStatus}
             disabled={isChecking}
-            className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-amber-700 bg-amber-100 hover:bg-amber-200 disabled:opacity-60 px-3 py-1.5 rounded-lg transition-colors"
+            className={`mt-2 inline-flex items-center gap-1 text-xs font-semibold disabled:opacity-60 px-3 py-1.5 rounded-lg transition-colors ${
+              isTerminalFailure
+                ? 'text-rose-800 bg-rose-100 hover:bg-rose-200'
+                : 'text-amber-700 bg-amber-100 hover:bg-amber-200'
+            }`}
           >
             {isChecking ? (
               <>
@@ -126,7 +198,13 @@ export function PaymentRecoveryBanner({
               </>
             ) : (
               <>
-                {isBn ? 'স্ট্যাটাস যাচাই করুন' : 'Check Payment Status'}
+                {isTerminalFailure
+                  ? isBn
+                    ? 'বিস্তারিত দেখুন / আবার চেষ্টা করুন'
+                    : 'Review & Try Again'
+                  : isBn
+                  ? 'স্ট্যাটাস যাচাই করুন'
+                  : 'Check Payment Status'}
                 <ChevronRight className="w-3 h-3" />
               </>
             )}
@@ -137,7 +215,11 @@ export function PaymentRecoveryBanner({
           type="button"
           onClick={handleDismiss}
           aria-label={isBn ? 'বন্ধ করুন' : 'Dismiss'}
-          className="flex-shrink-0 p-1 rounded-full hover:bg-amber-100 text-amber-500 hover:text-amber-700 transition-colors"
+          className={`flex-shrink-0 p-1 rounded-full transition-colors ${
+            isTerminalFailure
+              ? 'hover:bg-rose-100 text-rose-500 hover:text-rose-700'
+              : 'hover:bg-amber-100 text-amber-500 hover:text-amber-700'
+          }`}
         >
           <X className="w-4 h-4" />
         </button>
