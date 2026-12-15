@@ -3,6 +3,10 @@ import { Clock, AlertTriangle, X, RefreshCw, ChevronRight } from 'lucide-react';
 import { Language } from '../types';
 import { PayStationService } from '../services/paystation';
 import { AppStore } from '../services/store';
+import {
+  detectAppleWebKitEnvironment,
+  getAppleCheckoutNoticeCopy,
+} from '../utils/appleBrowserNotice';
 
 /** Maximum age (ms) of a pending session that is still worth recovering */
 const MAX_RECOVERY_AGE_MS = 30 * 60 * 1000; // 30 minutes
@@ -119,6 +123,9 @@ export function PaymentRecoveryBanner({
   if (dismissed || !bannerInvoice) return null;
 
   const isTerminalFailure = gatewayOutcome !== 'processing';
+  const appleTipCopy = isTerminalFailure
+    ? getAppleCheckoutNoticeCopy(detectAppleWebKitEnvironment(), language, 'failure')
+    : null;
 
   return (
     <div
@@ -181,6 +188,11 @@ export function PaymentRecoveryBanner({
               ? 'পেমেন্ট সম্পন্ন হলে স্ট্যাটাস যাচাই করুন — আপনার রেজিস্ট্রেশন নিশ্চিত হবে।'
               : 'If you completed payment, check status to confirm and generate your Registration ID.'}
           </p>
+          {appleTipCopy && (
+            <p className="text-[11px] text-rose-800 bg-rose-100/70 border border-rose-200 rounded-lg px-2.5 py-1.5 mt-1.5 leading-relaxed">
+              <span className="font-bold">{appleTipCopy.title}:</span> {appleTipCopy.body}
+            </p>
+          )}
           <button
             type="button"
             onClick={handleCheckStatus}

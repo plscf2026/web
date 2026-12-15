@@ -33,6 +33,7 @@ import {
   calculateGatewayCharge,
 } from '../utils/rules';
 import { sanitizeInput } from '../utils/security';
+import { AppleCheckoutNotice } from './AppleCheckoutNotice';
 import {
   DonationCommunityState,
   mergeCommunityDonationsState,
@@ -1092,11 +1093,16 @@ export const DonationPage: React.FC<DonationPageProps> = ({
 
               {/* Error Message */}
               {errorMessage && (
-                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 animate-in fade-in">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <span>{errorMessage}</span>
+                <div className="space-y-2.5">
+                  <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 animate-in fade-in">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{errorMessage}</span>
+                  </div>
+                  <AppleCheckoutNotice language={language} variant="failure" />
                 </div>
               )}
+
+              {!errorMessage && <AppleCheckoutNotice language={language} variant="tip" />}
 
               {/* Submit Button */}
               {!isDonationOpen(feeSettings) ? (

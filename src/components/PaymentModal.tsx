@@ -20,6 +20,7 @@ import { IdCardStore } from '../services/idCardStore';
 import { AppStore } from '../services/store';
 import { StudentPhotoStorageService, isBase64DataUrl, extractStoragePathFromPublicUrl } from '../services/studentPhotoStorageService';
 import { PendingBookingService } from '../services/pendingBookingService';
+import { AppleCheckoutNotice } from './AppleCheckoutNotice';
 
 export interface PaymentModalProps {
   isOpen: boolean;
@@ -847,6 +848,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </div>
             )}
 
+            <AppleCheckoutNotice language={language} variant="tip" />
+
             {/* Actions */}
             <div className="space-y-2">
               <button
@@ -888,6 +891,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </h2>
               <p className="text-xs text-rose-700 max-w-xs mx-auto leading-relaxed">{errorMessage}</p>
             </div>
+
+            <AppleCheckoutNotice language={language} variant="failure" />
 
             <div className="space-y-2.5 pt-1">
               <button
