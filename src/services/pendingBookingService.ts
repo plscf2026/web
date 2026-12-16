@@ -584,7 +584,14 @@ export class PendingBookingService {
     gatewayCheckedAt: string;
     adminId?: string;
     adminName?: string;
-  }): Promise<{ success: boolean; error?: string }> {
+  }): Promise<{
+    success: boolean;
+    idempotent?: boolean;
+    alreadyDeleted?: boolean;
+    deletedCount?: number;
+    message?: string;
+    error?: string;
+  }> {
     try {
       const { data, error } = await supabase.rpc('rpc_admin_soft_delete_pending_order', {
         p_invoice_number: params.invoiceNumber,
@@ -604,7 +611,13 @@ export class PendingBookingService {
         return { success: false, error: data?.message || data?.error || 'Soft delete was rejected by payment safety rules.' };
       }
 
-      return { success: true };
+      return {
+        success: true,
+        idempotent: Boolean(data.idempotent),
+        alreadyDeleted: Boolean(data.already_deleted),
+        deletedCount: typeof data.deleted_count === 'number' ? data.deleted_count : 1,
+        message: typeof data.message === 'string' ? data.message : undefined,
+      };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed soft-deleting pending booking.' };
     }
@@ -615,7 +628,13 @@ export class PendingBookingService {
     reason?: string;
     adminId?: string;
     adminName?: string;
-  }): Promise<{ success: boolean; error?: string }> {
+  }): Promise<{
+    success: boolean;
+    idempotent?: boolean;
+    restoredCount?: number;
+    message?: string;
+    error?: string;
+  }> {
     try {
       const { data, error } = await supabase.rpc('rpc_admin_restore_pending_order', {
         p_invoice_number: params.invoiceNumber,
@@ -632,7 +651,12 @@ export class PendingBookingService {
         return { success: false, error: data?.message || data?.error || 'Failed restoring pending booking.' };
       }
 
-      return { success: true };
+      return {
+        success: true,
+        idempotent: Boolean(data.idempotent),
+        restoredCount: typeof data.restored_count === 'number' ? data.restored_count : 1,
+        message: typeof data.message === 'string' ? data.message : undefined,
+      };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Unexpected restore error.' };
     }

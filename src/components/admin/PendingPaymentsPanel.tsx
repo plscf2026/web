@@ -100,6 +100,8 @@ export function PendingPaymentsPanel({
   const [isCheckingBeforeDelete, setIsCheckingBeforeDelete] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const isDeletingRef = useRef(false);
+  const isRestoringRef = useRef(false);
 
   // Restore state
   const [restoringInvoice, setRestoringInvoice] = useState<string | null>(null);
@@ -415,7 +417,7 @@ export function PendingPaymentsPanel({
   };
 
   const handleConfirmSoftDelete = async () => {
-    if (!deleteOrder || !deleteGatewayCheck || !isSuperAdmin) return;
+    if (!deleteOrder || !deleteGatewayCheck || !isSuperAdmin || isDeletingRef.current) return;
     const assessment = evaluatePendingDeletionSafety(deleteOrder, deleteGatewayCheck);
     if (!assessment.allowed) {
       setDeleteError(assessment.message);
@@ -426,58 +428,79 @@ export function PendingPaymentsPanel({
       return;
     }
 
+    isDeletingRef.current = true;
     setIsConfirmingDelete(true);
     setDeleteError(null);
-    const res = await PendingBookingService.softDeletePendingBooking({
-      invoiceNumber: deleteOrder.invoice_number,
-      reason: deleteReason.trim(),
-      gatewayStatus: deleteGatewayCheck.gateway_status || 'unknown',
-      gatewayTrxId: deleteGatewayCheck.trx_id || '',
-      gatewayCheckedAt: deleteGatewayCheck.checked_at || new Date().toISOString(),
-      adminId,
-      adminName,
-    });
-    setIsConfirmingDelete(false);
+    try {
+      const res = await PendingBookingService.softDeletePendingBooking({
+        invoiceNumber: deleteOrder.invoice_number,
+        reason: deleteReason.trim(),
+        gatewayStatus: deleteGatewayCheck.gateway_status || 'unknown',
+        gatewayTrxId: deleteGatewayCheck.trx_id || '',
+        gatewayCheckedAt: deleteGatewayCheck.checked_at || new Date().toISOString(),
+        adminId,
+        adminName,
+      });
 
-    if (!res.success) {
-      setDeleteError(res.error || 'Soft delete blocked by backend safety guard.');
-      return;
+      if (!res.success) {
+        setDeleteError(res.error || 'Soft delete blocked by backend safety guard.');
+        return;
+      }
+
+      const memberLabel = deleteOrder.form_data?.fullName || deleteOrder.customer_name || 'Member';
+      const deletedAttempts = res.deletedCount ?? 1;
+      setBannerMsg({
+        type: 'info',
+        text: res.idempotent
+          ? `${memberLabel} is already in Deleted / Trash (no duplicate entry created).`
+          : deletedAttempts > 1
+          ? `Moved ${memberLabel} (${deletedAttempts} unpaid attempts, primary ${deleteOrder.invoice_number}) to Deleted / Trash as 1 grouped entry with full audit log.`
+          : `Pending booking ${deleteOrder.invoice_number} (${memberLabel}) moved to Deleted / Trash with full audit log.`,
+      });
+      setDeleteOrder(null);
+      if (viewOrder?.invoice_number === deleteOrder.invoice_number) setViewOrder(null);
+      await loadPendingBookings();
+    } finally {
+      isDeletingRef.current = false;
+      setIsConfirmingDelete(false);
     }
-
-    setBannerMsg({
-      type: 'info',
-      text: `Pending booking ${deleteOrder.invoice_number} (${deleteOrder.customer_name || 'Member'}) moved to Deleted / Trash with full audit log.`,
-    });
-    setDeleteOrder(null);
-    if (viewOrder?.invoice_number === deleteOrder.invoice_number) setViewOrder(null);
-    await loadPendingBookings();
   };
 
   const handleRestoreOrder = async (order: PendingBookingRecord) => {
-    if (!isSuperAdmin) return;
+    if (!isSuperAdmin || isRestoringRef.current) return;
+    isRestoringRef.current = true;
     setRestoringInvoice(order.invoice_number);
     setBannerMsg(null);
-    const res = await PendingBookingService.restorePendingBooking({
-      invoiceNumber: order.invoice_number,
-      reason: 'Restored by Super Admin from Pending Payments Trash',
-      adminId,
-      adminName,
-    });
-    setRestoringInvoice(null);
-
-    if (!res.success) {
-      setBannerMsg({
-        type: 'error',
-        text: res.error || `Failed to restore ${order.invoice_number}`,
+    try {
+      const res = await PendingBookingService.restorePendingBooking({
+        invoiceNumber: order.invoice_number,
+        reason: 'Restored by Super Admin from Pending Payments Trash',
+        adminId,
+        adminName,
       });
-      return;
-    }
 
-    setBannerMsg({
-      type: 'success',
-      text: `Restored ${order.invoice_number} back into Active Pending Payments.`,
-    });
-    await loadPendingBookings();
+      if (!res.success) {
+        setBannerMsg({
+          type: 'error',
+          text: res.error || `Failed to restore ${order.invoice_number}`,
+        });
+        return;
+      }
+
+      const restoredAttempts = res.restoredCount ?? 1;
+      setBannerMsg({
+        type: 'success',
+        text: res.idempotent
+          ? `${order.invoice_number} is already restored to Active Pending Payments.`
+          : restoredAttempts > 1
+          ? `Restored ${order.form_data?.fullName || order.customer_name || order.invoice_number} (${restoredAttempts} attempts) back into Active Pending Payments.`
+          : `Restored ${order.invoice_number} back into Active Pending Payments.`,
+      });
+      await loadPendingBookings();
+    } finally {
+      isRestoringRef.current = false;
+      setRestoringInvoice(null);
+    }
   };
 
   const openPayModal = (order: PendingBookingRecord) => {
@@ -1715,6 +1738,11 @@ export function PendingPaymentsPanel({
                   <p>
                     No completed payment or transaction ID was found on PayStation. Record will be moved safely to <strong>Deleted / Trash</strong> (recoverable via Restore, with full audit log preserved).
                   </p>
+                  {deleteOrder.attempt_count && deleteOrder.attempt_count > 1 && (
+                    <p className="font-semibold text-emerald-950 pt-1">
+                      Note: This member has {deleteOrder.attempt_count} unpaid payment attempts — all {deleteOrder.attempt_count} unpaid attempts will be moved together into 1 grouped Trash entry so older retries do not remain in Pending Payments.
+                    </p>
+                  )}
                 </div>
               )}
 
