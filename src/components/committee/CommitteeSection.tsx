@@ -7,10 +7,23 @@ import {
   MoveHorizontal,
   Shield,
   GraduationCap,
+  ArrowRight,
+  FolderTree,
 } from 'lucide-react';
-import { CommitteeMember, CommitteeSettings, Language } from '../../types';
-import { CommitteeService } from '../../services/committeeService';
+import {
+  CommitteeMember,
+  CommitteeSettings,
+  Language,
+  OrganizingCommittee,
+  OrganizingSubCommittee,
+} from '../../types';
+import {
+  CommitteeService,
+  DEFAULT_PARENT_COMMITTEE_ID,
+} from '../../services/committeeService';
 import { translations } from '../../i18n/translations';
+import { CommitteeMemberAvatar } from './CommitteeMemberAvatar';
+import { CommitteeStructureModal } from './CommitteeStructureModal';
 
 interface CommitteeSectionProps {
   language: Language;
@@ -24,19 +37,27 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
   isSuperAdmin,
 }) => {
   const t = translations[language];
+  const [committees, setCommittees] = useState<OrganizingCommittee[]>(() =>
+    CommitteeService.getCommittees()
+  );
+  const [subCommittees, setSubCommittees] = useState<OrganizingSubCommittee[]>(() =>
+    CommitteeService.getSubCommittees()
+  );
   const [members, setMembers] = useState<CommitteeMember[]>(() => CommitteeService.getMembers());
   const [settings, setSettings] = useState<CommitteeSettings>(() => CommitteeService.getSettings());
+  const [selectedCommitteeModal, setSelectedCommitteeModal] = useState<OrganizingCommittee | null>(
+    null
+  );
+  const [isLoadingModal, setIsLoadingModal] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Sync with service on mount and on realtime updates
   useEffect(() => {
-    CommitteeService.loadMembers().then((loaded) => {
-      setMembers(loaded);
-    });
-    CommitteeService.fetchSettingsFromSupabase().then((res) => {
-      if (res.success && res.data) {
-        setSettings(res.data);
-      }
+    CommitteeService.loadPublicDirectory().then((dir) => {
+      if (dir.committees.length > 0) setCommittees(dir.committees);
+      setSubCommittees(dir.subCommittees);
+      if (dir.members.length > 0) setMembers(dir.members);
+      if (dir.settings) setSettings(dir.settings);
     });
 
     const handleUpdate = (e: any) => {
@@ -47,6 +68,22 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
       }
     };
 
+    const handleCommitteesUpdate = (e: any) => {
+      if (e.detail && Array.isArray(e.detail)) {
+        setCommittees(e.detail);
+      } else {
+        setCommittees(CommitteeService.getCommittees());
+      }
+    };
+
+    const handleSubCommitteesUpdate = (e: any) => {
+      if (e.detail && Array.isArray(e.detail)) {
+        setSubCommittees(e.detail);
+      } else {
+        setSubCommittees(CommitteeService.getSubCommittees());
+      }
+    };
+
     const handleSettingsUpdate = (e: any) => {
       if (e.detail) {
         setSettings(e.detail);
@@ -54,23 +91,79 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
     };
 
     window.addEventListener('plscf_committee_updated', handleUpdate);
+    window.addEventListener('plscf_committee_groups_updated', handleCommitteesUpdate);
+    window.addEventListener('plscf_committee_subgroups_updated', handleSubCommitteesUpdate);
     window.addEventListener('plscf_committee_settings_updated', handleSettingsUpdate);
 
     return () => {
       window.removeEventListener('plscf_committee_updated', handleUpdate);
+      window.removeEventListener('plscf_committee_groups_updated', handleCommitteesUpdate);
+      window.removeEventListener('plscf_committee_subgroups_updated', handleSubCommitteesUpdate);
       window.removeEventListener('plscf_committee_settings_updated', handleSettingsUpdate);
     };
   }, []);
 
-  // Filter to active members
-  const activeMembers = useMemo(() => {
-    return members.filter((m) => m.isActive !== false);
+  const visibleCommittees = useMemo(() => {
+    return committees
+      .filter((c) => c.isActive !== false && c.isVisible !== false)
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+  }, [committees]);
+
+  const visibleSubCommittees = useMemo(() => {
+    const visibleComIds = new Set(visibleCommittees.map((c) => c.id));
+    return subCommittees
+      .filter(
+        (sc) =>
+          sc.isActive !== false &&
+          sc.isVisible !== false &&
+          visibleComIds.has(sc.committeeId)
+      )
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+  }, [subCommittees, visibleCommittees]);
+
+  const activeVisibleMembers = useMemo(() => {
+    return members.filter((m) => m.isActive !== false && m.isVisible !== false);
   }, [members]);
+
+  // Keep featured spotlight intact: show explicitly featured members if any exist,
+  // otherwise keep existing main/core members on homepage unchanged.
+  const featuredMembers = useMemo(() => {
+    const explicitlyFeatured = activeVisibleMembers.filter((m) => m.isFeatured === true);
+    if (explicitlyFeatured.length > 0) return explicitlyFeatured;
+    const mainOnly = activeVisibleMembers.filter((m) => !m.subCommitteeId);
+    return mainOnly.length > 0 ? mainOnly : activeVisibleMembers;
+  }, [activeVisibleMembers]);
+
+  const handleOpenCommitteeModal = (committeeId?: string) => {
+    const targetId = committeeId || visibleCommittees[0]?.id || DEFAULT_PARENT_COMMITTEE_ID;
+    const found =
+      visibleCommittees.find((c) => c.id === targetId) ||
+      committees.find((c) => c.id === targetId) ||
+      visibleCommittees[0] || {
+        id: targetId,
+        name: 'Central Organizing Committee',
+        description: '',
+        order: 1,
+        isVisible: true,
+        isActive: true,
+      };
+    setSelectedCommitteeModal(found);
+    setIsLoadingModal(true);
+    CommitteeService.fetchPublicDirectory()
+      .then((res) => {
+        if (res.success && res.data) {
+          if (res.data.committees.length > 0) setCommittees(res.data.committees);
+          setSubCommittees(res.data.subCommittees);
+          if (res.data.members.length > 0) setMembers(res.data.members);
+        }
+      })
+      .finally(() => setIsLoadingModal(false));
+  };
 
   // Dynamic responsive grid columns for desktop/tablet
   // Ensures 6 members render in an aesthetically balanced 3x2 grid with no empty columns
   const gridClass = useMemo(() => {
-    const count = activeMembers.length;
+    const count = featuredMembers.length;
     if (count === 1) return 'grid-cols-1 max-w-sm mx-auto';
     if (count === 2) return 'grid-cols-1 sm:grid-cols-2 max-w-2xl mx-auto';
     if (count === 3) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-5xl mx-auto';
@@ -80,7 +173,7 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
     if (count % 3 === 0) return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
     if (count % 4 === 0) return 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4';
     return 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3';
-  }, [activeMembers.length]);
+  }, [featuredMembers.length]);
 
   // Mobile horizontal scroll button handlers
   const handleScroll = (direction: 'left' | 'right') => {
@@ -92,7 +185,7 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
     });
   };
 
-  if (activeMembers.length === 0) {
+  if (featuredMembers.length === 0 && visibleCommittees.length === 0) {
     return null;
   }
 
@@ -116,7 +209,7 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
                 {heading}
               </h2>
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-100 text-[#0284C7] border border-sky-200/80 shadow-2xs">
-                {activeMembers.length} {isBn ? 'সদস্য' : 'Members'}
+                {activeVisibleMembers.length} {isBn ? 'সদস্য' : 'Members'}
               </span>
             </div>
 
@@ -169,8 +262,13 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
         {/*    Strictly displayed on screens >= 768px                                 */}
         {/* ========================================================================= */}
         <div className={`hidden md:grid gap-6 lg:gap-8 ${gridClass}`}>
-          {activeMembers.map((member, idx) => (
-            <CommitteeMemberCard key={member.id || idx} member={member} language={language} />
+          {featuredMembers.map((member, idx) => (
+            <CommitteeMemberCard
+              key={member.id || idx}
+              member={member}
+              language={language}
+              onViewMore={() => handleOpenCommitteeModal(member.committeeId)}
+            />
           ))}
         </div>
 
@@ -187,12 +285,17 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
               scrollbarWidth: 'none',
             }}
           >
-            {activeMembers.map((member, idx) => (
+            {featuredMembers.map((member, idx) => (
               <div
                 key={member.id || idx}
                 className="w-[280px] sm:w-[300px] shrink-0 snap-start"
               >
-                <CommitteeMemberCard member={member} language={language} isMobileScroll />
+                <CommitteeMemberCard
+                  member={member}
+                  language={language}
+                  isMobileScroll
+                  onViewMore={() => handleOpenCommitteeModal(member.committeeId)}
+                />
               </div>
             ))}
           </div>
@@ -204,11 +307,114 @@ export const CommitteeSection: React.FC<CommitteeSectionProps> = ({
               <span>{isBn ? 'ডানে-বামে স্ক্রোল করে সব সদস্য দেখুন' : 'Scroll horizontally to view all members'}</span>
             </div>
             <span className="font-mono font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200/80">
-              {activeMembers.length} {isBn ? 'জন' : 'total'}
+              {featuredMembers.length} {isBn ? 'জন' : 'total'}
             </span>
           </div>
         </div>
+
+        {/* ========================================================================= */}
+        {/* 3. COMMITTEE CARDS WITH SUB-COMMITTEE SUMMARY & VIEW MORE BUTTON          */}
+        {/* ========================================================================= */}
+        {(visibleCommittees.length > 1 || visibleSubCommittees.length > 0) && (
+          <div className="pt-2 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FolderTree className="w-4 h-4 text-[#0284C7]" />
+                <h3 className="font-extrabold text-slate-900 text-base sm:text-lg">
+                  {isBn ? 'কমিটি ও উপ-কমিটি কাঠামো' : 'Committees & Sub-Committees'}
+                </h3>
+              </div>
+              <span className="text-xs font-semibold text-slate-500">
+                {visibleCommittees.length} {isBn ? 'টি কমিটি' : visibleCommittees.length === 1 ? 'Committee' : 'Committees'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {visibleCommittees.map((com) => {
+                const comSubs = visibleSubCommittees.filter((sc) => sc.committeeId === com.id);
+                const comMembers = activeVisibleMembers.filter(
+                  (m) => (m.committeeId || DEFAULT_PARENT_COMMITTEE_ID) === com.id
+                );
+                const comTitle = isBn && com.nameBn ? com.nameBn : com.name;
+                const comDesc = isBn && com.descriptionBn ? com.descriptionBn : com.description;
+
+                return (
+                  <div
+                    key={com.id}
+                    className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-md hover:border-sky-300 transition-all flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <h4 className="font-extrabold text-slate-900 text-sm sm:text-base leading-snug">
+                          {comTitle}
+                        </h4>
+                        <span className="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-[#0284C7] border border-sky-200/80">
+                          {comMembers.length} {isBn ? 'জন' : 'Members'}
+                        </span>
+                      </div>
+                      {comDesc && (
+                        <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
+                          {comDesc}
+                        </p>
+                      )}
+                      {comSubs.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {comSubs.slice(0, 3).map((sub) => (
+                            <span
+                              key={sub.id}
+                              className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/70"
+                            >
+                              {isBn && sub.nameBn ? sub.nameBn : sub.name}
+                            </span>
+                          ))}
+                          {comSubs.length > 3 && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-[#0284C7]">
+                              +{comSubs.length - 3} more
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                      <div className="flex -space-x-2 overflow-hidden">
+                        {comMembers.slice(0, 4).map((m) => (
+                          <div
+                            key={m.id}
+                            className="w-7 h-7 rounded-full overflow-hidden ring-2 ring-white bg-slate-100"
+                          >
+                            <CommitteeMemberAvatar src={m.img} name={m.name} />
+                          </div>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCommitteeModal(com.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200/90 text-xs font-bold transition-all cursor-pointer shrink-0"
+                      >
+                        <span>{isBn ? 'আরও দেখুন →' : 'View More →'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Responsive Modal Displaying Full Committee & Sub-Committee Hierarchy */}
+      {selectedCommitteeModal && (
+        <CommitteeStructureModal
+          committee={selectedCommitteeModal}
+          subCommittees={visibleSubCommittees}
+          members={activeVisibleMembers}
+          language={language}
+          isLoading={isLoadingModal}
+          onClose={() => setSelectedCommitteeModal(null)}
+        />
+      )}
     </section>
   );
 };
@@ -217,9 +423,15 @@ interface MemberCardProps {
   member: CommitteeMember;
   language: Language;
   isMobileScroll?: boolean;
+  onViewMore?: () => void;
 }
 
-const CommitteeMemberCard: React.FC<MemberCardProps> = ({ member, language, isMobileScroll }) => {
+const CommitteeMemberCard: React.FC<MemberCardProps> = ({
+  member,
+  language,
+  isMobileScroll,
+  onViewMore,
+}) => {
   const isBn = language === 'bn';
   const name = isBn && member.nameBn ? member.nameBn : member.name;
   const role = isBn && member.roleBn ? member.roleBn : member.role;
@@ -295,16 +507,7 @@ const CommitteeMemberCard: React.FC<MemberCardProps> = ({ member, language, isMo
           } ${isMobileScroll ? 'w-24 h-24' : 'w-24 h-24 sm:w-28 sm:h-28'}`}
         >
           <div className="w-full h-full rounded-full overflow-hidden bg-slate-100 border-2 border-white flex items-center justify-center">
-            <img
-              src={member.img || 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=300&auto=format&fit=crop&q=80'}
-              alt={name}
-              className="w-full h-full object-cover rounded-full"
-              loading="lazy"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src =
-                  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80';
-              }}
-            />
+            <CommitteeMemberAvatar src={member.img} name={name} />
           </div>
         </div>
 
@@ -369,22 +572,35 @@ const CommitteeMemberCard: React.FC<MemberCardProps> = ({ member, language, isMo
         </p>
       </div>
 
-      {/* Subtle Card Footer */}
-      <div className="w-full pt-4 mt-4 border-t border-slate-100/90 flex items-center justify-center gap-2 text-slate-400 text-xs font-medium z-10">
-        <span
-          className={`inline-block w-1.5 h-1.5 rounded-full transition-transform group-hover:scale-125 ${
-            isChiefPatron
-              ? 'bg-amber-400'
-              : isConvenor
-              ? 'bg-sky-400'
-              : isFaculty
-              ? 'bg-emerald-400'
-              : 'bg-sky-400'
-          }`}
-        />
-        <span className="text-[11px] text-slate-400 font-semibold group-hover:text-slate-600 transition-colors">
-          {isBn ? 'পুনর্মিলনী ২০২৭ পরিচালনা কমিটি' : 'Reunion 2027 Organizing Committee'}
-        </span>
+      {/* Subtle Card Footer + View More Action */}
+      <div className="w-full pt-3.5 mt-4 border-t border-slate-100/90 flex items-center justify-between gap-2 text-slate-400 text-xs font-medium z-10">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 transition-transform group-hover:scale-125 ${
+              isChiefPatron
+                ? 'bg-amber-400'
+                : isConvenor
+                ? 'bg-sky-400'
+                : isFaculty
+                ? 'bg-emerald-400'
+                : 'bg-sky-400'
+            }`}
+          />
+          <span className="text-[11px] text-slate-400 font-semibold group-hover:text-slate-600 transition-colors truncate">
+            {isBn ? 'পরিচালনা পরিষদ' : 'Organizing Committee'}
+          </span>
+        </div>
+
+        {onViewMore && (
+          <button
+            type="button"
+            onClick={onViewMore}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200/80 text-[11px] font-bold transition-all cursor-pointer shrink-0"
+          >
+            <span>{isBn ? 'আরও দেখুন' : 'View More'}</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        )}
       </div>
     </div>
   );

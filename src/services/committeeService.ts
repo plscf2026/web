@@ -5,7 +5,13 @@
  * Supabase Realtime channel, cross-tab BroadcastChannel, and fallback local caching.
  */
 
-import { CommitteeMember, CommitteeSettings } from '../types';
+import {
+  CommitteeDirectoryData,
+  CommitteeMember,
+  CommitteeSettings,
+  OrganizingCommittee,
+  OrganizingSubCommittee,
+} from '../types';
 import { supabase } from './supabase';
 import {
   compressStudentPhoto,
@@ -14,8 +20,39 @@ import {
 } from './studentPhotoStorageService';
 
 export const COMMITTEE_PHOTOS_BUCKET = 'committee-photos';
+export const COMMITTEE_GROUPS_TABLE = 'organizing_committees';
+export const COMMITTEE_SUBGROUPS_TABLE = 'organizing_sub_committees';
 export const COMMITTEE_MEMBERS_TABLE = 'organizing_committee_members';
+export const COMMITTEE_MEMBERS_PUBLIC_VIEW = 'organizing_committee_members_public';
 export const COMMITTEE_SETTINGS_TABLE = 'organizing_committee_settings';
+export const DEFAULT_PARENT_COMMITTEE_ID = 'ORG-CENTRAL';
+
+export const DEFAULT_COMMITTEES: OrganizingCommittee[] = [
+  {
+    id: DEFAULT_PARENT_COMMITTEE_ID,
+    name: 'Central Organizing Committee',
+    nameBn: 'কেন্দ্রীয় পরিচালনা পরিষদ',
+    slug: 'central-organizing-committee',
+    description: 'Joint organizing leadership by District Police Administration and Senior Alumni for Grand Reunion 2027.',
+    descriptionBn: 'জেলা পুলিশ প্রশাসন ও প্রাক্তন শিক্ষার্থীদের সমন্বয়ে গঠিত কেন্দ্রীয় পরিচালনা পরিষদ।',
+    order: 1,
+    isVisible: true,
+    isActive: true,
+  },
+];
+
+export function extractCommitteePhotoStoragePath(urlOrPath?: string | null): string | null {
+  if (!urlOrPath || typeof urlOrPath !== 'string') return null;
+  if (!urlOrPath.startsWith('http://') && !urlOrPath.startsWith('https://')) {
+    return urlOrPath.trim() || null;
+  }
+  const marker = `/storage/v1/object/public/${COMMITTEE_PHOTOS_BUCKET}/`;
+  const idx = urlOrPath.indexOf(marker);
+  if (idx !== -1) {
+    return decodeURIComponent(urlOrPath.slice(idx + marker.length).split('?')[0]);
+  }
+  return null;
+}
 
 export function buildCommitteePhotoStoragePath(
   memberIdOrName?: string,
@@ -30,6 +67,8 @@ export function buildCommitteePhotoStoragePath(
   return `members/${cleanSlug}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
 }
 
+const STORAGE_KEY_COMMITTEES = 'plscf_committee_groups_v1';
+const STORAGE_KEY_SUBCOMMITTEES = 'plscf_committee_subgroups_v1';
 const STORAGE_KEY_MEMBERS = 'plscf_committee_members_v1';
 const STORAGE_KEY_SETTINGS = 'plscf_committee_settings_v1';
 const DATA_FILE_URL = '/data/committee_members.json';
@@ -255,42 +294,128 @@ export const DEFAULT_COMMITTEE_MEMBERS: CommitteeMember[] = [
   },
 ];
 
-// Helper: Convert CommitteeMember to database row
-export function memberToRow(m: CommitteeMember): Record<string, any> {
+// Helper: Convert OrganizingCommittee to database row
+export function committeeToRow(c: OrganizingCommittee): Record<string, any> {
   return {
-    id: m.id,
-    name: m.name,
-    name_bn: m.nameBn || null,
-    role: m.role,
-    role_bn: m.roleBn || null,
-    description: m.desc || '',
-    description_bn: m.descBn || null,
-    batch: m.batch || null,
-    image_url: m.img || '',
-    display_order: m.order !== undefined ? m.order : 1,
-    phone: m.phone || null,
-    email: m.email || null,
-    is_active: m.isActive !== false,
+    id: c.id,
+    name: c.name,
+    name_bn: c.nameBn || null,
+    slug: c.slug || null,
+    description: c.description || '',
+    description_bn: c.descriptionBn || null,
+    display_order: c.order !== undefined ? c.order : 1,
+    is_visible: c.isVisible !== false,
+    is_active: c.isActive !== false,
     updated_at: new Date().toISOString(),
   };
 }
 
-// Helper: Convert database row to CommitteeMember
-export function rowToMember(r: Record<string, any>): CommitteeMember {
+// Helper: Convert database row to OrganizingCommittee
+export function rowToCommittee(r: Record<string, any>): OrganizingCommittee {
   return {
     id: String(r.id),
     name: String(r.name || ''),
     nameBn: r.name_bn ? String(r.name_bn) : undefined,
-    role: String(r.role || ''),
-    roleBn: r.role_bn ? String(r.role_bn) : undefined,
-    desc: String(r.description || ''),
-    descBn: r.description_bn ? String(r.description_bn) : undefined,
-    batch: r.batch ? String(r.batch) : undefined,
-    img: String(r.image_url || ''),
+    slug: r.slug ? String(r.slug) : undefined,
+    description: String(r.description || ''),
+    descriptionBn: r.description_bn ? String(r.description_bn) : undefined,
     order: Number(r.display_order ?? 1),
-    phone: r.phone ? String(r.phone) : undefined,
-    email: r.email ? String(r.email) : undefined,
+    isVisible: r.is_visible !== false,
     isActive: r.is_active !== false,
+    createdAt: r.created_at ? String(r.created_at) : undefined,
+    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+  };
+}
+
+// Helper: Convert OrganizingSubCommittee to database row
+export function subCommitteeToRow(sc: OrganizingSubCommittee): Record<string, any> {
+  return {
+    id: sc.id,
+    committee_id: sc.committeeId,
+    name: sc.name,
+    name_bn: sc.nameBn || null,
+    description: sc.description || '',
+    description_bn: sc.descriptionBn || null,
+    display_order: sc.order !== undefined ? sc.order : 1,
+    is_visible: sc.isVisible !== false,
+    is_active: sc.isActive !== false,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// Helper: Convert database row to OrganizingSubCommittee
+export function rowToSubCommittee(r: Record<string, any>): OrganizingSubCommittee {
+  return {
+    id: String(r.id),
+    committeeId: String(r.committee_id || DEFAULT_PARENT_COMMITTEE_ID),
+    name: String(r.name || ''),
+    nameBn: r.name_bn ? String(r.name_bn) : undefined,
+    description: String(r.description || ''),
+    descriptionBn: r.description_bn ? String(r.description_bn) : undefined,
+    order: Number(r.display_order ?? 1),
+    isVisible: r.is_visible !== false,
+    isActive: r.is_active !== false,
+    createdAt: r.created_at ? String(r.created_at) : undefined,
+    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+  };
+}
+
+// Helper: Convert CommitteeMember to database row
+export function memberToRow(m: CommitteeMember): Record<string, any> {
+  const roleVal = m.role || m.designation || 'Member';
+  const descVal = m.desc || m.responsibility || '';
+  return {
+    id: m.id,
+    committee_id: m.committeeId || DEFAULT_PARENT_COMMITTEE_ID,
+    sub_committee_id: m.subCommitteeId || null,
+    name: m.name,
+    name_bn: m.nameBn || null,
+    role: roleVal,
+    role_bn: m.roleBn || null,
+    designation: m.designation || roleVal,
+    description: descVal,
+    description_bn: m.descBn || null,
+    responsibility: m.responsibility || descVal,
+    responsibility_bn: m.responsibilityBn || null,
+    batch: m.batch || null,
+    year: m.year || null,
+    image_url: m.img || '',
+    photo_storage_path: m.photoStoragePath || extractCommitteePhotoStoragePath(m.img) || null,
+    display_order: m.order !== undefined ? m.order : 1,
+    phone: m.phone || null,
+    email: m.email || null,
+    is_active: m.isActive !== false,
+    is_featured: m.isFeatured === true,
+    is_visible: m.isVisible !== false,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// Helper: Convert database row to CommitteeMember (optionally omitting PII for public view)
+export function rowToMember(r: Record<string, any>, includePrivate = true): CommitteeMember {
+  return {
+    id: String(r.id),
+    committeeId: r.committee_id ? String(r.committee_id) : DEFAULT_PARENT_COMMITTEE_ID,
+    subCommitteeId: r.sub_committee_id ? String(r.sub_committee_id) : undefined,
+    name: String(r.name || ''),
+    nameBn: r.name_bn ? String(r.name_bn) : undefined,
+    role: String(r.role || r.designation || ''),
+    roleBn: r.role_bn ? String(r.role_bn) : undefined,
+    designation: r.designation ? String(r.designation) : String(r.role || ''),
+    desc: String(r.description || r.responsibility || ''),
+    descBn: r.description_bn ? String(r.description_bn) : undefined,
+    responsibility: r.responsibility ? String(r.responsibility) : String(r.description || ''),
+    responsibilityBn: r.responsibility_bn ? String(r.responsibility_bn) : undefined,
+    batch: r.batch ? String(r.batch) : undefined,
+    year: r.year ? String(r.year) : undefined,
+    img: String(r.image_url || ''),
+    photoStoragePath: r.photo_storage_path ? String(r.photo_storage_path) : undefined,
+    order: Number(r.display_order ?? 1),
+    phone: includePrivate && r.phone ? String(r.phone) : undefined,
+    email: includePrivate && r.email ? String(r.email) : undefined,
+    isActive: r.is_active !== false,
+    isFeatured: r.is_featured === true,
+    isVisible: r.is_visible !== false,
     createdAt: r.created_at ? String(r.created_at) : undefined,
     updatedAt: r.updated_at ? String(r.updated_at) : undefined,
   };
@@ -363,6 +488,12 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
       if (event.data?.type === 'MEMBERS_UPDATED' && Array.isArray(event.data.payload)) {
         setLocalStore(STORAGE_KEY_MEMBERS, event.data.payload);
         window.dispatchEvent(new CustomEvent('plscf_committee_updated', { detail: event.data.payload }));
+      } else if (event.data?.type === 'COMMITTEES_UPDATED' && Array.isArray(event.data.payload)) {
+        setLocalStore(STORAGE_KEY_COMMITTEES, event.data.payload);
+        window.dispatchEvent(new CustomEvent('plscf_committee_groups_updated', { detail: event.data.payload }));
+      } else if (event.data?.type === 'SUBCOMMITTEES_UPDATED' && Array.isArray(event.data.payload)) {
+        setLocalStore(STORAGE_KEY_SUBCOMMITTEES, event.data.payload);
+        window.dispatchEvent(new CustomEvent('plscf_committee_subgroups_updated', { detail: event.data.payload }));
       } else if (event.data?.type === 'SETTINGS_UPDATED' && event.data.payload) {
         setLocalStore(STORAGE_KEY_SETTINGS, event.data.payload);
         window.dispatchEvent(new CustomEvent('plscf_committee_settings_updated', { detail: event.data.payload }));
@@ -375,15 +506,25 @@ let realtimeSubscribed = false;
 function ensureRealtimeSubscription() {
   if (realtimeSubscribed || typeof window === 'undefined') return;
   try {
+    const refreshPublicOrAdmin = async () => {
+      const fresh = await CommitteeService.fetchPublicDirectory();
+      if (fresh.success && fresh.data) {
+        CommitteeService.saveCommitteesLocallyAndNotify(fresh.data.committees, false);
+        CommitteeService.saveSubCommitteesLocallyAndNotify(fresh.data.subCommittees, false);
+        CommitteeService.saveMembersLocallyAndNotify(fresh.data.members, false);
+        if (fresh.data.settings) {
+          CommitteeService.saveSettingsLocallyAndNotify(fresh.data.settings, false);
+        }
+      }
+    };
+
     supabase
       .channel('organizing_committee_realtime_channel')
-      .on('postgres_changes', { event: '*', schema: 'public', table: COMMITTEE_MEMBERS_TABLE }, async () => {
-        const fresh = await CommitteeService.fetchFromSupabase();
-        if (fresh.success && fresh.data.length > 0) {
-          CommitteeService.saveMembersLocallyAndNotify(fresh.data, false);
-        }
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: COMMITTEE_MEMBERS_TABLE }, refreshPublicOrAdmin)
+      .on('postgres_changes', { event: '*', schema: 'public', table: COMMITTEE_GROUPS_TABLE }, refreshPublicOrAdmin)
+      .on('postgres_changes', { event: '*', schema: 'public', table: COMMITTEE_SUBGROUPS_TABLE }, refreshPublicOrAdmin)
       .on('postgres_changes', { event: '*', schema: 'public', table: COMMITTEE_SETTINGS_TABLE }, async () => {
+        await refreshPublicOrAdmin();
         const freshSettings = await CommitteeService.fetchSettingsFromSupabase();
         if (freshSettings.success && freshSettings.data) {
           CommitteeService.saveSettingsLocallyAndNotify(freshSettings.data, false);
@@ -395,6 +536,27 @@ function ensureRealtimeSubscription() {
 }
 
 export class CommitteeService {
+  /**
+   * Returns current parent committees sorted by order.
+   */
+  static getCommittees(): OrganizingCommittee[] {
+    const groups = getLocalStore<OrganizingCommittee[]>(STORAGE_KEY_COMMITTEES, []);
+    if (Array.isArray(groups) && groups.length > 0) {
+      return [...groups].sort((a, b) => (a.order || 0) - (b.order || 0));
+    }
+    return [...DEFAULT_COMMITTEES];
+  }
+
+  /**
+   * Returns current sub-committees sorted by order.
+   */
+  static getSubCommittees(committeeId?: string): OrganizingSubCommittee[] {
+    const subs = getLocalStore<OrganizingSubCommittee[]>(STORAGE_KEY_SUBCOMMITTEES, []);
+    const list = Array.isArray(subs) ? subs : [];
+    const filtered = committeeId ? list.filter((s) => s.committeeId === committeeId) : list;
+    return [...filtered].sort((a, b) => (a.order || 0) - (b.order || 0));
+  }
+
   /**
    * Returns current committee members sorted by order (synchronous read from memory/local store).
    */
@@ -408,7 +570,169 @@ export class CommitteeService {
   }
 
   /**
-   * Direct fetch of all committee members from Supabase table.
+   * Direct fetch of public committee directory (never includes phone or email PII).
+   */
+  static async fetchPublicDirectory(): Promise<{
+    success: boolean;
+    data: CommitteeDirectoryData;
+    error?: string;
+  }> {
+    try {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('rpc_get_public_committee_directory');
+      if (!rpcErr && rpcData && typeof rpcData === 'object') {
+        const committees = Array.isArray((rpcData as any).committees)
+          ? (rpcData as any).committees.map(rowToCommittee)
+          : [...DEFAULT_COMMITTEES];
+        const subCommittees = Array.isArray((rpcData as any).subCommittees)
+          ? (rpcData as any).subCommittees.map(rowToSubCommittee)
+          : [];
+        const members = Array.isArray((rpcData as any).members)
+          ? (rpcData as any).members.map((r: Record<string, any>) => rowToMember(r, false))
+          : [];
+        const settings = (rpcData as any).settings
+          ? rowToSettings((rpcData as any).settings)
+          : this.getSettings();
+
+        return {
+          success: true,
+          data: { committees, subCommittees, members, settings },
+        };
+      }
+
+      // Fallback: query safe public view + non-PII tables
+      const [groupsRes, subRes, membersRes, settingsRes] = await Promise.all([
+        supabase.from(COMMITTEE_GROUPS_TABLE).select('*').order('display_order', { ascending: true }),
+        supabase.from(COMMITTEE_SUBGROUPS_TABLE).select('*').order('display_order', { ascending: true }),
+        supabase.from(COMMITTEE_MEMBERS_PUBLIC_VIEW).select('*').order('display_order', { ascending: true }),
+        supabase.from(COMMITTEE_SETTINGS_TABLE).select('*').eq('id', 'singleton').maybeSingle(),
+      ]);
+
+      if (membersRes.error) {
+        return {
+          success: false,
+          data: {
+            committees: this.getCommittees(),
+            subCommittees: this.getSubCommittees(),
+            members: this.getMembers(),
+            settings: this.getSettings(),
+          },
+          error: membersRes.error.message,
+        };
+      }
+
+      const committees = Array.isArray(groupsRes.data) && groupsRes.data.length > 0
+        ? groupsRes.data.map(rowToCommittee)
+        : [...DEFAULT_COMMITTEES];
+      const subCommittees = Array.isArray(subRes.data) ? subRes.data.map(rowToSubCommittee) : [];
+      const members = Array.isArray(membersRes.data)
+        ? membersRes.data.map((r) => rowToMember(r, false))
+        : [];
+      const settings = settingsRes.data ? rowToSettings(settingsRes.data) : this.getSettings();
+
+      return {
+        success: true,
+        data: { committees, subCommittees, members, settings },
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        data: {
+          committees: this.getCommittees(),
+          subCommittees: this.getSubCommittees(),
+          members: this.getMembers(),
+          settings: this.getSettings(),
+        },
+        error: err?.message || 'Failed to load public committee directory',
+      };
+    }
+  }
+
+  /**
+   * Direct fetch of full admin committee directory (includes private phone numbers for admins).
+   */
+  static async fetchAdminDirectory(): Promise<{
+    success: boolean;
+    data: CommitteeDirectoryData;
+    error?: string;
+  }> {
+    try {
+      const [groupsRes, subRes, membersRes, settingsRes] = await Promise.all([
+        supabase.from(COMMITTEE_GROUPS_TABLE).select('*').order('display_order', { ascending: true }),
+        supabase.from(COMMITTEE_SUBGROUPS_TABLE).select('*').order('display_order', { ascending: true }),
+        supabase.from(COMMITTEE_MEMBERS_TABLE).select('*').order('display_order', { ascending: true }),
+        supabase.from(COMMITTEE_SETTINGS_TABLE).select('*').eq('id', 'singleton').maybeSingle(),
+      ]);
+
+      if (membersRes.error) {
+        // Fallback cleanly to public directory if admin table RLS denied
+        return this.fetchPublicDirectory();
+      }
+
+      const committees = Array.isArray(groupsRes.data) && groupsRes.data.length > 0
+        ? groupsRes.data.map(rowToCommittee)
+        : [...DEFAULT_COMMITTEES];
+      const subCommittees = Array.isArray(subRes.data) ? subRes.data.map(rowToSubCommittee) : [];
+      const members = Array.isArray(membersRes.data)
+        ? membersRes.data.map((r) => rowToMember(r, true))
+        : [];
+      const settings = settingsRes.data ? rowToSettings(settingsRes.data) : this.getSettings();
+
+      return {
+        success: true,
+        data: { committees, subCommittees, members, settings },
+      };
+    } catch (err: any) {
+      return this.fetchPublicDirectory();
+    }
+  }
+
+  /**
+   * Loads and caches complete public directory asynchronously for Homepage / public views.
+   */
+  static async loadPublicDirectory(): Promise<CommitteeDirectoryData> {
+    ensureRealtimeSubscription();
+    const res = await this.fetchPublicDirectory();
+    if (res.success && res.data.members.length > 0) {
+      this.saveCommitteesLocallyAndNotify(res.data.committees, false);
+      this.saveSubCommitteesLocallyAndNotify(res.data.subCommittees, false);
+      this.saveMembersLocallyAndNotify(res.data.members, false);
+      if (res.data.settings) {
+        this.saveSettingsLocallyAndNotify(res.data.settings, false);
+      }
+      return res.data;
+    }
+
+    const members = await this.loadMembers();
+    return {
+      committees: this.getCommittees(),
+      subCommittees: this.getSubCommittees(),
+      members,
+      settings: this.getSettings(),
+    };
+  }
+
+  /**
+   * Loads and caches complete admin directory asynchronously for Super Admin CMS.
+   */
+  static async loadAdminDirectory(): Promise<CommitteeDirectoryData> {
+    ensureRealtimeSubscription();
+    const res = await this.fetchAdminDirectory();
+    if (res.success) {
+      this.saveCommitteesLocallyAndNotify(res.data.committees, false);
+      this.saveSubCommitteesLocallyAndNotify(res.data.subCommittees, false);
+      if (res.data.members.length > 0) {
+        this.saveMembersLocallyAndNotify(res.data.members, false);
+      }
+      if (res.data.settings) {
+        this.saveSettingsLocallyAndNotify(res.data.settings, false);
+      }
+      return res.data;
+    }
+    return res.data;
+  }
+
+  /**
+   * Direct fetch of committee members from Supabase (admin view first, then safe public view).
    */
   static async fetchFromSupabase(): Promise<{ success: boolean; data: CommitteeMember[]; error?: string }> {
     try {
@@ -417,16 +741,19 @@ export class CommitteeService {
         .select('*')
         .order('display_order', { ascending: true });
 
-      if (error) {
-        return { success: false, data: this.getMembers(), error: error.message };
-      }
-
-      if (Array.isArray(data) && data.length > 0) {
-        const mapped = data.map(rowToMember).sort((a, b) => (a.order || 0) - (b.order || 0));
+      if (!error && Array.isArray(data)) {
+        const mapped = data
+          .map((r) => rowToMember(r, true))
+          .sort((a, b) => (a.order || 0) - (b.order || 0));
         return { success: true, data: mapped };
       }
 
-      return { success: true, data: [] };
+      const publicRes = await this.fetchPublicDirectory();
+      if (publicRes.success) {
+        return { success: true, data: publicRes.data.members };
+      }
+
+      return { success: false, data: this.getMembers(), error: error?.message || publicRes.error };
     } catch (err: any) {
       return { success: false, data: this.getMembers(), error: err?.message || 'Database query failed' };
     }
@@ -832,6 +1159,458 @@ export class CommitteeService {
         publicUrl: '',
         error: err?.message || 'Unexpected error uploading committee photo.',
       };
+    }
+  }
+
+  /**
+   * Safely deletes an uploaded committee photo object from Supabase Storage bucket.
+   */
+  static async deleteMemberPhotoFromStorage(photoUrlOrPath?: string | null): Promise<void> {
+    try {
+      const path = extractCommitteePhotoStoragePath(photoUrlOrPath);
+      if (!path) return;
+      await supabase.storage.from(COMMITTEE_PHOTOS_BUCKET).remove([path]);
+    } catch (err) {
+      console.warn('Notice cleaning old committee photo:', err);
+    }
+  }
+
+  /**
+   * Touches organizing_committee_settings timestamp so public realtime homepage subscribers refresh cleanly.
+   */
+  static async touchSettingsSyncTimestamp(): Promise<void> {
+    try {
+      await supabase
+        .from(COMMITTEE_SETTINGS_TABLE)
+        .update({ updated_at: new Date().toISOString() })
+        .eq('id', 'singleton');
+    } catch (_) {}
+  }
+
+  static saveCommitteesLocallyAndNotify(committees: OrganizingCommittee[], broadcast = true): void {
+    const sorted = [...committees].sort((a, b) => (a.order || 0) - (b.order || 0));
+    setLocalStore(STORAGE_KEY_COMMITTEES, sorted);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('plscf_committee_groups_updated', { detail: sorted }));
+      if (broadcast && broadcastChannel) {
+        try {
+          broadcastChannel.postMessage({ type: 'COMMITTEES_UPDATED', payload: sorted });
+        } catch (_) {}
+      }
+    }
+  }
+
+  static saveSubCommitteesLocallyAndNotify(subCommittees: OrganizingSubCommittee[], broadcast = true): void {
+    const sorted = [...subCommittees].sort((a, b) => (a.order || 0) - (b.order || 0));
+    setLocalStore(STORAGE_KEY_SUBCOMMITTEES, sorted);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('plscf_committee_subgroups_updated', { detail: sorted }));
+      if (broadcast && broadcastChannel) {
+        try {
+          broadcastChannel.postMessage({ type: 'SUBCOMMITTEES_UPDATED', payload: sorted });
+        } catch (_) {}
+      }
+    }
+  }
+
+  /**
+   * Creates or updates a parent committee in Supabase and local state.
+   */
+  static async saveCommittee(
+    committee: Partial<OrganizingCommittee>,
+    existingId?: string
+  ): Promise<{ success: boolean; data?: OrganizingCommittee; error?: string }> {
+    const current = this.getCommittees();
+    const trimmedName = (committee.name || '').trim();
+    if (!trimmedName) {
+      return { success: false, error: 'Committee name is required.' };
+    }
+
+    const dup = current.find(
+      (c) => c.id !== existingId && c.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (dup) {
+      return { success: false, error: `A committee named "${dup.name}" already exists.` };
+    }
+
+    const maxOrder = current.reduce((max, c) => Math.max(max, c.order || 0), 0);
+    const id = existingId || committee.id || `COMGRP-${Date.now().toString(36).toUpperCase()}`;
+    const existing = existingId ? current.find((c) => c.id === existingId) : undefined;
+    const saved: OrganizingCommittee = {
+      id,
+      name: trimmedName,
+      nameBn: committee.nameBn?.trim() || existing?.nameBn,
+      slug:
+        committee.slug ||
+        existing?.slug ||
+        `${trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'committee'}-${id.toLowerCase().slice(-4)}`,
+      description: committee.description ?? existing?.description ?? '',
+      descriptionBn: committee.descriptionBn ?? existing?.descriptionBn,
+      order: committee.order !== undefined ? committee.order : existing?.order ?? maxOrder + 1,
+      isVisible: committee.isVisible !== undefined ? committee.isVisible : existing?.isVisible !== false,
+      isActive: committee.isActive !== undefined ? committee.isActive : existing?.isActive !== false,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      const { error } = await supabase
+        .from(COMMITTEE_GROUPS_TABLE)
+        .upsert(committeeToRow(saved), { onConflict: 'id' });
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      const nextList = existing
+        ? current.map((c) => (c.id === id ? saved : c))
+        : [...current, saved];
+      this.saveCommitteesLocallyAndNotify(nextList, true);
+      await this.touchSettingsSyncTimestamp();
+      return { success: true, data: saved };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to save committee.' };
+    }
+  }
+
+  static async deleteCommittee(id: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { error } = await supabase.from(COMMITTEE_GROUPS_TABLE).delete().eq('id', id);
+      if (error) return { success: false, error: error.message };
+
+      const remainingCommittees = this.getCommittees().filter((c) => c.id !== id);
+      const remainingSubs = this.getSubCommittees().filter((sc) => sc.committeeId !== id);
+      const updatedMembers = this.getMembers().map((m) =>
+        m.committeeId === id ? { ...m, committeeId: DEFAULT_PARENT_COMMITTEE_ID, subCommitteeId: undefined } : m
+      );
+
+      this.saveCommitteesLocallyAndNotify(remainingCommittees, true);
+      this.saveSubCommitteesLocallyAndNotify(remainingSubs, true);
+      this.saveMembersLocallyAndNotify(updatedMembers, true);
+      await this.touchSettingsSyncTimestamp();
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to delete committee.' };
+    }
+  }
+
+  static async reorderCommittee(id: string, direction: 'up' | 'down'): Promise<boolean> {
+    const list = this.getCommittees();
+    const idx = list.findIndex((c) => c.id === id);
+    if (idx === -1) return false;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= list.length) return false;
+
+    const swapped = [...list];
+    const tmp = swapped[idx];
+    swapped[idx] = swapped[targetIdx];
+    swapped[targetIdx] = tmp;
+    swapped.forEach((c, i) => {
+      c.order = i + 1;
+    });
+
+    this.saveCommitteesLocallyAndNotify(swapped, true);
+    try {
+      await supabase
+        .from(COMMITTEE_GROUPS_TABLE)
+        .upsert(swapped.map(committeeToRow), { onConflict: 'id' });
+      await this.touchSettingsSyncTimestamp();
+    } catch (err) {
+      console.error('Failed to sync committee order:', err);
+    }
+    return true;
+  }
+
+  /**
+   * Creates or updates a sub-committee under a parent committee, preventing duplicate names.
+   */
+  static async saveSubCommittee(
+    subCommittee: Partial<OrganizingSubCommittee>,
+    existingId?: string
+  ): Promise<{ success: boolean; data?: OrganizingSubCommittee; error?: string }> {
+    const trimmedName = (subCommittee.name || '').trim();
+    const parentId = subCommittee.committeeId || DEFAULT_PARENT_COMMITTEE_ID;
+    if (!trimmedName) {
+      return { success: false, error: 'Sub-committee name is required.' };
+    }
+
+    const allSubs = this.getSubCommittees();
+    const dup = allSubs.find(
+      (s) =>
+        s.committeeId === parentId &&
+        s.id !== existingId &&
+        s.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (dup) {
+      return {
+        success: false,
+        error: `Sub-committee "${dup.name}" already exists in this committee.`,
+      };
+    }
+
+    const parentSubs = allSubs.filter((s) => s.committeeId === parentId);
+    const maxOrder = parentSubs.reduce((max, s) => Math.max(max, s.order || 0), 0);
+    const existing = existingId ? allSubs.find((s) => s.id === existingId) : undefined;
+    const id = existingId || subCommittee.id || `SUB-${Date.now().toString(36).toUpperCase()}`;
+
+    const saved: OrganizingSubCommittee = {
+      id,
+      committeeId: parentId,
+      name: trimmedName,
+      nameBn: subCommittee.nameBn?.trim() || existing?.nameBn,
+      description: subCommittee.description ?? existing?.description ?? '',
+      descriptionBn: subCommittee.descriptionBn ?? existing?.descriptionBn,
+      order: subCommittee.order !== undefined ? subCommittee.order : existing?.order ?? maxOrder + 1,
+      isVisible: subCommittee.isVisible !== undefined ? subCommittee.isVisible : existing?.isVisible !== false,
+      isActive: subCommittee.isActive !== undefined ? subCommittee.isActive : existing?.isActive !== false,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      const { error } = await supabase
+        .from(COMMITTEE_SUBGROUPS_TABLE)
+        .upsert(subCommitteeToRow(saved), { onConflict: 'id' });
+      if (error) return { success: false, error: error.message };
+
+      const nextList = existing
+        ? allSubs.map((s) => (s.id === id ? saved : s))
+        : [...allSubs, saved];
+      this.saveSubCommitteesLocallyAndNotify(nextList, true);
+      await this.touchSettingsSyncTimestamp();
+      return { success: true, data: saved };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to save sub-committee.' };
+    }
+  }
+
+  static async findOrCreateSubCommittee(
+    committeeId: string,
+    subCommitteeName: string
+  ): Promise<{ success: boolean; data?: OrganizingSubCommittee; created?: boolean; error?: string }> {
+    const trimmed = subCommitteeName.trim();
+    if (!trimmed) return { success: false, error: 'Sub-committee name cannot be empty.' };
+
+    const existing = this.getSubCommittees(committeeId).find(
+      (s) => s.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) {
+      return { success: true, data: existing, created: false };
+    }
+
+    const res = await this.saveSubCommittee({
+      committeeId,
+      name: trimmed,
+      isVisible: true,
+      isActive: true,
+    });
+    return { ...res, created: res.success };
+  }
+
+  static async deleteSubCommittee(id: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { error } = await supabase.from(COMMITTEE_SUBGROUPS_TABLE).delete().eq('id', id);
+      if (error) return { success: false, error: error.message };
+
+      const remainingSubs = this.getSubCommittees().filter((s) => s.id !== id);
+      const updatedMembers = this.getMembers().map((m) =>
+        m.subCommitteeId === id ? { ...m, subCommitteeId: undefined } : m
+      );
+
+      this.saveSubCommitteesLocallyAndNotify(remainingSubs, true);
+      this.saveMembersLocallyAndNotify(updatedMembers, true);
+      await this.touchSettingsSyncTimestamp();
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to delete sub-committee.' };
+    }
+  }
+
+  static async reorderSubCommittee(id: string, direction: 'up' | 'down'): Promise<boolean> {
+    const allSubs = this.getSubCommittees();
+    const target = allSubs.find((s) => s.id === id);
+    if (!target) return false;
+    const siblings = allSubs
+      .filter((s) => s.committeeId === target.committeeId)
+      .sort((a, b) => (a.order || 0) - (b.order || 0));
+    const idx = siblings.findIndex((s) => s.id === id);
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= siblings.length) return false;
+
+    const tmp = siblings[idx];
+    siblings[idx] = siblings[swapIdx];
+    siblings[swapIdx] = tmp;
+    siblings.forEach((s, i) => {
+      s.order = i + 1;
+    });
+
+    const siblingMap = new Map(siblings.map((s) => [s.id, s]));
+    const merged = allSubs.map((s) => siblingMap.get(s.id) || s);
+    this.saveSubCommitteesLocallyAndNotify(merged, true);
+    try {
+      await supabase
+        .from(COMMITTEE_SUBGROUPS_TABLE)
+        .upsert(siblings.map(subCommitteeToRow), { onConflict: 'id' });
+      await this.touchSettingsSyncTimestamp();
+    } catch (err) {
+      console.error('Failed to sync sub-committee order:', err);
+    }
+    return true;
+  }
+
+  /**
+   * Database-authoritative save/update for a single member.
+   */
+  static async saveMemberAsync(
+    member: Partial<CommitteeMember>,
+    existingId?: string
+  ): Promise<{ success: boolean; data?: CommitteeMember; error?: string }> {
+    const current = this.getMembers();
+    const existing = existingId ? current.find((m) => m.id === existingId) : undefined;
+    const maxOrder = current.reduce((max, m) => Math.max(max, m.order || 0), 0);
+    const id = existingId || member.id || `COM-${Date.now().toString().slice(-6)}`;
+
+    const designationVal = (member.designation || member.role || existing?.designation || existing?.role || '').trim();
+    const responsibilityVal = (member.responsibility ?? member.desc ?? existing?.responsibility ?? existing?.desc ?? '').trim();
+
+    const saved: CommitteeMember = {
+      ...(existing || {}),
+      ...member,
+      id,
+      committeeId: member.committeeId || existing?.committeeId || DEFAULT_PARENT_COMMITTEE_ID,
+      subCommitteeId:
+        member.subCommitteeId !== undefined ? member.subCommitteeId || undefined : existing?.subCommitteeId,
+      name: (member.name || existing?.name || '').trim(),
+      role: designationVal,
+      designation: designationVal,
+      desc: responsibilityVal,
+      responsibility: responsibilityVal,
+      img: member.img !== undefined ? member.img : existing?.img || '',
+      photoStoragePath:
+        member.photoStoragePath !== undefined
+          ? member.photoStoragePath
+          : extractCommitteePhotoStoragePath(member.img ?? existing?.img) || undefined,
+      order: member.order !== undefined ? member.order : existing?.order ?? maxOrder + 1,
+      isActive: member.isActive !== undefined ? member.isActive : existing?.isActive !== false,
+      isFeatured: member.isFeatured !== undefined ? member.isFeatured : existing?.isFeatured === true,
+      isVisible: member.isVisible !== undefined ? member.isVisible : existing?.isVisible !== false,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      const { error } = await supabase
+        .from(COMMITTEE_MEMBERS_TABLE)
+        .upsert(memberToRow(saved), { onConflict: 'id' });
+      if (error) return { success: false, error: error.message };
+
+      const nextList = existing
+        ? current.map((m) => (m.id === id ? saved : m))
+        : [...current, saved];
+      this.saveMembersLocallyAndNotify(nextList, true);
+      await this.touchSettingsSyncTimestamp();
+      return { success: true, data: saved };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to save member to database.' };
+    }
+  }
+
+  /**
+   * Moves a member to another committee and/or sub-committee.
+   */
+  static async moveMember(
+    memberId: string,
+    targetCommitteeId: string,
+    targetSubCommitteeId?: string
+  ): Promise<{ success: boolean; data?: CommitteeMember; error?: string }> {
+    return this.saveMemberAsync(
+      {
+        committeeId: targetCommitteeId,
+        subCommitteeId: targetSubCommitteeId || undefined,
+      },
+      memberId
+    );
+  }
+
+  /**
+   * Updates or removes a member's photo and deletes replaced bucket object cleanly.
+   */
+  static async updateMemberPhotoAsync(
+    memberId: string,
+    newPublicUrl: string,
+    newStoragePath?: string
+  ): Promise<{ success: boolean; data?: CommitteeMember; error?: string }> {
+    const existing = this.getMembers().find((m) => m.id === memberId);
+    const oldUrlOrPath = existing?.photoStoragePath || existing?.img;
+
+    const res = await this.saveMemberAsync(
+      {
+        img: newPublicUrl,
+        photoStoragePath: newStoragePath || extractCommitteePhotoStoragePath(newPublicUrl) || undefined,
+      },
+      memberId
+    );
+
+    if (res.success && oldUrlOrPath && oldUrlOrPath !== newPublicUrl && oldUrlOrPath !== newStoragePath) {
+      await this.deleteMemberPhotoFromStorage(oldUrlOrPath);
+    }
+    return res;
+  }
+
+  /**
+   * Atomic server-side Bulk CSV Import using `rpc_admin_bulk_import_committee_members`.
+   * Rolls back completely if any row fails. Automatically refreshes admin & homepage state.
+   */
+  static async bulkImportCsvMembers(params: {
+    committeeId: string | null;
+    newCommittee?: { name: string; nameBn?: string; description?: string; isVisible?: boolean } | null;
+    rows: Array<{
+      full_name: string;
+      batch?: string;
+      year?: string;
+      phone_number?: string;
+      sub_committee?: string;
+      designation: string;
+      responsibility?: string;
+      action?: 'insert' | 'update' | 'skip';
+    }>;
+    duplicateMode: 'skip' | 'update';
+  }): Promise<{
+    success: boolean;
+    committeeId?: string;
+    totalProcessed?: number;
+    insertedCount?: number;
+    updatedCount?: number;
+    skippedCount?: number;
+    createdSubCommitteesCount?: number;
+    createdSubCommittees?: Array<{ id: string; name: string }>;
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_admin_bulk_import_committee_members', {
+        p_committee_id: params.committeeId === '__NEW__' ? null : params.committeeId,
+        p_new_committee: params.newCommittee || null,
+        p_rows: params.rows,
+        p_duplicate_mode: params.duplicateMode,
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      // Reload authoritative database hierarchy after atomic commit
+      await this.loadAdminDirectory();
+      return {
+        success: true,
+        committeeId: data?.committeeId,
+        totalProcessed: Number(data?.totalProcessed || 0),
+        insertedCount: Number(data?.insertedCount || 0),
+        updatedCount: Number(data?.updatedCount || 0),
+        skippedCount: Number(data?.skippedCount || 0),
+        createdSubCommitteesCount: Number(data?.createdSubCommitteesCount || 0),
+        createdSubCommittees: Array.isArray(data?.createdSubCommittees) ? data.createdSubCommittees : [],
+      };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Atomic CSV import failed.' };
     }
   }
 }

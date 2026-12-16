@@ -212,20 +212,57 @@ export interface ExpenseRecord {
   receiptRef: string;
 }
 
+export interface OrganizingCommittee {
+  id: string;
+  name: string;
+  nameBn?: string;
+  slug?: string;
+  description: string;
+  descriptionBn?: string;
+  order: number;
+  isVisible: boolean;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface OrganizingSubCommittee {
+  id: string;
+  committeeId: string;
+  name: string;
+  nameBn?: string;
+  description: string;
+  descriptionBn?: string;
+  order: number;
+  isVisible: boolean;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface CommitteeMember {
   id: string;
+  committeeId?: string;
+  subCommitteeId?: string;
   name: string;
   nameBn?: string;
   role: string;
   roleBn?: string;
+  designation?: string;
   desc: string;
   descBn?: string;
+  responsibility?: string;
+  responsibilityBn?: string;
   batch?: string;
+  year?: string;
   img: string;
+  photoStoragePath?: string;
   order: number;
   phone?: string;
   email?: string;
   isActive: boolean;
+  isFeatured?: boolean;
+  isVisible?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -237,6 +274,13 @@ export interface CommitteeSettings {
   sectionTitleBn: string;
   sectionSubtitleEn: string;
   sectionSubtitleBn: string;
+}
+
+export interface CommitteeDirectoryData {
+  committees: OrganizingCommittee[];
+  subCommittees: OrganizingSubCommittee[];
+  members: CommitteeMember[];
+  settings: CommitteeSettings;
 }
 
 export type ClosureNoticeTarget = 'alumni' | 'currentStudent' | 'donation';
