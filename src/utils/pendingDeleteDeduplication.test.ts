@@ -155,6 +155,22 @@ describe('Pending Booking Soft Delete Deduplication & Idempotency', () => {
     assert.ok(panelSrc.includes('1 grouped Trash entry'));
   });
 
+  it('RegistrationSupportBar renders required contacts, heading, tel: and wa.me links cleanly', () => {
+    const barSrc = fs.readFileSync(path.join(ROOT, 'src/components/RegistrationSupportBar.tsx'), 'utf8');
+    const regSrc = fs.readFileSync(path.join(ROOT, 'src/components/RegistrationPage.tsx'), 'utf8');
+
+    assert.ok(barSrc.includes('For any registration help, contact'));
+    assert.ok(barSrc.includes('Sagar Kumar Saha'));
+    assert.ok(barSrc.includes('01309-026240'));
+    assert.ok(barSrc.includes('tel:+8801309026240'));
+    assert.ok(barSrc.includes('https://wa.me/8801309026240'));
+    assert.ok(barSrc.includes('Shahriar Rafin'));
+    assert.ok(barSrc.includes('01869-793519'));
+    assert.ok(barSrc.includes('tel:+8801869793519'));
+    assert.ok(barSrc.includes('https://wa.me/8801869793519'));
+    assert.ok(regSrc.includes('<RegistrationSupportBar language={language} />'));
+  });
+
   it('Eliminates multi-attempt Pending reappearance and duplicate Trash rows (PLSCF-2027-F15842 scenario)', () => {
     const engine = new SimPendingTrashEngine([
       {

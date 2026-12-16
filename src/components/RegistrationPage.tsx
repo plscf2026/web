@@ -56,6 +56,7 @@ import { StudentPhotoStorageService, extractStoragePathFromPublicUrl } from '../
 import { StudentIdCardRecord } from '../types/idcard';
 import { SynchronizedCameraCardModal } from './idcard/SynchronizedCameraCardModal';
 import { GovernanceClosureNoticeCard } from './common/GovernanceClosureNoticeCard';
+import { RegistrationSupportBar } from './RegistrationSupportBar';
 
 interface RegistrationPageProps {
   language: Language;
@@ -916,7 +917,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
       )}
 
       {/* Title */}
-      <div className="text-center mb-8">
+      <div className="text-center mb-5">
         <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-bold bg-[#E2EEF8] text-[#0284C7] border border-[#0284C7]/20 mb-2">
           {t.reunionTitle} • {t.reunionDates}
         </span>
@@ -927,6 +928,8 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
           {t.regPageSubtitle}
         </p>
       </div>
+
+      <RegistrationSupportBar language={language} />
 
       {governanceStatus === 'loading' ? (
         <div className="bg-white rounded-3xl p-10 border border-slate-200 text-center space-y-3 shadow-sm max-w-2xl mx-auto">
