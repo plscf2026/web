@@ -1,5 +1,5 @@
 import React from 'react';
-import { Headphones, Phone, User } from 'lucide-react';
+import { Headphones, Phone } from 'lucide-react';
 import type { Language } from '../types';
 
 export interface SupportContact {
@@ -8,6 +8,7 @@ export interface SupportContact {
   displayPhone: string;
   telHref: string;
   whatsappHref: string;
+  photoSrc: string;
 }
 
 export const REGISTRATION_SUPPORT_CONTACTS: readonly SupportContact[] = [
@@ -17,6 +18,7 @@ export const REGISTRATION_SUPPORT_CONTACTS: readonly SupportContact[] = [
     displayPhone: '01309-026240',
     telHref: 'tel:+8801309026240',
     whatsappHref: 'https://wa.me/8801309026240',
+    photoSrc: '/assets/support/sagar-kumar-saha.jpg',
   },
   {
     id: 'shahriar',
@@ -24,6 +26,7 @@ export const REGISTRATION_SUPPORT_CONTACTS: readonly SupportContact[] = [
     displayPhone: '01869-793519',
     telHref: 'tel:+8801869793519',
     whatsappHref: 'https://wa.me/8801869793519',
+    photoSrc: '/assets/support/shahriar-rafin.jpg',
   },
 ] as const;
 
@@ -76,10 +79,18 @@ export const RegistrationSupportBar: React.FC<RegistrationSupportBarProps> = ({ 
                 className={`hidden md:block h-9 w-px bg-[#BAE6FD]/80 shrink-0 ${idx === 0 ? '' : ''}`}
                 aria-hidden="true"
               />
-              <div className="flex items-start gap-2.5 min-w-0">
-                <span className="mt-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-[#E2EEF8] text-[#0284C7] shrink-0">
-                  <User className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="h-16 w-14 shrink-0 overflow-hidden rounded-xl border border-[#BAE6FD] bg-white shadow-2xs ring-1 ring-[#E2EEF8]">
+                  <img
+                    src={contact.photoSrc}
+                    alt={contact.name}
+                    width={56}
+                    height={64}
+                    loading="eager"
+                    decoding="async"
+                    className="h-full w-full object-cover object-top"
+                  />
+                </div>
                 <div className="min-w-0 space-y-1.5">
                   <div>
                     <div className="text-xs font-extrabold leading-tight text-[#0F172A]">

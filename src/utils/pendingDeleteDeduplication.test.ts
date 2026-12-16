@@ -168,6 +168,10 @@ describe('Pending Booking Soft Delete Deduplication & Idempotency', () => {
     assert.ok(barSrc.includes('01869-793519'));
     assert.ok(barSrc.includes('tel:+8801869793519'));
     assert.ok(barSrc.includes('https://wa.me/8801869793519'));
+    assert.ok(barSrc.includes('/assets/support/sagar-kumar-saha.jpg'));
+    assert.ok(barSrc.includes('/assets/support/shahriar-rafin.jpg'));
+    assert.ok(fs.existsSync(path.join(ROOT, 'public/assets/support/sagar-kumar-saha.jpg')));
+    assert.ok(fs.existsSync(path.join(ROOT, 'public/assets/support/shahriar-rafin.jpg')));
     assert.ok(regSrc.includes('<RegistrationSupportBar language={language} />'));
   });
 
