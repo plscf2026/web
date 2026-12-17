@@ -406,6 +406,8 @@ export function fromRegistrationDbRow(row: any): RegistrationRecord {
     verifiedBy: row.verified_by || row.verifiedBy || undefined,
     registeredAt: row.registered_at || row.registeredAt || new Date().toISOString(),
     qrToken: row.qr_token || row.qrToken || `${row.id}-TOKEN`,
+    cardSerialNumber: row.card_serial_number != null ? Number(row.card_serial_number) : row.cardSerialNumber != null ? Number(row.cardSerialNumber) : null,
+    guardianCardSerialNumber: row.guardian_card_serial_number != null ? Number(row.guardian_card_serial_number) : row.guardianCardSerialNumber != null ? Number(row.guardianCardSerialNumber) : null,
     isTShirtCollected: Boolean(row.is_tshirt_collected ?? row.isTShirtCollected ?? false),
     isCheckedIn: Boolean(row.is_checked_in ?? row.isCheckedIn ?? false),
     gateStatus: (row.gate_status || row.gateStatus || (row.is_checked_in ? 'ENTRY' : 'NOT_ENTERED')) as any,
@@ -963,7 +965,7 @@ export const SupabaseService = {
         const { data, error } = await supabase
           .from('guardian_registrations_2027')
           .select(
-            'id, registration_id, student_registration_id, event_id, year, guardian_name, guardian_name_bn, mobile_number, guardian_phone, relation, guardian_relation, guardian_age, photo_url, photo_storage_path, qr_token, registration_fee, guardian_fee, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, gateway_invoice_number, is_checked_in, gate_status, registered_at'
+            'id, registration_id, student_registration_id, event_id, year, guardian_name, guardian_name_bn, mobile_number, guardian_phone, relation, guardian_relation, guardian_age, photo_url, photo_storage_path, qr_token, card_serial_number, registration_fee, guardian_fee, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, gateway_invoice_number, is_checked_in, gate_status, registered_at'
           )
           .eq('year', year)
           .order('registered_at', { ascending: false });
@@ -1536,6 +1538,9 @@ export const SupabaseService = {
               reg.hasParent = true;
               reg.guardianRegistrationId = data.guardian.id || reg.guardianRegistrationId;
               reg.guardianQrToken = data.guardian.qr_token || reg.guardianQrToken;
+              if (data.guardian.card_serial_number != null) {
+                reg.guardianCardSerialNumber = Number(data.guardian.card_serial_number);
+              }
               reg.parentName = data.guardian.guardian_name || reg.parentName;
               reg.parentRelation = data.guardian.guardian_relation || reg.parentRelation;
               reg.parentPhone = data.guardian.guardian_phone || data.guardian.mobile_number || reg.parentPhone;
@@ -1756,6 +1761,8 @@ export const SupabaseService = {
             currentClass: s.currentClass || undefined,
             paymentStatus: s.paymentStatus || 'paid',
             qrToken: s.qrToken,
+            cardSerialNumber: s.cardSerialNumber != null ? Number(s.cardSerialNumber) : null,
+            guardianCardSerialNumber: s.guardianCardSerialNumber != null ? Number(s.guardianCardSerialNumber) : null,
             year: s.year || 2027,
             registeredAt: s.verifiedAt || new Date().toISOString(),
             registrationFee: 0,

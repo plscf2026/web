@@ -36,6 +36,14 @@ import {
   downloadGuestBatchZip,
 } from '../../../utils/guestCardGenerator';
 import { parseScannedInput, getCleanPassDisplayLabel } from '../../../utils/tokenGenerator';
+import {
+  formatCardSerialNumber,
+  matchesCardSerialSearch,
+  compareCardSerialNumbers,
+  buildGuestExportRows,
+  triggerCsvTextDownload,
+  triggerExcelDownload,
+} from '../../../utils/cardSerial';
 import { GlobalPagination } from '../../common/GlobalPagination';
 import { paginate } from '../../../utils/pagination';
 import { QrCameraScanner } from '../../common/QrCameraScanner';
@@ -83,6 +91,7 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | GuestCardStatus>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [batchFilter, setBatchFilter] = useState<string>('ALL');
+  const [serialSort, setSerialSort] = useState<'default' | 'serial_asc' | 'serial_desc'>('default');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -126,17 +135,18 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
     };
   }, []);
 
-  // Filtered Cards List
+  // Filtered & Sorted Cards List
   const filteredCards = useMemo(() => {
-    return cards.filter((card) => {
-      // Search by ID, Registration Number, or Token
+    const filtered = cards.filter((card) => {
+      // Search by ID, Registration Number, Card Serial No., or Token
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchesId = card.id.toLowerCase().includes(q);
         const matchesReg = card.regNumber.toLowerCase().includes(q);
         const matchesToken = card.token.toLowerCase().includes(q);
         const matchesCat = card.category.toLowerCase().includes(q);
-        if (!matchesId && !matchesReg && !matchesToken && !matchesCat) {
+        const matchesSerial = matchesCardSerialSearch(card.cardSerialNumber, searchQuery);
+        if (!matchesId && !matchesReg && !matchesToken && !matchesCat && !matchesSerial) {
           return false;
         }
       }
@@ -158,7 +168,13 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
 
       return true;
     });
-  }, [cards, searchQuery, statusFilter, categoryFilter, batchFilter]);
+
+    if (serialSort === 'default') return filtered;
+    const dir = serialSort === 'serial_asc' ? 'asc' : 'desc';
+    return [...filtered].sort((a, b) =>
+      compareCardSerialNumbers(a.cardSerialNumber, b.cardSerialNumber, dir)
+    );
+  }, [cards, searchQuery, statusFilter, categoryFilter, batchFilter, serialSort]);
 
   // Unique categories for filter dropdown
   const uniqueCategories = useMemo(() => {
@@ -936,7 +952,7 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Guest ID, Reg #, Token..."
+                placeholder="Search Guest ID, Card Serial (00450), Reg #, Token..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-800 placeholder-slate-400 focus:border-amber-500 focus:outline-hidden"
               />
               {searchQuery && (
@@ -991,6 +1007,46 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
                 ))}
               </select>
             )}
+
+            {/* Numeric Card Serial Sort */}
+            <select
+              value={serialSort}
+              onChange={(e) => setSerialSort(e.target.value as any)}
+              aria-label="Sort guest cards by serial"
+              className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white focus:border-amber-500 focus:outline-hidden"
+            >
+              <option value="default">Sort: Default</option>
+              <option value="serial_asc">Card Serial ↑ (00450→)</option>
+              <option value="serial_desc">Card Serial ↓ (Latest)</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() =>
+                triggerCsvTextDownload(buildGuestExportRows(filteredCards), 'PLSCF_Guest_Cards')
+              }
+              disabled={filteredCards.length === 0}
+              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                triggerExcelDownload(
+                  buildGuestExportRows(filteredCards),
+                  'PLSCF_Guest_Cards',
+                  'Guest_Cards',
+                  ['cardSerialNo', 'guestId', 'regNumber']
+                )
+              }
+              disabled={filteredCards.length === 0}
+              className="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Excel</span>
+            </button>
           </div>
         </div>
 
@@ -1006,6 +1062,7 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider">
                   <th className="py-3 px-3">Guest ID</th>
+                  <th className="py-3 px-3">Card Serial No.</th>
                   <th className="py-3 px-3">Registration Number</th>
                   <th className="py-3 px-3">QR Token</th>
                   <th className="py-3 px-3">Category</th>
@@ -1036,6 +1093,13 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
                       {/* Guest ID */}
                       <td className="py-3 px-3 font-mono font-black text-slate-900">
                         {card.id}
+                      </td>
+
+                      {/* Card Serial No. */}
+                      <td className="py-3 px-3">
+                        <span className="font-mono font-black text-indigo-900 bg-indigo-50 px-2 py-0.5 rounded text-[11px] border border-indigo-200">
+                          {formatCardSerialNumber(card.cardSerialNumber) || 'PENDING'}
+                        </span>
                       </td>
 
                       {/* Registration Number */}
@@ -1245,6 +1309,12 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
             <div className="p-6 space-y-5">
               {/* Card Meta Box */}
               <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
+                <div className="flex justify-between items-center">
+                  <span className="text-xs font-bold text-slate-500">Card Serial No.</span>
+                  <span className="font-mono font-black text-indigo-900 bg-indigo-100 px-2 py-0.5 rounded border border-indigo-300">
+                    {formatCardSerialNumber(selectedCardForInspection.cardSerialNumber) || 'PENDING'}
+                  </span>
+                </div>
                 <div className="flex justify-between items-center">
                   <span className="text-xs font-bold text-slate-500">Registration Number</span>
                   <span className="font-mono font-black text-slate-900">

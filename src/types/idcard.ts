@@ -80,6 +80,8 @@ export interface StudentIdCardRecord {
   parentPhotoUrl?: string;
   guardianRegistrationId?: string;
   guardianQrToken?: string;
+  cardSerialNumber?: number | null;
+  guardianCardSerialNumber?: number | null;
   cardDimensions: '54x86mm';
   version: number;
   generatedAt?: string;

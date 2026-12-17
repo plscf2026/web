@@ -24,6 +24,7 @@ import {
 } from './idCardTemplateAssets';
 import { generateStudentQrCodeDataUrl } from './studentQrCode';
 import { formatMobileForIdCard } from './officialCardTemplates';
+import { formatCardSerialNumber } from './cardSerial';
 export { generateStudentQrCodeDataUrl };
 
 /**
@@ -184,12 +185,17 @@ export async function drawIdCardOnPdf(
   doc.setDrawColor(158, 184, 203);
   doc.line(offsetX + 3.6, offsetY + 58.2, offsetX + 29.5, offsetY + 58.2);
 
-  // Field 4: 6-Character QR Token
-  if (student.qrToken) {
+  // Field 4: Card Serial No. (falls back to TOKEN only when unmigrated)
+  const serialFormattedPdf = formatCardSerialNumber(student.cardSerialNumber);
+  if (serialFormattedPdf || student.qrToken) {
     doc.setTextColor(180, 83, 9); // Amber 700
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(4.8);
-    doc.text(`TOKEN: ${student.qrToken}`, offsetX + 3.6, offsetY + 62.0);
+    doc.setFontSize(4.5);
+    doc.text(
+      serialFormattedPdf ? `CARD SERIAL NO: ${serialFormattedPdf}` : `TOKEN: ${student.qrToken}`,
+      offsetX + 3.6,
+      offsetY + 62.0
+    );
   }
 
   // 7. QR Code Box
@@ -543,11 +549,16 @@ export async function generateIndividualIdCardImage(
   ctx.lineTo(29.5 * scale, 58.2 * scale);
   ctx.stroke();
 
-  // Field 4: 6-Character QR Token
-  if (student.qrToken) {
+  // Field 4: Card Serial No.
+  const serialFormattedCanvas = formatCardSerialNumber(student.cardSerialNumber);
+  if (serialFormattedCanvas || student.qrToken) {
     ctx.fillStyle = '#B45309';
-    ctx.font = 'bold 21px monospace';
-    ctx.fillText(`TOKEN: ${student.qrToken}`, 3.6 * scale, 62.0 * scale);
+    ctx.font = 'bold 19px monospace';
+    ctx.fillText(
+      serialFormattedCanvas ? `SERIAL: ${serialFormattedCanvas}` : `TOKEN: ${student.qrToken}`,
+      3.6 * scale,
+      62.0 * scale
+    );
   }
 
   // 7. QR Code Box

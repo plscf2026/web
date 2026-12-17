@@ -17,6 +17,7 @@ import {
 import { RegistrationRecord, Language } from '../types';
 import { translations } from '../i18n/translations';
 import { formatSafeQrPayload } from '../utils/tokenGenerator';
+import { formatCardSerialNumber } from '../utils/cardSerial';
 import { StudentIdCardBadge } from './idcard/StudentIdCardBadge';
 import { ParentIdCardBadge } from './idcard/ParentIdCardBadge';
 import { IdCardStore } from '../services/idCardStore';
@@ -503,6 +504,14 @@ export const TicketView: React.FC<TicketViewProps> = ({
                 </div>
               )}
             </div>
+            {formatCardSerialNumber(registration.cardSerialNumber) && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 rounded-lg border border-indigo-200 mb-1">
+                <span className="text-[10px] uppercase font-bold text-indigo-700">CARD SERIAL NO:</span>
+                <span className="text-sm font-mono font-black tracking-widest text-indigo-950">
+                  {formatCardSerialNumber(registration.cardSerialNumber)}
+                </span>
+              </div>
+            )}
             <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 rounded-lg border border-amber-300">
               <span className="text-[10px] uppercase font-bold text-amber-700">TOKEN:</span>
               <span className="text-sm font-mono font-black tracking-widest text-amber-950">

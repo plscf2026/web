@@ -211,7 +211,7 @@ serve(async (req) => {
     if (cleanId) {
       const byGId = await supabase
         .from('guardian_registrations_2027')
-        .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, year')
+        .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, card_serial_number, year')
         .eq('id', cleanId)
         .eq('year', year)
         .limit(1)
@@ -245,7 +245,7 @@ serve(async (req) => {
     } else if (cleanToken) {
       const byGTokOnly = await supabase
         .from('guardian_registrations_2027')
-        .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, year')
+        .select('id, student_registration_id, guardian_name, guardian_relation, payment_status, registration_approval_status, qr_token, card_serial_number, year')
         .eq('qr_token', cleanToken)
         .eq('year', year)
         .limit(1)
@@ -301,6 +301,7 @@ serve(async (req) => {
             parentName: guardian.guardian_name,
             parentRelation: guardian.guardian_relation || 'Guardian',
             isGuardianPass: true,
+            cardSerialNumber: guardian.card_serial_number ?? null,
             paymentStatus: guardian.payment_status,
             cardStatus: 'ELIGIBLE',
             verifiedAt: new Date().toISOString(),
@@ -311,7 +312,7 @@ serve(async (req) => {
       );
     }
 
-    const selectCols = 'id, full_name, full_name_bn, category, passing_year, last_class_attended, current_class, batch_name, t_shirt_size, payment_status, registration_approval_status, qr_token, year, has_parent, parent_name, parent_relation';
+    const selectCols = 'id, full_name, full_name_bn, category, passing_year, last_class_attended, current_class, batch_name, t_shirt_size, payment_status, registration_approval_status, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_relation';
     let registration: any = null;
     let error: any = null;
 
@@ -488,6 +489,7 @@ serve(async (req) => {
             parentName: registration.parent_name || 'Parent / Guardian',
             parentRelation: registration.parent_relation || 'Guardian',
             isGuardianPass: true,
+            cardSerialNumber: registration.guardian_card_serial_number ?? null,
             paymentStatus: registration.payment_status,
             cardStatus: cardStatus,
             verifiedAt: new Date().toISOString(),
@@ -518,6 +520,7 @@ serve(async (req) => {
           currentClass: registration.current_class || null,
           tShirtSize: registration.t_shirt_size || 'L',
           paymentStatus: registration.payment_status,
+          cardSerialNumber: registration.card_serial_number ?? null,
           cardStatus: cardStatus,
           verifiedAt: new Date().toISOString(),
         },

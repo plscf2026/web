@@ -518,6 +518,8 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     photoUrl: photoUrl || '',
     hasPhoto: Boolean(photoUrl),
     qrToken: 'XXXXXX',
+    cardSerialNumber: 450,
+    guardianCardSerialNumber: 450,
     verificationUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/ticket-verification?token=PREVIEW`,
     cardStatus: 'ELIGIBLE',
     gender: gender || undefined,
@@ -551,6 +553,8 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     batchName: currentClass ? currentClass : 'Class IX',
     batchYear: idVerificationResult?.record?.academicYear || passingYear || '2026',
     qrToken: 'P-PREV',
+    cardSerialNumber: 450,
+    guardianCardSerialNumber: 450,
     category: 'current',
   };
 

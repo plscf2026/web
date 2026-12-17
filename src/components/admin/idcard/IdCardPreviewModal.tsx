@@ -44,6 +44,7 @@ export const IdCardPreviewModal: React.FC<IdCardPreviewModalProps> = ({
         parentPhotoUrl: guardian.photo_url || student.parentPhotoUrl,
         guardianRegistrationId: resolveGuardianDisplayId(guardian),
         guardianQrToken: guardian.qr_token || student.guardianQrToken,
+        guardianCardSerialNumber: guardian.card_serial_number ?? student.guardianCardSerialNumber,
       }
     : student;
 

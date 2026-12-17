@@ -54,12 +54,18 @@ import {
   CategoryFolder,
   buildIdCardFolderHierarchy,
   filterParticipantFolders,
+  sortParticipantFolders,
   buildStudentOfficialCardData,
   buildGuardianOfficialCardData,
   exportParticipantBundleZip,
   exportBatchZip,
   exportCategoryZip,
 } from '../../../utils/idCardFolderSystem';
+import {
+  formatCardSerialNumber,
+  triggerCsvTextDownload,
+  triggerExcelDownload,
+} from '../../../utils/cardSerial';
 import { generateOfficialCardPdf } from '../../../utils/officialCardTemplates';
 import { generateBatchCombinedA4Pdf } from '../../../utils/idCardGenerator';
 import { GlobalPagination } from '../../common/GlobalPagination';
@@ -105,8 +111,9 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
   const [selectedBatchKey, setSelectedBatchKey] = useState<string | null>(null);
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
 
-  // Search & Pagination
+  // Search, Sort & Pagination
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [serialSort, setSerialSort] = useState<'default' | 'serial_asc' | 'serial_desc'>('default');
   const [participantPage, setParticipantPage] = useState<number>(1);
   const [participantPageSize, setParticipantPageSize] = useState<number>(10);
 
@@ -237,14 +244,37 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
   }, [hierarchy.allParticipants, selectedParticipantId]);
 
   const searchResults = useMemo(() => {
-    if (!searchQuery.trim()) return [];
+    if (!searchQuery.trim() && serialSort === 'default') return [];
     const pool = activeBatch
       ? activeBatch.participants
       : activeCategory
         ? activeCategory.batches.flatMap((b) => b.participants)
         : hierarchy.allParticipants;
-    return filterParticipantFolders(pool, searchQuery);
-  }, [searchQuery, activeBatch, activeCategory, hierarchy.allParticipants]);
+    const filtered = searchQuery.trim() ? filterParticipantFolders(pool, searchQuery) : pool;
+    return sortParticipantFolders(filtered, serialSort);
+  }, [searchQuery, serialSort, activeBatch, activeCategory, hierarchy.allParticipants]);
+
+  const activeExportRows = useMemo(() => {
+    const pool = searchQuery.trim() || serialSort !== 'default'
+      ? searchResults
+      : activeBatch
+        ? activeBatch.participants
+        : activeCategory
+          ? activeCategory.batches.flatMap((b) => b.participants)
+          : hierarchy.allParticipants;
+    return sortParticipantFolders(pool, serialSort === 'default' ? 'serial_asc' : serialSort).map((p) => ({
+      cardSerialNo: formatCardSerialNumber(p.studentCard.cardSerialNumber) || 'PENDING',
+      registrationId: p.memberId,
+      participantName: p.participantName,
+      category: p.studentCard.category === 'current' ? 'Current Student' : 'Alumni',
+      batch: p.batchLabel,
+      cardStatus: p.studentCard.cardStatus,
+      guardianCount: p.guardians.length,
+      guardianSerials: p.guardians
+        .map((g) => formatCardSerialNumber(g.card_serial_number) || 'PENDING')
+        .join(', '),
+    }));
+  }, [searchQuery, serialSort, searchResults, activeBatch, activeCategory, hierarchy.allParticipants]);
 
   // =========================================================================
   // DOWNLOAD HANDLERS (Reusing Official CR80 Templates & A4 Print Utilities)
@@ -743,24 +773,64 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
           )}
         </nav>
 
-        <div className="relative w-full lg:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search name, Member ID, or Guardian Token..."
-            className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-300 text-xs focus:border-emerald-500 focus:outline-hidden bg-white"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="relative flex-1 lg:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, Member ID, Card Serial (00450)..."
+              className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-300 text-xs focus:border-emerald-500 focus:outline-hidden bg-white"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <select
+            value={serialSort}
+            onChange={(e) => setSerialSort(e.target.value as any)}
+            aria-label="Sort cards by serial"
+            className="px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white focus:border-emerald-500 focus:outline-hidden"
+          >
+            <option value="default">Sort: Folder Default</option>
+            <option value="serial_asc">Card Serial ↑ (00450→)</option>
+            <option value="serial_desc">Card Serial ↓ (Latest)</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => triggerCsvTextDownload(activeExportRows, 'PLSCF_ID_Cards_Serials')}
+            disabled={activeExportRows.length === 0}
+            className="px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+            title="Export CSV preserving leading zeros"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              triggerExcelDownload(activeExportRows, 'PLSCF_ID_Cards_Serials', 'ID_Cards', [
+                'cardSerialNo',
+                'registrationId',
+                'guardianSerials',
+              ])
+            }
+            disabled={activeExportRows.length === 0}
+            className="px-2.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer flex items-center gap-1"
+            title="Export Excel (.xls) preserving leading zeros"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Excel</span>
+          </button>
         </div>
       </div>
 
@@ -770,7 +840,7 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
           <RefreshCw className="w-6 h-6 animate-spin mx-auto text-emerald-600 mb-2" />
           Loading ID Card folders from Supabase...
         </div>
-      ) : searchQuery.trim() ? (
+      ) : (searchQuery.trim() || serialSort !== 'default') && !selectedParticipantId ? (
         /* Search Results View */
         <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs space-y-4">
           <div className="flex items-center justify-between">
@@ -801,6 +871,11 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
                           <span className="font-mono text-[11px] font-bold text-emerald-700">
                             {p.memberId}
                           </span>
+                          {formatCardSerialNumber(p.studentCard.cardSerialNumber) && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 font-mono text-[10px] font-black text-amber-900">
+                              Serial #{formatCardSerialNumber(p.studentCard.cardSerialNumber)}
+                            </span>
+                          )}
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
                             {p.batchLabel}
                           </span>
@@ -913,6 +988,11 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
                   </h4>
                   <p className="text-xs font-mono text-emerald-700 font-bold">
                     ID: {activeParticipant.memberId}
+                    {formatCardSerialNumber(activeParticipant.studentCard.cardSerialNumber) && (
+                      <span className="ml-2 px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-black text-[10px]">
+                        Card Serial No: {formatCardSerialNumber(activeParticipant.studentCard.cardSerialNumber)}
+                      </span>
+                    )}
                   </p>
                   <p className="text-[11px] font-mono text-slate-500">
                     QR Token: {activeParticipant.studentCard.qrToken}
@@ -976,6 +1056,11 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
                       </h4>
                       <p className="text-xs font-mono text-indigo-700 font-bold">
                         Guardian ID: {gId}
+                        {formatCardSerialNumber(g.card_serial_number) && (
+                          <span className="ml-2 px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-black text-[10px]">
+                            Card Serial No: {formatCardSerialNumber(g.card_serial_number)}
+                          </span>
+                        )}
                       </p>
                       <p className="text-[11px] font-mono text-slate-500">
                         Guardian Token: {g.qr_token || 'N/A'} {gPhone ? `• ${gPhone}` : ''}
@@ -1079,6 +1164,11 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
                           <span className="font-mono text-xs text-emerald-700 font-bold">
                             {p.memberId}
                           </span>
+                          {formatCardSerialNumber(p.studentCard.cardSerialNumber) && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 font-mono text-[10px] font-black text-amber-900">
+                              Serial #{formatCardSerialNumber(p.studentCard.cardSerialNumber)}
+                            </span>
+                          )}
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                               p.studentCard.cardStatus === 'GENERATED'

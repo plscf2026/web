@@ -15,6 +15,7 @@ import {
   GuestPortalStatistics,
 } from '../types/guest';
 import { parseScannedInput, getCleanPassDisplayLabel } from '../utils/tokenGenerator';
+import { parseCardSerialNumber } from '../utils/cardSerial';
 import { MealControlService } from './mealControlService';
 
 const KEY_GUEST_CARDS = 'plscf_guest_cards_v1';
@@ -231,6 +232,7 @@ export class GuestService {
       batchId: c.batch_id,
       regNumber: c.reg_number,
       token: c.token,
+      cardSerialNumber: c.card_serial_number != null ? Number(c.card_serial_number) : null,
       qrPayload: c.qr_payload,
       category: c.category,
       status: c.status,
@@ -261,6 +263,7 @@ export class GuestService {
     const targetToken = (tokenParam || parsed.token || '').trim().toUpperCase();
 
     // 1. Check local cache
+    const serialQuery = parseCardSerialNumber(clean);
     const cards = this.getGuestCards();
     const foundLocal = cards.find((c) => {
       const cId = c.id.toUpperCase();
@@ -270,6 +273,7 @@ export class GuestService {
       if (targetId && (cId === targetId || cReg === targetId || cTok === targetId)) return true;
       if (targetReg && cReg === targetReg) return true;
       if (targetToken && cTok === targetToken) return true;
+      if (serialQuery !== null && c.cardSerialNumber === serialQuery) return true;
       if (parsed.raw && (cId === parsed.raw || cReg === parsed.raw || cTok === parsed.raw)) return true;
       return false;
     });
@@ -288,6 +292,9 @@ export class GuestService {
       }
       if (targetToken) {
         orClauses.push(`token.ilike.${targetToken}`);
+      }
+      if (serialQuery !== null) {
+        orClauses.push(`card_serial_number.eq.${serialQuery}`);
       }
 
       if (orClauses.length > 0) {
