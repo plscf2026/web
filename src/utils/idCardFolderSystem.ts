@@ -7,6 +7,11 @@ import {
   resolveGuardianDisplayId,
 } from './guardianBookingsView';
 import { OfficialCardData, generateOfficialCardPdf } from './officialCardTemplates';
+import {
+  formatCardSerialNumber,
+  matchesCardSerialSearch,
+  compareCardSerialNumbers,
+} from './cardSerial';
 import { generateStudentQrCodeDataUrl } from './studentQrCode';
 import { generateBatchCombinedA4Pdf } from './idCardGenerator';
 
@@ -303,15 +308,38 @@ export function filterParticipantFolders(
       p.memberId.toLowerCase().includes(q) ||
       p.registrationId.toLowerCase().includes(q) ||
       (p.studentCard.qrToken || '').toLowerCase().includes(q) ||
-      p.batchLabel.toLowerCase().includes(q);
+      p.batchLabel.toLowerCase().includes(q) ||
+      matchesCardSerialSearch(p.studentCard.cardSerialNumber, query) ||
+      matchesCardSerialSearch(p.studentCard.guardianCardSerialNumber, query);
     if (studentMatch) return true;
 
     return p.guardians.some((g) => {
       const gId = resolveGuardianDisplayId(g).toLowerCase();
       const gName = (g.guardian_name || '').toLowerCase();
       const gTok = (g.qr_token || '').toLowerCase();
-      return gId.includes(q) || gName.includes(q) || gTok.includes(q);
+      return (
+        gId.includes(q) ||
+        gName.includes(q) ||
+        gTok.includes(q) ||
+        matchesCardSerialSearch(g.card_serial_number, query)
+      );
     });
+  });
+}
+
+export function sortParticipantFolders(
+  participants: ParticipantFolder[],
+  sortMode: 'default' | 'serial_asc' | 'serial_desc'
+): ParticipantFolder[] {
+  if (sortMode === 'default') return participants;
+  const dir = sortMode === 'serial_asc' ? 'asc' : 'desc';
+  return [...participants].sort((a, b) => {
+    const cmp = compareCardSerialNumbers(
+      a.studentCard.cardSerialNumber,
+      b.studentCard.cardSerialNumber,
+      dir
+    );
+    return cmp !== 0 ? cmp : a.participantName.localeCompare(b.participantName);
   });
 }
 
@@ -351,6 +379,8 @@ export async function buildStudentOfficialCardData(
     mobile: card.contactNumber || 'N/A',
     gender: card.gender,
     token,
+    cardSerialNumber: card.cardSerialNumber,
+    cardSerialFormatted: formatCardSerialNumber(card.cardSerialNumber) || 'PENDING',
     registrationId: regId,
     photoUrl: card.photoUrl || '',
     qrDataUrl,
@@ -367,6 +397,7 @@ export async function buildGuardianOfficialCardData(
 ): Promise<OfficialCardData> {
   const guardianId = resolveGuardianDisplayId(guardian);
   const guardianToken = String(guardian.qr_token || '').trim() || card.guardianQrToken || 'TOKEN';
+  const resolvedSerial = guardian.card_serial_number ?? card.guardianCardSerialNumber;
   const studentId = card.idNumber || card.registrationId;
   const verifyUrl = `${getBaseOrigin()}/verify-parent-pass?id=${encodeURIComponent(
     guardianId
@@ -381,6 +412,8 @@ export async function buildGuardianOfficialCardData(
     mobile: resolveGuardianContact(guardian) || card.contactNumber || 'N/A',
     gender: card.gender,
     token: guardianToken,
+    cardSerialNumber: resolvedSerial,
+    cardSerialFormatted: formatCardSerialNumber(resolvedSerial) || 'PENDING',
     registrationId: guardianId,
     photoUrl: guardian.photo_url || card.parentPhotoUrl || '',
     qrDataUrl,

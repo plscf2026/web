@@ -161,7 +161,7 @@ serve(async (req) => {
       ] as const) {
         const gRes = await supabase
           .from('guardian_registrations_2027')
-          .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
+          .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, card_serial_number, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
           .eq(col, val)
           .eq('year', year)
           .maybeSingle();
@@ -219,6 +219,7 @@ serve(async (req) => {
                 parent_photo_storage_path: gMatch.photo_storage_path || null,
                 guardian_registration_id: gMatch.id,
                 guardian_qr_token: gMatch.qr_token,
+                card_serial_number: gMatch.card_serial_number ?? null,
               },
               guardian: {
                 ...gMatch,
@@ -237,7 +238,7 @@ serve(async (req) => {
       for (const col of ['id', 'qr_token'] as const) {
         const legRes = await supabase
           .from(targetTable)
-          .select('id, full_name, mobile_number, category, passing_year, current_class, batch_name, payment_status, registration_approval_status, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path')
+          .select('id, full_name, mobile_number, category, passing_year, current_class, batch_name, payment_status, registration_approval_status, registered_at, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path')
           .eq(col, cleanLookupId)
           .eq('year', year)
           .maybeSingle();
@@ -289,6 +290,7 @@ serve(async (req) => {
                 parent_relation: legacyParentReg.parent_relation || 'Guardian',
                 parent_photo_url: safeLegacyGPhoto,
                 parent_photo_storage_path: legacyParentReg.parent_photo_storage_path || null,
+                card_serial_number: legacyParentReg.guardian_card_serial_number ?? null,
               },
               guardian: null,
             },
@@ -318,7 +320,7 @@ serve(async (req) => {
       const byTokenRes = await supabase
         .from(targetTable)
         .select(
-          'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
+          'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
         )
         .eq('qr_token', registrationId.toUpperCase())
         .eq('year', year)
@@ -351,7 +353,7 @@ serve(async (req) => {
 
       const { data: guardianRow } = await supabase
         .from('guardian_registrations_2027')
-        .select('id, student_registration_id, guardian_name, guardian_phone, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year')
+        .select('id, student_registration_id, guardian_name, guardian_phone, guardian_relation, photo_url, photo_storage_path, qr_token, card_serial_number, payment_status, registration_approval_status, is_checked_in, gate_status, year')
         .eq('student_registration_id', registration.id)
         .eq('payment_status', 'paid')
         .maybeSingle();
@@ -374,6 +376,8 @@ serve(async (req) => {
             parent_photo_storage_path: resolvedParentPhotoPath,
             guardian_registration_id: guardianRow?.id || null,
             guardian_qr_token: guardianRow?.qr_token || null,
+            card_serial_number: registration.card_serial_number ?? null,
+            guardian_card_serial_number: guardianRow?.card_serial_number ?? registration.guardian_card_serial_number ?? null,
             email: null,
             address: '',
             student_id: null,
@@ -464,6 +468,7 @@ serve(async (req) => {
           parent_photo_storage_path: guardianDirect.photo_storage_path || null,
           guardian_registration_id: guardianDirect.id,
           guardian_qr_token: guardianDirect.qr_token,
+          card_serial_number: guardianDirect.card_serial_number ?? null,
         },
         guardian: {
           ...guardianDirect,

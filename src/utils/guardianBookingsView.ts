@@ -1,4 +1,5 @@
 import { FoodDistributionRecord, GateEventRecord, RegistrationRecord } from '../types';
+import { matchesCardSerialSearch } from './cardSerial';
 
 export interface GuardianBookingRecord {
   id: string;
@@ -16,6 +17,7 @@ export interface GuardianBookingRecord {
   photo_url?: string | null;
   photo_storage_path?: string | null;
   qr_token?: string | null;
+  card_serial_number?: number | null;
   registration_fee?: number | string | null;
   guardian_fee?: number | string | null;
   total_paid?: number | string | null;
@@ -260,7 +262,9 @@ export function matchesStudentOrGuardianSearch(
     (reg.qrToken || '').toLowerCase().includes(q) ||
     (reg.mobileNumber || '').includes(searchTerm.trim()) ||
     Boolean(reg.email?.toLowerCase().includes(q)) ||
-    (reg.batchName || '').toLowerCase().includes(q);
+    (reg.batchName || '').toLowerCase().includes(q) ||
+    matchesCardSerialSearch(reg.cardSerialNumber, searchTerm) ||
+    matchesCardSerialSearch(reg.guardianCardSerialNumber, searchTerm);
 
   if (studentMatch) return true;
 
@@ -275,7 +279,8 @@ export function matchesStudentOrGuardianSearch(
       gId.includes(q) ||
       gAltId.includes(q) ||
       gContact.includes(searchTerm.trim()) ||
-      gRel.includes(q)
+      gRel.includes(q) ||
+      matchesCardSerialSearch(g.card_serial_number, searchTerm)
     );
   });
 }

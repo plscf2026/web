@@ -12,6 +12,12 @@ import {
   resolveGuardianRelation,
 } from '../utils/guardianBookingsView';
 import {
+  formatCardSerialNumber,
+  compareCardSerialNumbers,
+  buildRegistrationExportRows,
+  triggerExcelDownload,
+} from '../utils/cardSerial';
+import {
   Shield,
   ShieldCheck,
   Users,
@@ -493,6 +499,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [gateFilter, setGateFilter] = useState<'all' | 'entry' | 'back' | 'not_entered' | 'in' | 'out'>('all');
   const [foodFilter, setFoodFilter] = useState<string>('all');
   const [tshirtFilter, setTshirtFilter] = useState<'all' | 'given' | 'pending'>('all');
+  const [serialSort, setSerialSort] = useState<'default' | 'serial_asc' | 'serial_desc'>('default');
   const [bookingsSubView, setBookingsSubView] = useState<'all' | 'paid' | 'pending_payments'>('all');
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState<number>(0);
   const [hasLoadedPendingCount, setHasLoadedPendingCount] = useState<boolean>(false);
@@ -1095,7 +1102,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     (foodFilter !== 'all' ? 1 : 0) +
     (tshirtFilter !== 'all' ? 1 : 0) +
     (tshirtSizeFilter !== 'all' ? 1 : 0) +
-    (batchFilter !== 'all' ? 1 : 0);
+    (batchFilter !== 'all' ? 1 : 0) +
+    (serialSort !== 'default' ? 1 : 0);
 
   const handleResetFilters = () => {
     setSearchTerm('');
@@ -1106,6 +1114,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setTshirtFilter('all');
     setTshirtSizeFilter('all');
     setBatchFilter('all');
+    setSerialSort('default');
     setRegPage(1);
   };
 
@@ -1113,7 +1122,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const confirmedGuardianCount = countConfirmedGuardianBookings(guardians, selectedYear);
 
   // Filtered registrations for selected year with comprehensive column filters
-  const filteredRegistrations = registrationsForYear.filter((r) => {
+  const filteredRegistrationsUnsorted = registrationsForYear.filter((r) => {
     const linkedGuardians = guardiansByStudent.get(r.id.trim().toUpperCase()) || [];
     const matchSearch = matchesStudentOrGuardianSearch(r, linkedGuardians, searchTerm);
 
@@ -1169,6 +1178,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       matchBatch
     );
   });
+
+  const filteredRegistrations =
+    serialSort === 'default'
+      ? filteredRegistrationsUnsorted
+      : [...filteredRegistrationsUnsorted].sort((a, b) =>
+          compareCardSerialNumbers(
+            a.cardSerialNumber,
+            b.cardSerialNumber,
+            serialSort === 'serial_asc' ? 'asc' : 'desc'
+          )
+        );
 
   // Filtered payments for Payments tab with search across Transaction ID, Invoice Number, Registration ID, and Name
   const filteredPayments = registrationsForYear.filter((r) => {
@@ -2867,11 +2887,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </button>
 
                   <button
-                    onClick={() => exportToCSV(filteredRegistrations, `PLSCF_Bookings_2027`)}
+                    onClick={() =>
+                      exportToCSV(
+                        buildRegistrationExportRows(filteredRegistrations),
+                        `PLSCF_Bookings_2027`
+                      )
+                    }
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>{t.btnExportCsv}</span>
+                  </button>
+
+                  <button
+                    onClick={() =>
+                      triggerExcelDownload(
+                        buildRegistrationExportRows(filteredRegistrations),
+                        `PLSCF_Bookings_2027`,
+                        'Registrations_2027'
+                      )
+                    }
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                    title="Export Excel (.xls) with 5-digit leading zeros preserved"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Excel</span>
                   </button>
                 </div>
               </div>
@@ -3148,6 +3188,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ))}
                     </select>
 
+                    <select
+                      value={serialSort}
+                      onChange={(e) => setSerialSort(e.target.value as any)}
+                      aria-label="Sort registrations by card serial"
+                      className="px-2.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:border-emerald-500 focus:outline-hidden bg-white shadow-2xs font-bold text-slate-700 shrink-0"
+                    >
+                      <option value="default">Sort: Latest</option>
+                      <option value="serial_asc">Serial ↑ (00450→)</option>
+                      <option value="serial_desc">Serial ↓ (Latest)</option>
+                    </select>
+
                     {activeFilterCount > 0 && (
                       <button
                         type="button"
@@ -3275,6 +3326,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <span className="font-mono text-[10px] text-emerald-700 font-bold">
                                     {reg.id}
                                   </span>
+                                  {formatCardSerialNumber(reg.cardSerialNumber) && (
+                                    <span className="px-1.5 py-0.2 bg-amber-50 text-amber-900 border border-amber-300 text-[9px] font-mono font-black rounded">
+                                      Serial #{formatCardSerialNumber(reg.cardSerialNumber)}
+                                    </span>
+                                  )}
                                   {reg.isDemo && (
                                     <span className="px-1.5 py-0.2 bg-amber-100 text-amber-800 text-[9px] font-bold rounded">
                                       DEMO SEED
@@ -3546,6 +3602,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     </div>
                                     <span className="font-mono text-[10px] text-indigo-700 font-bold block mt-0.5">
                                       {gDisplayId}
+                                      {formatCardSerialNumber(g.card_serial_number) && (
+                                        <span className="ml-1.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 font-black text-[9px]">
+                                          Serial #{formatCardSerialNumber(g.card_serial_number)}
+                                        </span>
+                                      )}
                                     </span>
                                   </div>
                                 </div>
@@ -3696,6 +3757,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <span className="font-mono text-xs text-emerald-700 font-bold">
                                 {reg.id}
                               </span>
+                              {formatCardSerialNumber(reg.cardSerialNumber) && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 text-[10px] font-mono font-black">
+                                  Serial #{formatCardSerialNumber(reg.cardSerialNumber)}
+                                </span>
+                              )}
                               <span
                                 className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${reg.category === 'former'
                                   ? 'bg-emerald-100 text-emerald-800'
@@ -5840,7 +5906,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <button
-                  onClick={() => exportToCSV(registrations, `PLSCF_All_Registrations_${selectedYear}`)}
+                  onClick={() =>
+                    exportToCSV(
+                      buildRegistrationExportRows(registrations),
+                      `PLSCF_All_Registrations_${selectedYear}`
+                    )
+                  }
                   className="p-5 rounded-2xl border-2 border-slate-200 hover:border-emerald-600 text-left transition-all cursor-pointer space-y-2 group"
                 >
                   <Download className="w-6 h-6 text-emerald-600 group-hover:scale-110 transition-transform" />

@@ -19,6 +19,7 @@
 
 import { jsPDF } from 'jspdf';
 import { studentCardSvgRaw } from '../assets/cards/studentCardSvgRaw';
+import { formatCardSerialNumber } from './cardSerial';
 import { parentCardSvgRaw } from '../assets/cards/parentCardSvgRaw';
 import { alumniCardSvgRaw } from '../assets/cards/alumniCardSvgRaw';
 import { StudentIdCardRecord } from '../types/idcard';
@@ -34,6 +35,8 @@ export interface OfficialCardData {
   mobile?: string;
   gender?: 'male' | 'female' | string | null;
   token?: string;
+  cardSerialNumber?: number | null;
+  cardSerialFormatted?: string | null;
   registrationId?: string;
   photoUrl?: string | null;
   qrDataUrl?: string | null;
@@ -303,9 +306,16 @@ export function buildOfficialCardSvg(data: OfficialCardData): string {
     `<text id="mobile-number_${uid}" x="345" y="949" font-size="${mobileFontSize}">${safeMobile}</text>`
   );
 
-  // 7. Token Number field
+  // 7. Card Serial No. field (falls back to data.token when legacy callers omit cardSerial fields)
+  const resolvedSerial =
+    formatCardSerialNumber(data.cardSerialNumber) ||
+    (data.cardSerialFormatted !== undefined && data.cardSerialFormatted !== null
+      ? String(data.cardSerialFormatted).trim()
+      : '');
   const rawToken = (
-    data.token || (cardType === 'parent' ? 'P-XXXXXX' : cardType === 'alumni' ? 'ALM-MBR-0045' : 'PLSC-DEMO-0045')
+    resolvedSerial ||
+    data.token ||
+    (cardType === 'parent' ? '00450' : cardType === 'alumni' ? '00450' : '00450')
   ).toString().trim();
   const safeToken = escapeXml(rawToken);
   const tokenFontSize = cardType === 'alumni' ? getAlumniFieldFontSize(rawToken) : '19.62';

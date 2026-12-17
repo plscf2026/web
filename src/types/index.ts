@@ -37,6 +37,8 @@ export interface RegistrationRecord {
   gatewayProvider?: string;
   registeredAt: string;
   qrToken: string;
+  cardSerialNumber?: number | null; // Global 5-digit sequential Card Serial No. (00450+)
+  guardianCardSerialNumber?: number | null; // Global 5-digit serial for linked Guardian pass
   isTShirtCollected: boolean;
   isCheckedIn?: boolean;
   gateStatus?: GateStatus;
@@ -719,16 +721,16 @@ export interface AdminAuditLog {
   adminUsername: string;
   adminRole: string;
   action:
-    | 'ADMIN_LOGIN'
-    | 'PAYMENT_VERIFIED_SERVER'
-    | 'PAYMENT_STATUS_UPDATE'
-    | 'FEE_SETTINGS_UPDATE'
-    | 'STUDENT_RECORD_UPDATE'
-    | 'STUDENT_RECORD_DELETE'
-    | 'TSHIRT_DISTRIBUTED'
-    | 'GATE_CHECKIN'
-    | 'DATABASE_BACKUP_EXPORT'
-    | 'SECURITY_AUDIT_EXECUTION';
+  | 'ADMIN_LOGIN'
+  | 'PAYMENT_VERIFIED_SERVER'
+  | 'PAYMENT_STATUS_UPDATE'
+  | 'FEE_SETTINGS_UPDATE'
+  | 'STUDENT_RECORD_UPDATE'
+  | 'STUDENT_RECORD_DELETE'
+  | 'TSHIRT_DISTRIBUTED'
+  | 'GATE_CHECKIN'
+  | 'DATABASE_BACKUP_EXPORT'
+  | 'SECURITY_AUDIT_EXECUTION';
   targetType: 'registration' | 'donation' | 'fee_settings' | 'admin_account' | 'system';
   targetId: string;
   details: string;

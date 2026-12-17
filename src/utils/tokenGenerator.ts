@@ -372,6 +372,8 @@ export function toGuardianPassRecord<T extends Record<string, any>>(
     guardianRegistrationId: guardianId,
     guardianQrToken: guardianToken,
     qrToken: guardianToken,
+    cardSerialNumber: record.guardianCardSerialNumber ?? null,
+    guardianCardSerialNumber: record.guardianCardSerialNumber ?? null,
     fullName: guardianName,
     fullNameBn: undefined,
     photoUrl: guardianPhoto || (options?.preserveZeroPii ? '' : record.photoUrl || ''),

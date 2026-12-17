@@ -12,6 +12,7 @@ export interface GuestCard {
   batchId: string; // e.g. "BATCH-2027-001"
   regNumber: string; // e.g. "PLSCF-GST-2027-0001"
   token: string; // e.g. "GST-7K9M2X-F84"
+  cardSerialNumber?: number | null; // Global 5-digit sequential Card Serial No. (00450+)
   qrPayload: string; // JSON QR string
   category: string; // e.g. "Honorary Guest", "VIP Guest", "Special Invite"
   status: GuestCardStatus;

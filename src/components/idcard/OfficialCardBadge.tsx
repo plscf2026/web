@@ -28,6 +28,7 @@ import {
   triggerBlobDownload,
 } from '../../utils/officialCardTemplates';
 import { sanitizeSvg } from '../../utils/security';
+import { formatCardSerialNumber } from '../../utils/cardSerial';
 
 export interface OfficialCardBadgeProps {
   student: StudentIdCardRecord;
@@ -290,6 +291,16 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
       : isParent
       ? parentToken
       : student.qrToken || 'TOKEN',
+    cardSerialNumber: isPreviewCard
+      ? 450
+      : isParent
+      ? student.guardianCardSerialNumber
+      : student.cardSerialNumber,
+    cardSerialFormatted: isPreviewCard
+      ? '00450'
+      : formatCardSerialNumber(
+          isParent ? student.guardianCardSerialNumber : student.cardSerialNumber
+        ) || 'PENDING',
     registrationId: isPreviewCard
       ? 'PLSC-XXXX-XXXX'
       : isParent
