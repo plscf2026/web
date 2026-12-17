@@ -9,6 +9,11 @@ import JSZip from 'jszip';
 import { GuestCard, GuestBatch } from '../types/guest';
 import { renderGuestCardSvg } from './guestCardTemplate';
 import { generateStudentQrCodeDataUrl } from './studentQrCode';
+import {
+  HIGH_RES_CARD_WIDTH,
+  HIGH_RES_CARD_HEIGHT,
+  prepareSvgForHighResRasterization,
+} from './officialCardTemplates';
 
 // Dimensions in millimeters for standard CR80 / 60mm x 90mm Guest Badge
 export const GUEST_CARD_DIMENSIONS = {
@@ -40,8 +45,8 @@ export async function generateGuestCardSvg(card: GuestCard): Promise<string> {
  */
 export async function convertSvgToPng(
   svgString: string,
-  width = 900,
-  height = 1350
+  width = HIGH_RES_CARD_WIDTH,
+  height = HIGH_RES_CARD_HEIGHT
 ): Promise<{ blob: Blob; dataUrl: string }> {
   // Check if browser environment
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -52,53 +57,71 @@ export async function convertSvgToPng(
 
   return new Promise((resolve, reject) => {
     try {
-      const img = new Image();
-      const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-      const url = URL.createObjectURL(svgBlob);
+      const startLoad = () => {
+        const img = new Image();
+        const sizedSvg = prepareSvgForHighResRasterization(svgString, width, height);
+        const svgBlob = new Blob([sizedSvg], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(svgBlob);
 
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            URL.revokeObjectURL(url);
-            reject(new Error('Canvas 2D context not available'));
-            return;
-          }
-
-          // Anti-aliased high-quality drawing
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, width, height);
-
-          URL.revokeObjectURL(url);
-          const dataUrl = canvas.toDataURL('image/png', 1.0);
-
-          canvas.toBlob(
-            (blob) => {
-              if (blob) {
-                resolve({ blob, dataUrl });
-              } else {
-                reject(new Error('Failed to generate PNG blob from canvas'));
+        img.onload = () => {
+          const draw = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                URL.revokeObjectURL(url);
+                reject(new Error('Canvas 2D context not available'));
+                return;
               }
-            },
-            'image/png',
-            1.0
-          );
-        } catch (canvasErr) {
+
+              // Anti-aliased high-quality drawing at 1800x2700 (~762 DPI on 60x90mm)
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = 'high';
+              ctx.drawImage(img, 0, 0, width, height);
+
+              URL.revokeObjectURL(url);
+              const dataUrl = canvas.toDataURL('image/png', 1.0);
+
+              canvas.toBlob(
+                (blob) => {
+                  if (blob) {
+                    resolve({ blob, dataUrl });
+                  } else {
+                    reject(new Error('Failed to generate PNG blob from canvas'));
+                  }
+                },
+                'image/png',
+                1.0
+              );
+            } catch (canvasErr) {
+              URL.revokeObjectURL(url);
+              reject(canvasErr);
+            }
+          };
+
+          if (typeof img.decode === 'function') {
+            img.decode().then(draw, draw);
+          } else {
+            draw();
+          }
+        };
+
+        img.onerror = (e) => {
           URL.revokeObjectURL(url);
-          reject(canvasErr);
-        }
+          reject(new Error(`Failed to load SVG into Image: ${e}`));
+        };
+
+        img.src = url;
       };
 
-      img.onerror = (e) => {
-        URL.revokeObjectURL(url);
-        reject(new Error(`Failed to load SVG into Image: ${e}`));
-      };
-
-      img.src = url;
+      const fontsReady = (document as any)?.fonts?.ready;
+      if (fontsReady && typeof fontsReady.then === 'function') {
+        fontsReady.then(startLoad, startLoad);
+      } else {
+        startLoad();
+      }
     } catch (err) {
       reject(err);
     }
@@ -112,7 +135,7 @@ export async function generateGuestCardPng(
   card: GuestCard
 ): Promise<{ blob: Blob; dataUrl: string }> {
   const svg = await generateGuestCardSvg(card);
-  return convertSvgToPng(svg, 900, 1350);
+  return convertSvgToPng(svg, HIGH_RES_CARD_WIDTH, HIGH_RES_CARD_HEIGHT);
 }
 
 /**
@@ -127,6 +150,7 @@ export async function generateIndividualGuestCardPdf(
     orientation: 'portrait',
     unit: 'mm',
     format: [GUEST_CARD_DIMENSIONS.widthMm, GUEST_CARD_DIMENSIONS.heightMm],
+    compress: true,
   });
 
   doc.addImage(
@@ -137,7 +161,7 @@ export async function generateIndividualGuestCardPdf(
     GUEST_CARD_DIMENSIONS.widthMm,
     GUEST_CARD_DIMENSIONS.heightMm,
     undefined,
-    'FAST'
+    'SLOW'
   );
 
   const pdfBlob = doc.output('blob');
@@ -221,7 +245,7 @@ export async function generateGuestBatchA4Pdf(
       // Render card image
       try {
         const { dataUrl } = await generateGuestCardPng(card);
-        doc.addImage(dataUrl, 'PNG', x, y, cardW, cardH, undefined, 'FAST');
+        doc.addImage(dataUrl, 'PNG', x, y, cardW, cardH, undefined, 'SLOW');
       } catch (err) {
         console.warn(`[GuestCardGenerator] Error rendering card ${card.id}:`, err);
         // Fallback placeholder rectangle

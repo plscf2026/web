@@ -9,6 +9,11 @@ import JSZip from 'jszip';
 import { StaffCard } from '../types/staffCard';
 import { renderStaffCardSvg } from './staffCardTemplate';
 import { generateStudentQrCodeDataUrl } from './studentQrCode';
+import {
+  HIGH_RES_CARD_WIDTH,
+  HIGH_RES_CARD_HEIGHT,
+  prepareSvgForHighResRasterization,
+} from './officialCardTemplates';
 
 // Dimensions in millimeters for standard CR80 / 60mm x 90mm Staff Badge
 export const STAFF_CARD_DIMENSIONS = {
@@ -41,8 +46,8 @@ export async function generateStaffCardSvg(card: StaffCard): Promise<string> {
  */
 export async function convertSvgToPng(
   svgString: string,
-  width = 900,
-  height = 1350
+  width = HIGH_RES_CARD_WIDTH,
+  height = HIGH_RES_CARD_HEIGHT
 ): Promise<{ blob: Blob; dataUrl: string }> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     const dummyBlob = new Blob([svgString], { type: 'image/svg+xml' });
@@ -51,51 +56,71 @@ export async function convertSvgToPng(
 
   return new Promise((resolve, reject) => {
     try {
-      const img = new Image();
-      const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-      const url = URL.createObjectURL(svgBlob);
+      const startLoad = () => {
+        const img = new Image();
+        const sizedSvg = prepareSvgForHighResRasterization(svgString, width, height);
+        const svgBlob = new Blob([sizedSvg], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(svgBlob);
 
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            URL.revokeObjectURL(url);
-            reject(new Error('Canvas 2D context not available'));
-            return;
-          }
-
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, width, height);
-          ctx.drawImage(img, 0, 0, width, height);
-
-          URL.revokeObjectURL(url);
-          canvas.toBlob(
-            (blob) => {
-              if (blob) {
-                const dataUrl = canvas.toDataURL('image/png');
-                resolve({ blob, dataUrl });
-              } else {
-                reject(new Error('Failed to convert canvas to blob'));
+        img.onload = () => {
+          const draw = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = width;
+              canvas.height = height;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                URL.revokeObjectURL(url);
+                reject(new Error('Canvas 2D context not available'));
+                return;
               }
-            },
-            'image/png',
-            1.0
-          );
-        } catch (err) {
+
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = 'high';
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, width, height);
+              ctx.drawImage(img, 0, 0, width, height);
+
+              URL.revokeObjectURL(url);
+              canvas.toBlob(
+                (blob) => {
+                  if (blob) {
+                    const dataUrl = canvas.toDataURL('image/png', 1.0);
+                    resolve({ blob, dataUrl });
+                  } else {
+                    reject(new Error('Failed to convert canvas to blob'));
+                  }
+                },
+                'image/png',
+                1.0
+              );
+            } catch (err) {
+              URL.revokeObjectURL(url);
+              reject(err);
+            }
+          };
+
+          if (typeof img.decode === 'function') {
+            img.decode().then(draw, draw);
+          } else {
+            draw();
+          }
+        };
+
+        img.onerror = (e) => {
           URL.revokeObjectURL(url);
-          reject(err);
-        }
+          reject(new Error(`Failed to load SVG into image: ${e}`));
+        };
+
+        img.src = url;
       };
 
-      img.onerror = (e) => {
-        URL.revokeObjectURL(url);
-        reject(new Error(`Failed to load SVG into image: ${e}`));
-      };
-
-      img.src = url;
+      const fontsReady = (document as any)?.fonts?.ready;
+      if (fontsReady && typeof fontsReady.then === 'function') {
+        fontsReady.then(startLoad, startLoad);
+      } else {
+        startLoad();
+      }
     } catch (err) {
       reject(err);
     }
@@ -109,7 +134,7 @@ export async function generateStaffCardPng(
   card: StaffCard
 ): Promise<{ blob: Blob; dataUrl: string }> {
   const svg = await generateStaffCardSvg(card);
-  return convertSvgToPng(svg, 900, 1350);
+  return convertSvgToPng(svg, HIGH_RES_CARD_WIDTH, HIGH_RES_CARD_HEIGHT);
 }
 
 /**
@@ -134,7 +159,7 @@ export async function generateIndividualStaffCardPdf(
     STAFF_CARD_DIMENSIONS.widthMm,
     STAFF_CARD_DIMENSIONS.heightMm,
     undefined,
-    'FAST'
+    'SLOW'
   );
 
   const pdfBlob = doc.output('blob');
@@ -202,7 +227,7 @@ export async function generateStaffBatchA4Pdf(
 
       // Render high-res PNG image
       const { dataUrl } = await generateStaffCardPng(card);
-      doc.addImage(dataUrl, 'PNG', x, y, cardW, cardH, undefined, 'FAST');
+      doc.addImage(dataUrl, 'PNG', x, y, cardW, cardH, undefined, 'SLOW');
     }
   }
 

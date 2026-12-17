@@ -322,6 +322,7 @@ export const OfficialCardBadge: React.FC<OfficialCardBadgeProps> = ({
     cardData.mobile || '',
     cardData.gender || '',
     cardData.token || '',
+    cardData.cardSerialFormatted || '',
     cardData.registrationId || '',
     cardData.photoUrl || '',
     cardData.qrDataUrl || '',

@@ -99,10 +99,6 @@
       <feGaussianBlur in="SourceAlpha" stdDeviation=".9" />
       <feOffset dx=".7" dy="1.25" />
       <feComposite in2="SourceAlpha" operator="out" />
-      <feMerge>
-        <feMergeNode />
-        <feMergeNode in="SourceGraphic" />
-      </feMerge>
     </filter>
     <g id="laurel-leaf">
       <path d="M0-2C-6.7-6.3-8.5-13.9-6.2-20.2C-4.5-25.3-.3-28.4 3.2-32.7C2.5-28 6.2-22.7 6.4-17.7C7.1-10.1 3.6-5.5 0-2Z" fill="url(#laurel-gold)" stroke="#9a5a48" stroke-width=".35" stroke-linejoin="round" />
@@ -164,6 +160,10 @@
 
     <circle cx="450" cy="140" r="143" fill="url(#crest-halo)" />
     <g filter="url(#laurel-relief)">
+      <use xlink:href="#laurel" />
+      <use xlink:href="#laurel" transform="translate(900 0) scale(-1 1)" />
+    </g>
+    <g>
       <use id="laurel-left" xlink:href="#laurel" />
       <use id="laurel-right" xlink:href="#laurel" transform="translate(900 0) scale(-1 1)" />
     </g>

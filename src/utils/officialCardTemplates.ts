@@ -361,13 +361,36 @@ export function buildOfficialCardSvg(data: OfficialCardData): string {
   return svg;
 }
 
+export const HIGH_RES_CARD_WIDTH = 1800;
+export const HIGH_RES_CARD_HEIGHT = 2700;
+
+/**
+ * Rewrite root <svg> physical units (e.g. width="60mm" height="90mm") to explicit
+ * high-resolution pixel dimensions (1800x2700 = 762 DPI at 60x90mm) when rasterizing
+ * via offscreen Image + Canvas so Safari/WebKit and mobile browsers do not allocate
+ * low-DPI (~227x340px) offscreen buffers for vector shapes, gradients, or shadows.
+ */
+export function prepareSvgForHighResRasterization(
+  svgString: string,
+  width = HIGH_RES_CARD_WIDTH,
+  height = HIGH_RES_CARD_HEIGHT
+): string {
+  return svgString.replace(/<svg\b([^>]*)>/i, (_fullMatch, attrs) => {
+    let updatedAttrs = attrs
+      .replace(/\s+width="[^"]*"/i, '')
+      .replace(/\s+height="[^"]*"/i, '');
+    updatedAttrs = ` width="${width}" height="${height}"${updatedAttrs}`;
+    return `<svg${updatedAttrs}>`;
+  });
+}
+
 /**
  * Convert an SVG string into a high-resolution HTML5 Canvas
  */
 export function rasterizeSvgToCanvas(
   svgString: string,
-  width = 900,
-  height = 1350
+  width = HIGH_RES_CARD_WIDTH,
+  height = HIGH_RES_CARD_HEIGHT
 ): Promise<HTMLCanvasElement> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') {
@@ -384,46 +407,56 @@ export function rasterizeSvgToCanvas(
       return;
     }
 
-    const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    const URLObj: typeof URL =
-      (typeof window !== 'undefined' && ((window as any).URL || (window as any).webkitURL)) || URL;
-    const blobUrl = URLObj.createObjectURL(svgBlob);
+    const startLoad = () => {
+      const sizedSvg = prepareSvgForHighResRasterization(svgString, width, height);
+      const svgBlob = new Blob([sizedSvg], { type: 'image/svg+xml;charset=utf-8' });
+      const URLObj: typeof URL =
+        (typeof window !== 'undefined' && ((window as any).URL || (window as any).webkitURL)) || URL;
+      const blobUrl = URLObj.createObjectURL(svgBlob);
 
-    const img = new Image();
-    img.onload = () => {
-      const drawToCanvas = () => {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, width, height);
-        URLObj.revokeObjectURL(blobUrl);
-        resolve(canvas);
+      const img = new Image();
+      img.onload = () => {
+        const drawToCanvas = () => {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, width, height);
+          URLObj.revokeObjectURL(blobUrl);
+          resolve(canvas);
+        };
+        // Wait for nested base64 <image> elements inside the SVG to decode before drawing (Safari/WebKit fix)
+        if (typeof img.decode === 'function') {
+          img.decode().then(drawToCanvas, drawToCanvas);
+        } else {
+          drawToCanvas();
+        }
       };
-      // Wait for nested base64 <image> elements inside the SVG to decode before drawing (Safari/WebKit fix)
-      if (typeof img.decode === 'function') {
-        img.decode().then(drawToCanvas, drawToCanvas);
-      } else {
-        drawToCanvas();
-      }
+      img.onerror = (e) => {
+        URLObj.revokeObjectURL(blobUrl);
+        reject(new Error(`Failed to load SVG into image element: ${e}`));
+      };
+      img.src = blobUrl;
     };
-    img.onerror = (e) => {
-      URLObj.revokeObjectURL(blobUrl);
-      reject(new Error(`Failed to load SVG into image element: ${e}`));
-    };
-    img.src = blobUrl;
+
+    const fontsReady = (document as any)?.fonts?.ready;
+    if (fontsReady && typeof fontsReady.then === 'function') {
+      fontsReady.then(startLoad, startLoad);
+    } else {
+      startLoad();
+    }
   });
 }
 
 async function rasterizeOfficialCardCanvas(data: OfficialCardData): Promise<HTMLCanvasElement> {
   const readyData = await preloadCardAssets(data);
   const svgString = buildOfficialCardSvg(readyData);
-  // Render all official cards (Student, Guardian, Alumni) at 2x (1800x2700, ~760 DPI on 60x90mm)
-  // so small facade lettering and details remain razor-sharp in exported PNGs and PDFs.
+  // Render all official cards (Student, Guardian, Alumni) at 1800x2700 (~762 DPI on 60x90mm)
+  // so small facade lettering, laurel branches, and details remain razor-sharp in all exports.
   return rasterizeSvgToCanvas(svgString, 1800, 2700);
 }
 
 async function renderOfficialCardPngDataUrl(data: OfficialCardData): Promise<string> {
   const canvas = await rasterizeOfficialCardCanvas(data);
-  return canvas.toDataURL('image/png');
+  return canvas.toDataURL('image/png', 1.0);
 }
 
 /**
@@ -434,14 +467,33 @@ export async function generateOfficialCardImage(
 ): Promise<{ dataUrl: string; blob: Blob }> {
   const canvas = await rasterizeOfficialCardCanvas(data);
 
-  const dataUrl = canvas.toDataURL('image/png');
+  const dataUrl = canvas.toDataURL('image/png', 1.0);
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => {
       if (b) resolve(b);
       else reject(new Error('Canvas toBlob returned null'));
-    }, 'image/png');
+    }, 'image/png', 1.0);
   });
 
+  return { dataUrl, blob };
+}
+
+/**
+ * Generate a standalone high-resolution individual ID Card Photo (JPG, 762 DPI)
+ */
+export async function generateOfficialCardJpg(
+  data: OfficialCardData,
+  quality = 0.98
+): Promise<{ dataUrl: string; blob: Blob }> {
+  const canvas = await rasterizeOfficialCardCanvas(data);
+  const safeQuality = Math.min(1, Math.max(0.85, quality));
+  const dataUrl = canvas.toDataURL('image/jpeg', safeQuality);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => {
+      if (b) resolve(b);
+      else reject(new Error('Canvas toBlob returned null'));
+    }, 'image/jpeg', safeQuality);
+  });
   return { dataUrl, blob };
 }
 
@@ -461,7 +513,7 @@ export function buildPdfFromCardDataUrl(
     compress: true,
   });
 
-  doc.addImage(dataUrl, 'PNG', 0, 0, 60, 90, undefined, 'FAST');
+  doc.addImage(dataUrl, 'PNG', 0, 0, 60, 90, undefined, 'SLOW');
 
   const arrayBuffer = doc.output('arraybuffer');
   const pdfBlob = new Blob([arrayBuffer], { type: 'application/pdf' });
@@ -514,13 +566,16 @@ export async function printOfficialCard(
     return;
   }
 
-  const triggerPrint = () => {
+  let hasPrinted = false;
+  const triggerPrintOnce = () => {
+    if (hasPrinted) return;
+    hasPrinted = true;
     setTimeout(() => {
       iframe?.contentWindow?.focus();
       iframe?.contentWindow?.print();
-    }, 250);
+    }, 150);
   };
-  iframe.onload = triggerPrint;
+  iframe.onload = null;
 
   doc.open();
   doc.write(`
@@ -570,7 +625,12 @@ export async function printOfficialCard(
     </html>
   `);
   doc.close();
-  triggerPrint();
+
+  const imgEl = doc.querySelector('img');
+  if (imgEl && typeof imgEl.decode === 'function') {
+    await imgEl.decode().catch(() => {});
+  }
+  triggerPrintOnce();
 }
 
 export interface MobileDownloadContext {
