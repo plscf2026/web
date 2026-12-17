@@ -1092,6 +1092,14 @@ export class PayStationService {
       serverVerificationSignature: signature,
       verificationTimestamp: nowIso,
       verifiedBy: 'PAYSTATION_GATEWAY',
+      cardSerialNumber:
+        rpcResPayload?.card_serial_number != null
+          ? Number(rpcResPayload.card_serial_number)
+          : undefined,
+      guardianCardSerialNumber:
+        rpcResPayload?.guardian_card_serial_number != null
+          ? Number(rpcResPayload.guardian_card_serial_number)
+          : undefined,
     };
 
     // Authoritative payment verification on Supabase server via SECURITY DEFINER rpc_verify_payment.
@@ -1150,6 +1158,20 @@ export class PayStationService {
         }
         console.warn('[PayStation] Supabase verification notice:', err);
       }
+    }
+
+    if (verifiedOnServer && record.cardSerialNumber == null && typeof window !== 'undefined') {
+      try {
+        const lookupRes = await SupabaseService.lookupVerifiedTicket(record.id, '').catch(() => null);
+        const match =
+          lookupRes?.registrations?.find((r) => r.id === record.id) || lookupRes?.registration;
+        if (match?.cardSerialNumber != null) {
+          record.cardSerialNumber = match.cardSerialNumber;
+        }
+        if (match?.guardianCardSerialNumber != null) {
+          record.guardianCardSerialNumber = match.guardianCardSerialNumber;
+        }
+      } catch {}
     }
 
     AppStore.addRegistration(record, year, { skipCloudSync: verifiedOnServer });

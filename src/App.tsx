@@ -417,7 +417,11 @@ export default function App() {
         const resolveDeepLinkTicket = async (): Promise<RegistrationRecord | null> => {
           // 1. If Parent / Guardian ID card QR was scanned, ALWAYS resolve the Guardian record (never the Student card)
           if (isParentPassDeepLink) {
-            if (local && (local.participantType === 'guardian' || (local.hasParent && local.guardianRegistrationId))) {
+            if (
+              local &&
+              (local.participantType === 'guardian' || (local.hasParent && local.guardianRegistrationId)) &&
+              (local.guardianCardSerialNumber != null || local.cardSerialNumber != null)
+            ) {
               return local.participantType === 'guardian' ? local : toGuardianPassRecord(local);
             }
 
@@ -452,10 +456,11 @@ export default function App() {
           }
 
           // 2. Standard Student / Alumni ID card scan
-          // If locally cached former student record lacks lastClassAttended, refresh from Supabase first.
+          // If locally cached student record lacks lastClassAttended or cardSerialNumber, refresh from Supabase first.
           if (
             local &&
             local.participantType !== 'guardian' &&
+            local.cardSerialNumber != null &&
             !(local.category === 'former' && !local.lastClassAttended?.trim())
           ) {
             return local;

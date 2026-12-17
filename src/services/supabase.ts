@@ -534,6 +534,8 @@ export const REGISTRATION_SELECT_COLUMNS = [
   'verified_by',
   'registered_at',
   'qr_token',
+  'card_serial_number',
+  'guardian_card_serial_number',
   'is_tshirt_collected',
   'is_checked_in',
   'gate_status',

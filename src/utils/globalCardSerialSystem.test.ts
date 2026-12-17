@@ -21,6 +21,8 @@ import { matchesStudentOrGuardianSearch, GuardianBookingRecord } from './guardia
 import { RegistrationRecord } from '../types';
 import { StudentIdCardRecord } from '../types/idcard';
 import { GuestCard } from '../types/guest';
+import { REGISTRATION_SELECT_COLUMNS, fromRegistrationDbRow } from '../services/supabase';
+import { IdCardStore, fromStudentIdCardDbRow } from '../services/idCardStore';
 
 test('1. Global 5-digit card serial formatting, parsing, and boundary validation (00450 .. 99999)', () => {
   assert.equal(CARD_SERIAL_START, 450);
@@ -317,4 +319,52 @@ test('6. SQL Migration & Rollback enforce global counter from 00450, exhaustion 
   assert.match(rollbackSql, /DROP TABLE IF EXISTS public\.card_serial_registry/);
   assert.match(rollbackSql, /DROP TABLE IF EXISTS public\.card_serial_counter/);
   assert.match(rollbackSql, /DROP COLUMN IF EXISTS card_serial_number/);
+});
+
+test('7. Regression: REGISTRATION_SELECT_COLUMNS and IdCardStore preserve cardSerialNumber & never fall back to PENDING when assigned', () => {
+  assert.ok(REGISTRATION_SELECT_COLUMNS.includes('card_serial_number'));
+  assert.ok(REGISTRATION_SELECT_COLUMNS.includes('guardian_card_serial_number'));
+
+  const mapped = fromRegistrationDbRow({
+    id: 'PLSCF-2027-C83541',
+    full_name: 'Hasib Hossain',
+    category: 'current',
+    current_class: '9',
+    batch_name: 'Class 9',
+    mobile_number: '01712187359',
+    payment_status: 'paid',
+    qr_token: 'ABCDEF',
+    card_serial_number: 701,
+    guardian_card_serial_number: 702,
+    year: 2027,
+  });
+  assert.equal(mapped.cardSerialNumber, 701);
+  assert.equal(mapped.guardianCardSerialNumber, 702);
+
+  const built = IdCardStore.getOrBuildCardForRegistration(mapped);
+  assert.equal(built.cardSerialNumber, 701);
+  assert.equal(built.guardianCardSerialNumber, 702);
+
+  // Sync with registrations on both create & update must retain cardSerialNumber
+  const syncedFirst = IdCardStore.syncWithRegistrations([mapped]);
+  const firstItem = syncedFirst.find((c) => c.registrationId === 'PLSCF-2027-C83541');
+  assert.equal(firstItem?.cardSerialNumber, 701);
+  assert.equal(firstItem?.guardianCardSerialNumber, 702);
+
+  const syncedSecond = IdCardStore.syncWithRegistrations([{ ...mapped, fullName: 'Updated Name' }]);
+  const secondItem = syncedSecond.find((c) => c.registrationId === 'PLSCF-2027-C83541');
+  assert.equal(secondItem?.cardSerialNumber, 701);
+  assert.equal(secondItem?.guardianCardSerialNumber, 702);
+
+  // DB card row mapping preserves serial
+  const dbMapped = fromStudentIdCardDbRow({
+    id: 'IDC-PLSCF-2027-C83541',
+    registration_id: 'PLSCF-2027-C83541',
+    student_name: 'Hasib Hossain',
+    qr_token: 'ABCDEF',
+    card_serial_number: 701,
+    guardian_card_serial_number: 702,
+  });
+  assert.equal(dbMapped.cardSerialNumber, 701);
+  assert.equal(dbMapped.guardianCardSerialNumber, 702);
 });

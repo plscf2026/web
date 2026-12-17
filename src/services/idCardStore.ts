@@ -533,7 +533,8 @@ export class IdCardStore {
       guardianRegistrationId: effectiveGuardianId,
       guardianQrToken: effectiveGuardianToken,
       cardSerialNumber: reg.cardSerialNumber ?? null,
-      guardianCardSerialNumber: reg.guardianCardSerialNumber ?? null,
+      guardianCardSerialNumber:
+        reg.guardianCardSerialNumber ?? (isGuardianRecord ? reg.cardSerialNumber ?? null : null),
       pdfStoragePath: `STUDENT_ID_CARDS/Batch_${batchYear || 'REVIEW'}/Individual_Cards/${isGuardianRecord ? 'Guardian' : 'Student'}_${safeId.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
       cardDimensions: '54x86mm',
       version: 1,
@@ -623,6 +624,8 @@ export class IdCardStore {
           parentPhotoUrl: reg.parentPhotoUrl || existing.parentPhotoUrl,
           guardianRegistrationId: reg.guardianRegistrationId || existing.guardianRegistrationId,
           guardianQrToken: reg.guardianQrToken || existing.guardianQrToken,
+          cardSerialNumber: reg.cardSerialNumber ?? existing.cardSerialNumber ?? null,
+          guardianCardSerialNumber: reg.guardianCardSerialNumber ?? existing.guardianCardSerialNumber ?? null,
           cardStatus: isFlagged
             ? 'FLAGGED_REVIEW'
             : existing.cardStatus === 'FLAGGED_REVIEW'
@@ -668,6 +671,8 @@ export class IdCardStore {
           parentPhotoUrl: reg.parentPhotoUrl,
           guardianRegistrationId: reg.guardianRegistrationId,
           guardianQrToken: reg.guardianQrToken,
+          cardSerialNumber: reg.cardSerialNumber ?? null,
+          guardianCardSerialNumber: reg.guardianCardSerialNumber ?? null,
           reviewReason: isFlagged ? reviewReason : undefined,
           pdfStoragePath: `STUDENT_ID_CARDS/Batch_${batchYear || 'REVIEW'}/Individual_Cards/Student_${safeId.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
           cardDimensions: '54x86mm',
@@ -999,6 +1004,8 @@ export class IdCardStore {
               generatedAt: dbCard.generatedAt || c.generatedAt,
               generatedBy: dbCard.generatedBy || c.generatedBy,
               pdfStoragePath: dbCard.pdfStoragePath || c.pdfStoragePath,
+              cardSerialNumber: dbCard.cardSerialNumber ?? c.cardSerialNumber ?? null,
+              guardianCardSerialNumber: dbCard.guardianCardSerialNumber ?? c.guardianCardSerialNumber ?? null,
             };
           }
           return c;
