@@ -4,6 +4,7 @@ import {
   Sparkles,
   QrCode,
   Download,
+  Image as ImageIcon,
   Search,
   CheckCircle,
   XCircle,
@@ -30,11 +31,15 @@ import {
 } from '../../../types/guest';
 import { GuestService } from '../../../services/guestService';
 import {
+  generateGuestCardSvg,
   downloadGuestCardPng,
+  downloadGuestCardJpg,
   downloadIndividualGuestCardPdf,
   downloadGuestBatchPdf,
   downloadGuestBatchZip,
+  printGuestCard,
 } from '../../../utils/guestCardGenerator';
+import { sanitizeSvg } from '../../../utils/security';
 import { parseScannedInput, getCleanPassDisplayLabel } from '../../../utils/tokenGenerator';
 import {
   formatCardSerialNumber,
@@ -97,6 +102,7 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
 
   // Modals & Action States
   const [selectedCardForInspection, setSelectedCardForInspection] = useState<GuestCard | null>(null);
+  const [inspectionPreviewSvg, setInspectionPreviewSvg] = useState<string>('');
   const [cardToRevoke, setCardToRevoke] = useState<GuestCard | null>(null);
   const [revocationReason, setRevocationReason] = useState('');
   const [isRevoking, setIsRevoking] = useState(false);
@@ -134,6 +140,25 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
       window.removeEventListener('plscf_all_stations_synced', onGuestSync);
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedCardForInspection) {
+      setInspectionPreviewSvg('');
+      return;
+    }
+    generateGuestCardSvg(selectedCardForInspection)
+      .then((svg) => {
+        if (active) setInspectionPreviewSvg(svg);
+      })
+      .catch((err) => {
+        console.warn('[GuestManagementTab] Live SVG preview failed:', err);
+        if (active) setInspectionPreviewSvg('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedCardForInspection]);
 
   // Filtered & Sorted Cards List
   const filteredCards = useMemo(() => {
@@ -1233,6 +1258,16 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
                             <Download className="w-3.5 h-3.5" />
                           </button>
 
+                          {/* Print Individual Card */}
+                          <button
+                            type="button"
+                            onClick={() => printGuestCard(card)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-indigo-100 hover:text-indigo-900 text-slate-700 transition-colors cursor-pointer"
+                            title="Print Guest Gate Pass"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+
                           {/* Download Individual PDF */}
                           <button
                             type="button"
@@ -1240,7 +1275,7 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
                             className="p-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 hover:text-amber-900 text-slate-700 transition-colors cursor-pointer"
                             title="Download Single Card PDF"
                           >
-                            <Printer className="w-3.5 h-3.5" />
+                            <FileArchive className="w-3.5 h-3.5" />
                           </button>
 
                           {/* Revoke Button (Requirement 7) */}
@@ -1307,6 +1342,16 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
 
             {/* Content */}
             <div className="p-6 space-y-5">
+              {/* Live High-Res Vector Card Preview */}
+              {inspectionPreviewSvg && (
+                <div className="flex justify-center">
+                  <div
+                    className="w-full max-w-[230px] aspect-[60/90] rounded-2xl overflow-hidden shadow-xl border border-amber-200 bg-white [&>svg]:w-full [&>svg]:h-full [&>svg]:block"
+                    dangerouslySetInnerHTML={{ __html: sanitizeSvg(inspectionPreviewSvg) }}
+                  />
+                </div>
+              )}
+
               {/* Card Meta Box */}
               <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
                 <div className="flex justify-between items-center">
@@ -1424,23 +1469,41 @@ export const GuestManagementTab: React.FC<GuestManagementTabProps> = ({
               </div>
 
               {/* Action Buttons */}
-              <div className="flex items-center gap-2 pt-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => printGuestCard(selectedCardForInspection)}
+                  className="py-2.5 px-2 rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4 text-amber-300" />
+                  <span>Print</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => downloadGuestCardPng(selectedCardForInspection)}
-                  className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                  className="py-2.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                 >
                   <Download className="w-4 h-4 text-amber-400" />
-                  <span>Download PNG</span>
+                  <span>PNG</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => downloadGuestCardJpg(selectedCardForInspection)}
+                  className="py-2.5 px-2 rounded-xl bg-purple-900 hover:bg-purple-800 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <ImageIcon className="w-4 h-4 text-amber-300" />
+                  <span>JPG</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => downloadIndividualGuestCardPdf(selectedCardForInspection)}
-                  className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                  className="py-2.5 px-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4" />
-                  <span>Download PDF</span>
+                  <FileArchive className="w-4 h-4" />
+                  <span>PDF</span>
                 </button>
               </div>
             </div>

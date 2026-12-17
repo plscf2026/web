@@ -119,7 +119,7 @@ test('3. All four card SVG templates replace ONLY designated label/value with Ca
   assert.ok(parentSvg.includes('PLSCF-2027-G10045'), 'Guardian Registration ID must remain unchanged');
   assert.equal(parentSvg.includes('GD4421'), false, 'Guardian qr_token must not appear in serial slot');
 
-  // D. Guest Card: Guest Member No., Guest ID, Guest Type, Program Date, Pass Status intact; Token No. -> Card Serial No., value -> 00453
+  // D. Guest Card: Guest Member No., GUEST PASS heading, Guest Number (replacing Guest Type on card only), Program Date 28–29 JAN 2027, Pass Status intact; Token No. -> Card Serial No., value -> 00453
   const guestCard: GuestCard = {
     id: 'GUEST-0001',
     batchId: 'BATCH-2027-001',
@@ -137,9 +137,12 @@ test('3. All four card SVG templates replace ONLY designated label/value with Ca
   assert.ok(guestSvg.includes('Card Serial No.'), 'Guest card must replace Token No. with Card Serial No.');
   assert.ok(guestSvg.includes('>00453<'), 'Guest card must show 5-digit serial 00453');
   assert.ok(guestSvg.includes('PLSCF-GST-2027-0001'), 'Guest Member No. must remain unchanged');
-  assert.ok(guestSvg.includes('GUEST-0001 - GUEST PASS'), 'Guest ID header must remain unchanged');
-  assert.ok(guestSvg.includes('Honorary Guest'), 'Guest Type must remain unchanged');
-  assert.ok(guestSvg.includes('22-23 JAN 2027'), 'Program Date must remain unchanged');
+  assert.ok(guestSvg.includes('>GUEST PASS<'), 'Guest card heading must display GUEST PASS only');
+  assert.equal(guestSvg.includes('GUEST-0001 - GUEST PASS'), false, 'Old prefixed Guest ID heading must be replaced');
+  assert.ok(guestSvg.includes('>Guest Number<'), 'Guest card must replace Guest Type label with Guest Number');
+  assert.ok(guestSvg.includes('>0001<'), 'Guest card must display dynamic zero-padded Guest Number');
+  assert.equal(guestSvg.includes('Honorary Guest'), false, 'Guest Type must not appear on Guest card display');
+  assert.ok(guestSvg.includes('>28–29 JAN 2027<'), 'Program Date must display 28–29 JAN 2027');
   assert.ok(guestSvg.includes('STATUS: ACTIVE'), 'Guest Status must remain unchanged');
   assert.equal(guestSvg.includes('GST-7K9M2X-F84'), false, 'Guest secret token must not be printed on serial slot');
   assert.equal(guestSvg.includes('>Token No.<'), false, 'Guest Token No. label must be replaced');

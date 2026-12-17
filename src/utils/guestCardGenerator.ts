@@ -13,6 +13,7 @@ import {
   HIGH_RES_CARD_WIDTH,
   HIGH_RES_CARD_HEIGHT,
   prepareSvgForHighResRasterization,
+  triggerBlobDownload,
 } from './officialCardTemplates';
 
 // Dimensions in millimeters for standard CR80 / 60mm x 90mm Guest Badge
@@ -43,16 +44,24 @@ export async function generateGuestCardSvg(card: GuestCard): Promise<string> {
 /**
  * Convert an SVG string to high-resolution PNG data URL and Blob using offscreen Canvas
  */
-export async function convertSvgToPng(
+/**
+ * Convert an SVG string to high-resolution PNG or JPG data URL and Blob using offscreen Canvas
+ */
+function convertSvgToRaster(
   svgString: string,
+  mimeType: 'image/png' | 'image/jpeg',
   width = HIGH_RES_CARD_WIDTH,
-  height = HIGH_RES_CARD_HEIGHT
+  height = HIGH_RES_CARD_HEIGHT,
+  quality = 1.0
 ): Promise<{ blob: Blob; dataUrl: string }> {
   // Check if browser environment
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     // Node environment fallback
     const dummyBlob = new Blob([svgString], { type: 'image/svg+xml' });
-    return { blob: dummyBlob, dataUrl: `data:image/svg+xml;utf8,${encodeURIComponent(svgString)}` };
+    return Promise.resolve({
+      blob: dummyBlob,
+      dataUrl: `data:image/svg+xml;utf8,${encodeURIComponent(svgString)}`,
+    });
   }
 
   return new Promise((resolve, reject) => {
@@ -76,24 +85,29 @@ export async function convertSvgToPng(
                 return;
               }
 
+              if (mimeType === 'image/jpeg') {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, width, height);
+              }
+
               // Anti-aliased high-quality drawing at 1800x2700 (~762 DPI on 60x90mm)
               ctx.imageSmoothingEnabled = true;
               ctx.imageSmoothingQuality = 'high';
               ctx.drawImage(img, 0, 0, width, height);
 
               URL.revokeObjectURL(url);
-              const dataUrl = canvas.toDataURL('image/png', 1.0);
+              const dataUrl = canvas.toDataURL(mimeType, quality);
 
               canvas.toBlob(
                 (blob) => {
                   if (blob) {
                     resolve({ blob, dataUrl });
                   } else {
-                    reject(new Error('Failed to generate PNG blob from canvas'));
+                    reject(new Error('Failed to generate raster blob from canvas'));
                   }
                 },
-                'image/png',
-                1.0
+                mimeType,
+                quality
               );
             } catch (canvasErr) {
               URL.revokeObjectURL(url);
@@ -129,13 +143,35 @@ export async function convertSvgToPng(
 }
 
 /**
- * Generate high-resolution PNG for an individual Guest Card
+ * Convert an SVG string to high-resolution PNG data URL and Blob using offscreen Canvas
+ */
+export async function convertSvgToPng(
+  svgString: string,
+  width = HIGH_RES_CARD_WIDTH,
+  height = HIGH_RES_CARD_HEIGHT
+): Promise<{ blob: Blob; dataUrl: string }> {
+  return convertSvgToRaster(svgString, 'image/png', width, height, 1.0);
+}
+
+/**
+ * Generate high-resolution PNG (1800x2700, ~762 DPI on 60x90mm) for an individual Guest Card
  */
 export async function generateGuestCardPng(
   card: GuestCard
 ): Promise<{ blob: Blob; dataUrl: string }> {
   const svg = await generateGuestCardSvg(card);
   return convertSvgToPng(svg, HIGH_RES_CARD_WIDTH, HIGH_RES_CARD_HEIGHT);
+}
+
+/**
+ * Generate high-resolution JPG (1800x2700, ~762 DPI on 60x90mm) for an individual Guest Card
+ */
+export async function generateGuestCardJpg(
+  card: GuestCard,
+  quality = 0.98
+): Promise<{ blob: Blob; dataUrl: string }> {
+  const svg = await generateGuestCardSvg(card);
+  return convertSvgToRaster(svg, 'image/jpeg', HIGH_RES_CARD_WIDTH, HIGH_RES_CARD_HEIGHT, quality);
 }
 
 /**
@@ -350,26 +386,113 @@ export async function generateGuestBatchZip(
 }
 
 /**
- * Trigger browser file download from Blob
+ * Trigger browser file download from Blob (mobile- & Safari-resilient via shared triggerBlobDownload)
  */
 export function downloadBlob(blob: Blob, filename: string): void {
-  if (typeof window === 'undefined') return;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerBlobDownload(blob, filename);
 }
 
 /**
- * One-click helper: Download Single Card as PNG
+ * One-click helper: Download Single Card as high-res PNG
  */
 export async function downloadGuestCardPng(card: GuestCard): Promise<void> {
   const { blob } = await generateGuestCardPng(card);
   downloadBlob(blob, `GuestCard_${card.id}_${card.regNumber}.png`);
+}
+
+/**
+ * One-click helper: Download Single Card as high-res JPG
+ */
+export async function downloadGuestCardJpg(card: GuestCard): Promise<void> {
+  const { blob } = await generateGuestCardJpg(card);
+  downloadBlob(blob, `GuestCard_${card.id}_${card.regNumber}.jpg`);
+}
+
+/**
+ * One-click helper: Print high-resolution Guest Gate Pass cleanly (60mm x 90mm)
+ */
+export async function printGuestCard(card: GuestCard): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const { dataUrl } = await generateGuestCardPng(card);
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    document.body.removeChild(iframe);
+    return;
+  }
+
+  doc.open();
+  doc.write(`
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Print Guest Pass - ${card.id}</title>
+        <style>
+          @page {
+            size: 60mm 90mm;
+            margin: 0;
+          }
+          body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 60mm;
+            height: 90mm;
+            background: white;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          img {
+            width: 60mm;
+            height: 90mm;
+            display: block;
+            page-break-after: avoid;
+            object-fit: contain;
+          }
+        </style>
+      </head>
+      <body>
+        <img id="print-guest-card-img" src="${dataUrl}" alt="Guest Gate Pass" />
+      </body>
+    </html>
+  `);
+  doc.close();
+
+  const imgEl = doc.getElementById('print-guest-card-img') as HTMLImageElement | null;
+  let printed = false;
+  const triggerPrintOnce = () => {
+    if (printed) return;
+    printed = true;
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch (e) {
+      console.error('Guest card print failed:', e);
+    } finally {
+      setTimeout(() => {
+        if (document.body.contains(iframe)) {
+          document.body.removeChild(iframe);
+        }
+      }, 1000);
+    }
+  };
+
+  if (imgEl && typeof imgEl.decode === 'function') {
+    imgEl.decode().then(triggerPrintOnce, () => setTimeout(triggerPrintOnce, 250));
+  } else {
+    setTimeout(triggerPrintOnce, 300);
+  }
 }
 
 /**

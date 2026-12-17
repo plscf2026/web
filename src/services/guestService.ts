@@ -163,26 +163,7 @@ export class GuestService {
       }
 
       if (cardsRes.data && cardsRes.data.length > 0) {
-        const cloudCards: GuestCard[] = cardsRes.data.map((c: any) => ({
-          id: c.id,
-          batchId: c.batch_id,
-          regNumber: c.reg_number,
-          token: c.token,
-          qrPayload: c.qr_payload,
-          category: c.category,
-          status: c.status,
-          isActivated: Boolean(c.is_activated),
-          activatedAt: c.activated_at,
-          activatedGate: c.activated_gate,
-          activatedByStaffId: c.activated_by_staff_id,
-          activatedByStaffName: c.activated_by_staff_name,
-          revocationReason: c.revocation_reason,
-          revokedAt: c.revoked_at,
-          revokedBy: c.revoked_by,
-          generationDate: c.generation_date,
-          createdAt: c.created_at,
-          updatedAt: c.updated_at,
-        }));
+        const cloudCards: GuestCard[] = cardsRes.data.map((c: any) => this.fromDbRow(c));
         this.saveGuestCards(cloudCards);
       }
 

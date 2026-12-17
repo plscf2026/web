@@ -8,6 +8,8 @@ import {
   prepareSvgForHighResRasterization,
   buildOfficialCardSvg,
 } from './officialCardTemplates';
+import { renderGuestCardSvg, extractGuestSequenceNumber } from './guestCardTemplate';
+import type { GuestCard } from '../types/guest';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -163,5 +165,55 @@ test('4. Guest, Staff, and Official export pipelines await fonts/image decode, r
   assert.ok(
     badgeTsx.includes("cardData.cardSerialFormatted || ''"),
     'OfficialCardBadge cardAssetSignature invalidates cached exports when serial updates'
+  );
+});
+
+test('5. Guest Gate Pass shared template renders GUEST PASS heading, dynamic zero-padded Guest Number, and 28–29 JAN 2027 across existing & future passes', () => {
+  const sampleQr = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  const numbers = ['0001', '0002', '0003'];
+  for (const seq of numbers) {
+    const card: GuestCard = {
+      id: `GUEST-${seq}`,
+      batchId: 'BATCH-2027-001',
+      regNumber: `PLSCF-GST-2027-${seq}`,
+      token: `GST-TOK-${seq}`,
+      cardSerialNumber: 700 + Number(seq),
+      qrPayload: JSON.stringify({ type: 'GUEST', id: `GUEST-${seq}` }),
+      category: 'Honorary Guest',
+      status: 'ACTIVE',
+      isActivated: true,
+      generationDate: '2026-12-17T00:00:00Z',
+      createdAt: '2026-12-17T00:00:00Z',
+    };
+
+    assert.equal(extractGuestSequenceNumber(card), seq);
+
+    const svg = renderGuestCardSvg(card, sampleQr);
+    assert.ok(svg.includes('>GUEST PASS</text>'), `GUEST-${seq} heading must be GUEST PASS`);
+    assert.ok(!svg.includes(`GUEST-${seq} - GUEST PASS`), `GUEST-${seq} must not show prefixed heading`);
+    assert.ok(svg.includes('>Guest Number</text>'), 'Label must be Guest Number');
+    assert.ok(!svg.includes('>Guest Type</text>'), 'Guest Type label must be removed from card display');
+    assert.ok(svg.includes(`>${seq}</text>`), `Guest Number value ${seq} must preserve leading zeros`);
+    assert.ok(!svg.includes('Honorary Guest'), 'Database category stays hidden from card display');
+    assert.equal(card.category, 'Honorary Guest', 'Database category property stays untouched');
+    assert.ok(svg.includes('>28–29 JAN 2027</text>'), 'Program Date must be 28–29 JAN 2027');
+    assert.ok(!svg.includes('22-23 JAN 2027'), 'Legacy Program Date must not appear');
+  }
+
+  const guestGenSrc = fs.readFileSync(path.join(ROOT, 'src/utils/guestCardGenerator.ts'), 'utf8');
+  const guestTabSrc = fs.readFileSync(
+    path.join(ROOT, 'src/components/admin/guest/GuestManagementTab.tsx'),
+    'utf8'
+  );
+  const guestServiceSrc = fs.readFileSync(path.join(ROOT, 'src/services/guestService.ts'), 'utf8');
+
+  assert.ok(guestGenSrc.includes('generateGuestCardJpg'), 'Guest generator exposes high-res JPG export');
+  assert.ok(guestGenSrc.includes('printGuestCard'), 'Guest generator exposes decoded print helper');
+  assert.ok(guestTabSrc.includes('generateGuestCardSvg'), 'Guest tab renders live SVG preview');
+  assert.ok(guestTabSrc.includes('printGuestCard'), 'Guest tab wires Print button');
+  assert.ok(
+    guestServiceSrc.includes('cardsRes.data.map((c: any) => this.fromDbRow(c))'),
+    'Guest syncWithSupabase maps full row including cardSerialNumber via fromDbRow'
   );
 });
