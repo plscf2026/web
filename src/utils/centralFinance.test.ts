@@ -504,4 +504,6 @@ test('17. Category visual assignment guarantees unique, relevant, color-coded ic
   assert.ok(pubSrc.includes('totalVerifiedSpend'));
   assert.ok(pubSrc.includes('resolveUniqueCategoryVisuals'));
   assert.ok(pubSrc.includes('<FinanceCategoryIcon'));
+  assert.ok(pubSrc.includes('category-distribution-merged'), 'Verified Spend Distribution & Subcategories must render as one merged card grid');
+  assert.ok(pubSrc.includes('Verified Category Spend Distribution & Subcategories'));
 });
