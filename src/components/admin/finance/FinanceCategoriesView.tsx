@@ -13,7 +13,13 @@ import {
 } from 'lucide-react';
 import { FinanceCategory, FinanceSubcategory } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
-import { formatBdtAmount } from '../../../utils/centralFinanceRules';
+import {
+  formatBdtAmount,
+  CATEGORY_ICON_POOL,
+  resolveUniqueCategoryVisuals,
+  suggestCategoryVisual,
+} from '../../../utils/centralFinanceRules';
+import { FinanceCategoryIcon } from '../../financials/FinanceCategoryIcon';
 import { Language } from '../../../types';
 
 interface FinanceCategoriesViewProps {
@@ -22,7 +28,7 @@ interface FinanceCategoriesViewProps {
   onChanged: () => void;
 }
 
-const ICON_OPTIONS = ['Utensils', 'Speaker', 'Sparkles', 'ShieldCheck', 'Camera', 'Cpu', 'Megaphone', 'Truck', 'Building2', 'Coins', 'Layers'];
+const ICON_OPTIONS = [...CATEGORY_ICON_POOL];
 
 export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
   categories,
@@ -34,11 +40,16 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
   const [error, setError] = useState('');
   const [draggedCatId, setDraggedCatId] = useState<string | null>(null);
 
+  const categoryVisuals = resolveUniqueCategoryVisuals(categories);
+
   // Create Category Form
   const [newNameEn, setNewNameEn] = useState('');
   const [newNameBn, setNewNameBn] = useState('');
-  const [newIcon, setNewIcon] = useState('Coins');
+  const [newIcon, setNewIcon] = useState<string>(() =>
+    suggestCategoryVisual({ nameEn: '' }, new Set(Array.from(categoryVisuals.values()).map((v) => v.icon))).icon
+  );
   const [newColor, setNewColor] = useState('#0284C7');
+  const [iconManuallyPicked, setIconManuallyPicked] = useState(false);
 
   // Rename Category State
   const [editingCat, setEditingCat] = useState<FinanceCategory | null>(null);
@@ -46,6 +57,16 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
   const [editNameBn, setEditNameBn] = useState('');
   const [editIcon, setEditIcon] = useState('Coins');
   const [editColor, setEditColor] = useState('#0284C7');
+
+  const handleNewNameChange = (val: string) => {
+    setNewNameEn(val);
+    if (!iconManuallyPicked) {
+      const used = new Set(Array.from(categoryVisuals.values()).map((v) => v.icon));
+      const suggested = suggestCategoryVisual({ nameEn: val, nameBn: newNameBn }, used);
+      setNewIcon(suggested.icon);
+      setNewColor(suggested.color);
+    }
+  };
 
   // Subcategory Add/Edit
   const [addingSubForCatId, setAddingSubForCatId] = useState<string | null>(null);
@@ -69,6 +90,7 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
     else {
       setNewNameEn('');
       setNewNameBn('');
+      setIconManuallyPicked(false);
       onChanged();
     }
   };
@@ -192,7 +214,7 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
           <input
             type="text"
             value={newNameEn}
-            onChange={(e) => setNewNameEn(e.target.value)}
+            onChange={(e) => handleNewNameChange(e.target.value)}
             placeholder="Category Name (English) *"
             required
             className="px-3 py-2.5 rounded-xl border border-slate-300"
@@ -206,7 +228,10 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
           />
           <select
             value={newIcon}
-            onChange={(e) => setNewIcon(e.target.value)}
+            onChange={(e) => {
+              setNewIcon(e.target.value);
+              setIconManuallyPicked(true);
+            }}
             className="px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold"
           >
             {ICON_OPTIONS.map((ic) => (
@@ -283,7 +308,9 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
 
       {/* Hierarchical Category List (Drag & Drop + Up/Down Ordering) */}
       <div className="space-y-3">
-        {categories.map((cat, idx) => (
+        {categories.map((cat, idx) => {
+          const visual = categoryVisuals.get(cat.id) || { icon: cat.icon, color: cat.color };
+          return (
           <div
             key={cat.id}
             draggable
@@ -298,9 +325,15 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <GripVertical className="w-4 h-4 text-slate-400 cursor-grab shrink-0" />
                 <span
-                  className="w-4 h-4 rounded-full shrink-0 border border-black/10"
-                  style={{ backgroundColor: cat.color }}
-                />
+                  className="p-2 rounded-xl border shrink-0"
+                  style={{
+                    backgroundColor: `${visual.color}15`,
+                    color: visual.color,
+                    borderColor: `${visual.color}30`,
+                  }}
+                >
+                  <FinanceCategoryIcon iconName={visual.icon} className="w-4 h-4" />
+                </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="font-black text-sm text-slate-900">{cat.nameEn}</h4>
@@ -310,7 +343,7 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 font-mono">
-                    Approved Spend: {formatBdtAmount(cat.dbSpent + cat.adjAdd - cat.adjDed)} • {cat.expenseCount} Tx • Icon: {cat.icon}
+                    Approved Spend: {formatBdtAmount(cat.dbSpent + cat.adjAdd - cat.adjDed)} • {cat.expenseCount} Tx • Icon: {visual.icon}
                   </div>
                 </div>
               </div>
@@ -485,7 +518,8 @@ export const FinanceCategoriesView: React.FC<FinanceCategoriesViewProps> = ({
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

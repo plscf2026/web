@@ -650,3 +650,218 @@ export function computeChronologicalRunningBalances<
     return { ...item, runningBalance: bal };
   });
 }
+
+export const CATEGORY_ICON_POOL = [
+  'Speaker',
+  'Utensils',
+  'Sparkles',
+  'ShieldCheck',
+  'Camera',
+  'Cpu',
+  'Megaphone',
+  'Truck',
+  'Building2',
+  'Coins',
+  'BookOpen',
+  'Shirt',
+  'Trophy',
+  'Layers',
+  'Briefcase',
+  'Package',
+  'Palette',
+  'Compass',
+  'Ticket',
+  'Award',
+  'HeartPulse',
+  'Landmark',
+  'Music',
+] as const;
+
+export type FinanceCategoryIconName = (typeof CATEGORY_ICON_POOL)[number];
+
+export interface CategoryVisualSpec {
+  icon: FinanceCategoryIconName;
+  color: string;
+}
+
+const CATEGORY_SEMANTIC_RULES: Array<{
+  keywords: RegExp;
+  icon: FinanceCategoryIconName;
+  fallbacks: FinanceCategoryIconName[];
+  color: string;
+}> = [
+  {
+    keywords: /stage|cultural|music|sound|audio|মঞ্চ|সাংস্কৃতিক/i,
+    icon: 'Speaker',
+    fallbacks: ['Music', 'Sparkles'],
+    color: '#7C3AED',
+  },
+  {
+    keywords: /food|cater|meal|breakfast|lunch|dinner|খাবার|ক্যাটারিং/i,
+    icon: 'Utensils',
+    fallbacks: ['Package', 'Coins'],
+    color: '#EA580C',
+  },
+  {
+    keywords: /decor|brand|flower|light|সাজসজ্জা|ব্র্যান্ডিং/i,
+    icon: 'Sparkles',
+    fallbacks: ['Palette', 'Award'],
+    color: '#4F46E5',
+  },
+  {
+    keywords: /manage|operat|admin|security|volunteer|ব্যবস্থাপনা|পরিচালনা/i,
+    icon: 'ShieldCheck',
+    fallbacks: ['Briefcase', 'Layers'],
+    color: '#0284C7',
+  },
+  {
+    keywords: /media|doc|photo|video|live|মিডিয়া|ডকুমেন্টেশন/i,
+    icon: 'Camera',
+    fallbacks: ['BookOpen', 'Ticket'],
+    color: '#0D9488',
+  },
+  {
+    keywords: /\bit\b|tech|software|cloud|digital|qr|আইটি|প্রযুক্তি/i,
+    icon: 'Cpu',
+    fallbacks: ['Compass', 'Layers'],
+    color: '#2563EB',
+  },
+  {
+    keywords: /promo|publicit|market|campaign|প্রচার/i,
+    icon: 'Megaphone',
+    fallbacks: ['Ticket', 'Award'],
+    color: '#DB2777',
+  },
+  {
+    keywords: /transport|logistic|vehicle|travel|পরিবহন|লজিস্টিক/i,
+    icon: 'Truck',
+    fallbacks: ['Package', 'Compass'],
+    color: '#D97706',
+  },
+  {
+    keywords: /venue|infra|hall|tent|building|ground|ভেন্যু|অবকাঠামো/i,
+    icon: 'Building2',
+    fallbacks: ['Landmark', 'Layers'],
+    color: '#059669',
+  },
+  {
+    keywords: /print|book|souvenir|publication|magazine|সরণিকা|বই/i,
+    icon: 'BookOpen',
+    fallbacks: ['Layers', 'Award'],
+    color: '#0891B2',
+  },
+  {
+    keywords: /dress|shirt|apparel|kit|uniform|পোশাক|টিশার্ট/i,
+    icon: 'Shirt',
+    fallbacks: ['Package', 'Ticket'],
+    color: '#9333EA',
+  },
+  {
+    keywords: /award|prize|crest|gift|honor|পুরস্কার|সম্মাননা/i,
+    icon: 'Trophy',
+    fallbacks: ['Award', 'Sparkles'],
+    color: '#B45309',
+  },
+  {
+    keywords: /health|medical|aid|doctor|স্বাস্থ্য|চিকিৎসা/i,
+    icon: 'HeartPulse',
+    fallbacks: ['ShieldCheck', 'Briefcase'],
+    color: '#E11D48',
+  },
+  {
+    keywords: /misc|general|other|contingen|বিবিধ/i,
+    icon: 'Coins',
+    fallbacks: ['Briefcase', 'Package'],
+    color: '#64748B',
+  },
+];
+
+function isValidHexColor(val?: string | null): val is string {
+  return Boolean(val && /^#[0-9a-fA-F]{3,8}$/.test(val.trim()));
+}
+
+function normalizePoolIcon(icon?: string | null): FinanceCategoryIconName | null {
+  if (!icon) return null;
+  const trimmed = icon.trim();
+  const match = CATEGORY_ICON_POOL.find((item) => item.toLowerCase() === trimmed.toLowerCase());
+  return match || null;
+}
+
+/**
+ * Automatically suggests a relevant, color-coded unique icon for a category name/slug
+ * while avoiding collisions with any icons already assigned in `usedIcons`.
+ */
+export function suggestCategoryVisual(
+  input: { nameEn?: string | null; nameBn?: string | null; slug?: string | null; icon?: string | null; color?: string | null },
+  usedIcons: Set<string> = new Set()
+): CategoryVisualSpec {
+  const combined = `${input.slug || ''} ${input.nameEn || ''} ${input.nameBn || ''}`;
+  const semanticRule = CATEGORY_SEMANTIC_RULES.find((r) => r.keywords.test(combined));
+  const explicitIcon = normalizePoolIcon(input.icon);
+
+  const candidates: FinanceCategoryIconName[] = [];
+  if (semanticRule) {
+    candidates.push(semanticRule.icon, ...semanticRule.fallbacks);
+  }
+  if (explicitIcon && explicitIcon !== 'Coins' && !candidates.includes(explicitIcon)) {
+    candidates.unshift(explicitIcon);
+  }
+  for (const fallback of CATEGORY_ICON_POOL) {
+    if (!candidates.includes(fallback)) candidates.push(fallback);
+  }
+
+  // Prefer relevant semantic icon over generic 'Coins' default; respect custom non-default icons if still unique
+  let chosen: FinanceCategoryIconName = candidates[0];
+  if (
+    explicitIcon &&
+    explicitIcon !== 'Coins' &&
+    (!semanticRule || explicitIcon === semanticRule.icon) &&
+    !usedIcons.has(explicitIcon)
+  ) {
+    chosen = explicitIcon;
+  } else {
+    const firstUnused = candidates.find((c) => !usedIcons.has(c));
+    chosen = firstUnused || candidates[0];
+  }
+
+  const color = isValidHexColor(input.color)
+    ? input.color.trim()
+    : semanticRule?.color || '#0284C7';
+
+  return { icon: chosen, color };
+}
+
+/**
+ * Resolves a deterministic map of categoryId -> unique, relevant, color-coded icon + color
+ * so every category displays a distinct icon with zero duplicates across all UI views.
+ */
+export function resolveUniqueCategoryVisuals<
+  T extends { id: string; slug?: string | null; nameEn?: string | null; name_en?: string | null; nameBn?: string | null; name_bn?: string | null; icon?: string | null; color?: string | null; sortOrder?: number | null; sort_order?: number | null }
+>(categories: T[]): Map<string, CategoryVisualSpec> {
+  const sorted = [...categories].sort((a, b) => {
+    const orderA = Number(a.sortOrder ?? a.sort_order ?? 999);
+    const orderB = Number(b.sortOrder ?? b.sort_order ?? 999);
+    if (orderA !== orderB) return orderA - orderB;
+    return a.id.localeCompare(b.id);
+  });
+
+  const usedIcons = new Set<string>();
+  const result = new Map<string, CategoryVisualSpec>();
+
+  for (const cat of sorted) {
+    const spec = suggestCategoryVisual(
+      {
+        nameEn: cat.nameEn ?? cat.name_en,
+        nameBn: cat.nameBn ?? cat.name_bn,
+        slug: cat.slug,
+        icon: cat.icon,
+        color: cat.color,
+      },
+      usedIcons
+    );
+    usedIcons.add(spec.icon);
+    result.set(cat.id, spec);
+  }
+
+  return result;
+}

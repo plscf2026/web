@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BarChart3,
   ChevronDown,
   ChevronRight,
   Eye,
@@ -20,7 +21,12 @@ import {
   FinancePublicProjection,
 } from '../../types/centralFinance';
 import { CentralFinanceService } from '../../services/centralFinanceService';
-import { formatBdtAmount, FINANCE_DOCUMENT_TYPE_LABELS } from '../../utils/centralFinanceRules';
+import {
+  formatBdtAmount,
+  FINANCE_DOCUMENT_TYPE_LABELS,
+  resolveUniqueCategoryVisuals,
+} from '../../utils/centralFinanceRules';
+import { FinanceCategoryIcon } from './FinanceCategoryIcon';
 import { GlobalPagination } from '../common/GlobalPagination';
 import { FinanceDocumentViewerModal } from '../admin/finance/FinanceDocumentViewerModal';
 import { Language } from '../../types';
@@ -145,7 +151,11 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
   );
 
   const sectionOrder = layout?.section_order || ['kpis', 'charts', 'categories', 'transactions'];
-  const maxCatSpent = Math.max(1, ...categories.map((c) => Number(c.totalSpent) || 0));
+  const categoryVisuals = resolveUniqueCategoryVisuals(categories);
+  const totalVerifiedSpend = categories.reduce(
+    (sum, c) => sum + Math.max(0, Number(c.totalSpent) || 0),
+    0
+  );
 
   const toggleExpandCategory = (catId: string) => {
     setExpandedCatIds((prev) => {
@@ -231,21 +241,134 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
 
           if (secKey === 'charts' && toggles?.charts && categories.length > 0) {
             return (
-              <div key="charts" className="bg-slate-50 rounded-3xl p-5 sm:p-6 border border-slate-200 space-y-3">
-                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                  {isBn ? 'খাতভিত্তিক ব্যয় বন্টন চিত্র' : 'Verified Category Spend Distribution'}
-                </h3>
-                <div className="space-y-2.5">
+              <div key="charts" className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="p-2 rounded-xl bg-sky-50 text-sky-700 border border-sky-200">
+                      <BarChart3 className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
+                        {isBn ? 'খাতভিত্তিক যাচাইকৃত ব্যয় বন্টন' : 'Verified Category Spend Distribution'}
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        {isBn
+                          ? `মোট যাচাইকৃত ব্যয়: ${formatBdtAmount(totalVerifiedSpend)} • ফিল্টার করতে খাত নির্বাচন করুন`
+                          : `Total Verified Expenditure: ${formatBdtAmount(totalVerifiedSpend)} • Select a category to filter vouchers`}
+                      </p>
+                    </div>
+                  </div>
+                  {selectedCategoryId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId(null);
+                        setSelectedSubcategoryId(null);
+                        setPage(1);
+                      }}
+                      className="text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+                    >
+                      {isBn ? 'সব খাত দেখান' : 'Show All Categories'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
                   {categories.map((c) => {
-                    const pct = Math.round((Number(c.totalSpent) / maxCatSpent) * 100);
+                    const visual = categoryVisuals.get(c.id) || { icon: 'Coins', color: c.color || '#0284C7' };
+                    const spent = Math.max(0, Number(c.totalSpent) || 0);
+                    const sharePct =
+                      totalVerifiedSpend > 0
+                        ? Number(((spent / totalVerifiedSpend) * 100).toFixed(1))
+                        : 0;
+                    const isSelected = selectedCategoryId === c.id;
+
                     return (
-                      <div key={c.id} className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-bold text-slate-800">{isBn ? c.nameBn : c.nameEn}</span>
-                          <span className="font-mono font-bold text-slate-900">{formatBdtAmount(c.totalSpent)}</span>
+                      <div
+                        key={c.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          setSelectedCategoryId(isSelected ? null : c.id);
+                          setSelectedSubcategoryId(null);
+                          setPage(1);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedCategoryId(isSelected ? null : c.id);
+                            setSelectedSubcategoryId(null);
+                            setPage(1);
+                          }
+                        }}
+                        className={`rounded-2xl border p-4 transition-all duration-200 cursor-pointer space-y-3 ${
+                          isSelected
+                            ? 'bg-sky-50/70 shadow-md ring-2'
+                            : 'bg-white border-slate-200 shadow-xs hover:shadow-md hover:border-slate-300 hover:-translate-y-0.5'
+                        }`}
+                        style={
+                          isSelected
+                            ? {
+                                borderColor: visual.color,
+                                boxShadow: `0 4px 14px -4px ${visual.color}33`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="p-2 rounded-xl border shrink-0 transition-transform duration-200"
+                              style={{
+                                backgroundColor: `${visual.color}15`,
+                                color: visual.color,
+                                borderColor: `${visual.color}30`,
+                              }}
+                            >
+                              <FinanceCategoryIcon iconName={visual.icon} className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-bold text-xs sm:text-sm text-slate-900 truncate">
+                                {isBn ? c.nameBn : c.nameEn}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {c.expenseCount}{' '}
+                                {isBn ? 'টি অনুমোদিত ভাউচার' : c.expenseCount === 1 ? 'verified voucher' : 'verified vouchers'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <span className="font-mono font-black text-sm sm:text-base text-slate-900 whitespace-nowrap tabular-nums">
+                            {formatBdtAmount(spent)}
+                          </span>
                         </div>
-                        <div className="h-2.5 rounded-full bg-white border border-slate-200 overflow-hidden">
-                          <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: c.color || '#0284C7' }} />
+
+                        <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{
+                              width: `${sharePct}%`,
+                              backgroundColor: visual.color,
+                            }}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                          <span style={{ color: visual.color }}>
+                            {sharePct}% {isBn ? 'মোট যাচাইকৃত ব্যয়ের অংশ' : 'of total expenditure'}
+                          </span>
+                          {isSelected ? (
+                            <span
+                              className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white"
+                              style={{ backgroundColor: visual.color }}
+                            >
+                              {isBn ? 'নির্বাচিত' : 'Selected'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">
+                              {isBn ? 'ফিল্টার করতে ট্যাপ করুন' : 'Tap to filter'}
+                            </span>
+                          )}
                         </div>
                       </div>
                     );
@@ -278,15 +401,16 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
                   {categories.map((cat) => {
+                    const visual = categoryVisuals.get(cat.id) || { icon: 'Coins', color: cat.color || '#0284C7' };
                     const isExpanded = expandedCatIds.has(cat.id);
                     const isSelected = selectedCategoryId === cat.id;
                     return (
                       <div
                         key={cat.id}
-                        className={`rounded-2xl border p-4 transition-all space-y-2.5 ${
-                          isSelected ? 'border-sky-600 bg-sky-50/60 ring-2 ring-sky-500/20' : 'border-slate-200 bg-white'
+                        className={`rounded-2xl border p-4 transition-all space-y-2.5 shadow-xs hover:shadow-md ${
+                          isSelected ? 'border-sky-600 bg-sky-50/60 ring-2 ring-sky-500/20' : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -297,13 +421,25 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
                               setSelectedSubcategoryId(null);
                               setPage(1);
                             }}
-                            className="text-left flex-1 min-w-0 cursor-pointer"
+                            className="text-left flex-1 min-w-0 cursor-pointer flex items-center gap-2.5"
                           >
-                            <div className="font-black text-sm text-slate-900 truncate">
-                              {isBn ? cat.nameBn : cat.nameEn}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {cat.expenseCount} {isBn ? 'টি অনুমোদিত ব্যয়' : 'approved transaction(s)'}
+                            <span
+                              className="p-2 rounded-xl border shrink-0"
+                              style={{
+                                backgroundColor: `${visual.color}15`,
+                                color: visual.color,
+                                borderColor: `${visual.color}30`,
+                              }}
+                            >
+                              <FinanceCategoryIcon iconName={visual.icon} className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-black text-sm text-slate-900 truncate">
+                                {isBn ? cat.nameBn : cat.nameEn}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {cat.expenseCount} {isBn ? 'টি অনুমোদিত ব্যয়' : 'approved transaction(s)'}
+                              </div>
                             </div>
                           </button>
 
@@ -378,13 +514,25 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {transactions.map((tx) => (
+                    {transactions.map((tx) => {
+                      const txVisual = categoryVisuals.get(tx.category_id) || { icon: 'Coins', color: '#0284C7' };
+                      return (
                       <div key={tx.id} className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
-                              {isBn ? tx.category_name_bn : tx.category_name_en}
-                              {tx.subcategory_name_en ? ` › ${isBn ? tx.subcategory_name_bn : tx.subcategory_name_en}` : ''}
+                            <span
+                              className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full border"
+                              style={{
+                                backgroundColor: `${txVisual.color}12`,
+                                color: txVisual.color,
+                                borderColor: `${txVisual.color}30`,
+                              }}
+                            >
+                              <FinanceCategoryIcon iconName={txVisual.icon} className="w-3 h-3 shrink-0" />
+                              <span>
+                                {isBn ? tx.category_name_bn : tx.category_name_en}
+                                {tx.subcategory_name_en ? ` › ${isBn ? tx.subcategory_name_bn : tx.subcategory_name_en}` : ''}
+                              </span>
                             </span>
                             <h4 className="font-black text-sm text-slate-900 mt-1 truncate">
                               {isBn && tx.title_bn ? tx.title_bn : tx.title}
@@ -424,7 +572,8 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 

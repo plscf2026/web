@@ -13,6 +13,8 @@ import {
   computeExpenseDeductionPreview,
   getAsiaDhakaQuickDateRange,
   computeChronologicalRunningBalances,
+  resolveUniqueCategoryVisuals,
+  suggestCategoryVisual,
 } from './centralFinanceRules';
 import { DEFAULT_HOME_PAGE_SECTIONS, PORTAL_ROLE_CONFIGS } from '../types';
 import { FinanceExpenseRecord } from '../types/centralFinance';
@@ -450,4 +452,56 @@ test('16. Chronological running balance computes over full ledger regardless of 
   assert.equal(withRunning[5].runningBalance, 66000);
   // Final balance strictly matches live Available Cash (৳14,500)
   assert.equal(withRunning[6].runningBalance, 14500);
+});
+
+test('17. Category visual assignment guarantees unique, relevant, color-coded icons and Verified Spend Distribution cards', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  const sampleCats = [
+    { id: 'c1', nameEn: 'Stage & Cultural Program', icon: 'Coins', sortOrder: 1 },
+    { id: 'c2', nameEn: 'Food & Catering', icon: 'Coins', sortOrder: 2 },
+    { id: 'c3', nameEn: 'Decoration & Branding', icon: 'Coins', sortOrder: 3 },
+    { id: 'c4', nameEn: 'Management & Operations', icon: 'Coins', sortOrder: 4 },
+    { id: 'c5', nameEn: 'Media & Documentation', icon: 'Coins', sortOrder: 5 },
+    { id: 'c6', nameEn: 'IT & Technology', icon: 'Coins', sortOrder: 6 },
+    { id: 'c7', nameEn: 'Promotion & Publicity', icon: 'Coins', sortOrder: 7 },
+    { id: 'c8', nameEn: 'Transportation & Logistics', icon: 'Coins', sortOrder: 8 },
+    { id: 'c9', nameEn: 'Venue & Infrastructure', icon: 'Coins', sortOrder: 9 },
+    { id: 'c10', nameEn: 'Miscellaneous Expenses', icon: 'Coins', sortOrder: 10 },
+    { id: 'c11', nameEn: 'Food & Refreshments Backup', icon: 'Utensils', sortOrder: 11 },
+  ];
+
+  const visuals = resolveUniqueCategoryVisuals(sampleCats);
+  assert.equal(visuals.size, sampleCats.length);
+
+  // Zero duplicate icons across all categories
+  const assignedIcons = Array.from(visuals.values()).map((v) => v.icon);
+  assert.equal(new Set(assignedIcons).size, sampleCats.length, 'Every category must receive a unique icon');
+
+  // Relevant semantic assignments
+  assert.equal(visuals.get('c1')?.icon, 'Speaker');
+  assert.equal(visuals.get('c2')?.icon, 'Utensils');
+  assert.equal(visuals.get('c6')?.icon, 'Cpu');
+  assert.equal(visuals.get('c8')?.icon, 'Truck');
+  assert.equal(visuals.get('c9')?.icon, 'Building2');
+
+  // Second food-related category falls back cleanly without colliding with c2 ('Utensils')
+  assert.notEqual(visuals.get('c11')?.icon, 'Utensils');
+
+  // Selecting/suggesting an extra category respects used icons set
+  const suggested = suggestCategoryVisual(
+    { nameEn: 'IT Hardware', nameBn: 'আইটি' },
+    new Set(assignedIcons)
+  );
+  assert.equal(assignedIcons.includes(suggested.icon), false);
+
+  const pubSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/financials/PublicFinancialTransparencySection.tsx'),
+    'utf8'
+  );
+  assert.ok(pubSrc.includes('grid-cols-1 md:grid-cols-2 lg:grid-cols-3'));
+  assert.ok(pubSrc.includes('totalVerifiedSpend'));
+  assert.ok(pubSrc.includes('resolveUniqueCategoryVisuals'));
+  assert.ok(pubSrc.includes('<FinanceCategoryIcon'));
 });
