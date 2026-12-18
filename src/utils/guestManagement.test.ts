@@ -344,3 +344,44 @@ test('12. Clean pass display label extracts readable ID and never outputs raw JS
   assert.equal(mealRes.error?.includes('{"type"'), false, 'Error message must never contain raw JSON');
 });
 
+test('13. Generated Batches Archive edit & delete are strictly database-authoritative with admin RPC security', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  // Empty validations fail immediately without modifying local cache
+  const emptyNameRes = await GuestService.updateBatch('BATCH-2027-001', {
+    batchName: '   ',
+    category: 'VIP Guest',
+  });
+  assert.equal(emptyNameRes.success, false);
+
+  // In offline Node test environment, updateBatch & deleteBatch MUST refuse to fake local-only success
+  const offlineUpdateRes = await GuestService.updateBatch('BATCH-2027-001', {
+    batchName: 'Updated Batch',
+    category: 'VIP Guest',
+  });
+  assert.equal(offlineUpdateRes.success, false, 'Must not fake local batch edit when database is unreachable');
+
+  const offlineDeleteRes = await GuestService.deleteBatch('BATCH-2027-001', 'Cleanup');
+  assert.equal(offlineDeleteRes.success, false, 'Must not fake local batch delete when database is unreachable');
+
+  const migrationSql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/migrations/20270520000000_guest_batch_edit_delete_rpcs.sql'),
+    'utf8'
+  );
+  const rollbackSql = fs.readFileSync(
+    path.join(process.cwd(), 'supabase/rollback/20270520000000_rollback.sql'),
+    'utf8'
+  );
+
+  assert.ok(migrationSql.includes('CREATE OR REPLACE FUNCTION public.rpc_update_guest_card_batch'));
+  assert.ok(migrationSql.includes('CREATE OR REPLACE FUNCTION public.rpc_delete_guest_card_batch'));
+  assert.ok(migrationSql.includes('public.current_admin_role() IS NULL'));
+  assert.ok(migrationSql.includes('REVOKE ALL ON FUNCTION public.rpc_update_guest_card_batch'));
+  assert.ok(migrationSql.includes('REVOKE ALL ON FUNCTION public.rpc_delete_guest_card_batch'));
+  assert.ok(migrationSql.includes('INSERT INTO public.admin_audit_history'));
+  assert.ok(migrationSql.includes('DELETE FROM public.guest_card_batches'));
+  assert.ok(rollbackSql.includes('DROP FUNCTION IF EXISTS public.rpc_update_guest_card_batch'));
+  assert.ok(rollbackSql.includes('DROP FUNCTION IF EXISTS public.rpc_delete_guest_card_batch'));
+});
+

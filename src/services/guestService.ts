@@ -149,7 +149,7 @@ export class GuestService {
         supabase.from('guest_food_collections').select('*').order('collected_at', { ascending: false }),
       ]);
 
-      if (batchesRes.data && batchesRes.data.length > 0) {
+      if (!batchesRes.error && Array.isArray(batchesRes.data)) {
         const cloudBatches: GuestBatch[] = batchesRes.data.map((b: any) => ({
           id: b.id,
           batchName: b.batch_name,
@@ -162,12 +162,12 @@ export class GuestService {
         this.saveGuestBatches(cloudBatches);
       }
 
-      if (cardsRes.data && cardsRes.data.length > 0) {
+      if (!cardsRes.error && Array.isArray(cardsRes.data)) {
         const cloudCards: GuestCard[] = cardsRes.data.map((c: any) => this.fromDbRow(c));
         this.saveGuestCards(cloudCards);
       }
 
-      if (actsRes.data && actsRes.data.length > 0) {
+      if (!actsRes.error && Array.isArray(actsRes.data)) {
         const cloudActs: GuestGateActivation[] = actsRes.data.map((a: any) => ({
           id: a.id,
           guestId: a.guest_id,
@@ -182,7 +182,7 @@ export class GuestService {
         this.saveGateActivations(cloudActs);
       }
 
-      if (foodRes.data && foodRes.data.length > 0) {
+      if (!foodRes.error && Array.isArray(foodRes.data)) {
         const cloudFood: GuestFoodCollection[] = foodRes.data.map((f: any) => ({
           id: f.id,
           guestId: f.guest_id,
@@ -755,6 +755,116 @@ export class GuestService {
       lunchCollectedAt: lunch?.collectedAt,
       dinnerCollectedAt: dinner?.collectedAt,
     };
+  }
+
+  /**
+   * Super Admin: Edit a Generated Guest Batch strictly in Supabase PostgreSQL
+   */
+  static async updateBatch(
+    batchId: string,
+    updates: { batchName: string; category: string },
+    adminId: string = 'SUPER_ADMIN',
+    adminName: string = 'Super Administrator'
+  ): Promise<{ success: boolean; updatedCardsCount?: number; error?: string }> {
+    const cleanBatchId = batchId.trim();
+    const cleanBatchName = updates.batchName.trim();
+    const cleanCategory = updates.category.trim();
+
+    if (!cleanBatchId) return { success: false, error: 'Batch ID is required.' };
+    if (!cleanBatchName) return { success: false, error: 'Batch Name / Note cannot be empty.' };
+    if (!cleanCategory) return { success: false, error: 'Guest Category cannot be empty.' };
+
+    try {
+      const { data, error } = await supabase.rpc('rpc_update_guest_card_batch', {
+        p_batch_id: cleanBatchId,
+        p_batch_name: cleanBatchName,
+        p_category: cleanCategory,
+        p_admin_id: adminId,
+        p_admin_name: adminName,
+      });
+
+      if (error) {
+        return {
+          success: false,
+          error: error.message || 'Database rejected batch update.',
+        };
+      }
+
+      if (!data?.success) {
+        return {
+          success: false,
+          error: data?.error || 'Failed to update guest batch in database.',
+        };
+      }
+
+      this.isSyncing = false;
+      await this.syncWithSupabase();
+      return {
+        success: true,
+        updatedCardsCount: Number(data.updatedCardsCount ?? 0),
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Unable to reach database to update guest batch.',
+      };
+    }
+  }
+
+  /**
+   * Super Admin: Delete a Generated Guest Batch & cascade its cards strictly in Supabase PostgreSQL
+   */
+  static async deleteBatch(
+    batchId: string,
+    reason: string = 'Deleted from Generated Batches Archive',
+    adminId: string = 'SUPER_ADMIN',
+    adminName: string = 'Super Administrator'
+  ): Promise<{
+    success: boolean;
+    deletedCardsCount?: number;
+    deletedActiveCardsCount?: number;
+    error?: string;
+  }> {
+    const cleanBatchId = batchId.trim();
+    const cleanReason = reason.trim() || 'Deleted from Generated Batches Archive';
+
+    if (!cleanBatchId) return { success: false, error: 'Batch ID is required.' };
+
+    try {
+      const { data, error } = await supabase.rpc('rpc_delete_guest_card_batch', {
+        p_batch_id: cleanBatchId,
+        p_admin_id: adminId,
+        p_admin_name: adminName,
+        p_reason: cleanReason,
+      });
+
+      if (error) {
+        return {
+          success: false,
+          error: error.message || 'Database rejected batch deletion.',
+        };
+      }
+
+      if (!data?.success) {
+        return {
+          success: false,
+          error: data?.error || 'Failed to delete guest batch from database.',
+        };
+      }
+
+      this.isSyncing = false;
+      await this.syncWithSupabase();
+      return {
+        success: true,
+        deletedCardsCount: Number(data.deletedCardsCount ?? 0),
+        deletedActiveCardsCount: Number(data.deletedActiveCardsCount ?? 0),
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Unable to reach database to delete guest batch.',
+      };
+    }
   }
 
   /**
