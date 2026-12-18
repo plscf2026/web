@@ -1085,6 +1085,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     status: language === 'bn' ? 'নিবন্ধন স্ট্যাটাস অনুসন্ধান (Registration status lookup)' : 'Registration status lookup',
     fees: language === 'bn' ? 'নিবন্ধন ফি (Registration fees)' : 'Registration fees',
     financials: language === 'bn' ? 'আর্থিক স্বচ্ছতা ড্যাশবোর্ড (Financial Transparency Dashboard)' : 'Financial Transparency Dashboard',
+    individualPublicVisibility: language === 'bn'
+      ? 'ব্যক্তিগত পাবলিক দৃশ্যমানতা ও রসিদ নিয়ন্ত্রণ (Individual Public Visibility & Receipt Controls)'
+      : 'Individual Public Visibility & Receipt Controls',
     notices: language === 'bn' ? 'সর্বশেষ নোটিশ (Latest notices)' : 'Latest notices',
     gallery: language === 'bn' ? 'ফটো ও ভিডিও প্রিভিউ (Photo and video preview)' : 'Photo and video preview',
     committee: language === 'bn' ? 'আয়োজক পরিচালনা কমিটি (Organizing committee)' : 'Organizing committee',

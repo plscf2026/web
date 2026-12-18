@@ -388,6 +388,7 @@ export type HomePageSectionId =
   | 'status'
   | 'fees'
   | 'financials'
+  | 'individualPublicVisibility'
   | 'notices'
   | 'gallery'
   | 'committee';
@@ -405,6 +406,7 @@ export const DEFAULT_HOME_PAGE_SECTIONS: HomePageSectionSetting[] = [
   { id: 'status', visible: true },
   { id: 'fees', visible: true },
   { id: 'financials', visible: true },
+  { id: 'individualPublicVisibility', visible: true },
   { id: 'notices', visible: true },
   { id: 'gallery', visible: true },
   { id: 'committee', visible: true },

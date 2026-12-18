@@ -225,7 +225,7 @@ export function resolveFinancialHomepageOrder(
       return homePageSections.length + 1;
     case 'REPLACE_FINANCIALS_SLOT':
     default:
-      return idxOf('financials', 6);
+      return idxOf('individualPublicVisibility', idxOf('financials', 6));
   }
 }
 

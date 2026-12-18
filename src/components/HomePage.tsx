@@ -117,9 +117,18 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [centralFinanceProjection, setCentralFinanceProjection] = useState<FinancePublicProjection | null>(null);
 
   useEffect(() => {
-    CentralFinanceService.getPublicTransparency({ page: 1, pageSize: 10 }).then((res) => {
-      if (res.data) setCentralFinanceProjection(res.data);
-    });
+    let active = true;
+    const loadProjection = () => {
+      CentralFinanceService.getPublicTransparency({ page: 1, pageSize: 10 }).then((res) => {
+        if (active && res.data) setCentralFinanceProjection(res.data);
+      });
+    };
+    loadProjection();
+    const unsubFinance = CentralFinanceService.subscribeRealtime(loadProjection);
+    return () => {
+      active = false;
+      unsubFinance();
+    };
   }, []);
 
   useEffect(() => {
@@ -1510,27 +1519,33 @@ export const HomePage: React.FC<HomePageProps> = ({
         )}
       </section>
 
-      {/* ── CENTRAL PUBLIC FINANCIAL TRANSPARENCY (DYNAMIC POSITIONING) ── */}
-      {centralFinanceProjection?.visible &&
-        centralFinanceProjection.homepagePosition !== 'REPLACE_FINANCIALS_SLOT' && (
-          <div
-            style={{
-              order: resolveFinancialHomepageOrder(
+      {/* ── INDIVIDUAL PUBLIC VISIBILITY & RECEIPT CONTROLS SECTION (INDEPENDENT) ── */}
+      {(() => {
+        const indSection = homePageSections.find(
+          (section: HomePageSectionSetting) => section.id === 'individualPublicVisibility'
+        );
+        const isIndividualSectionVisible = indSection ? indSection.visible !== false : true;
+        if (!isIndividualSectionVisible || !centralFinanceProjection?.visible) {
+          return null;
+        }
+        const indOrder =
+          centralFinanceProjection.homepagePosition &&
+          centralFinanceProjection.homepagePosition !== 'REPLACE_FINANCIALS_SLOT'
+            ? resolveFinancialHomepageOrder(
                 centralFinanceProjection.homepagePosition,
                 homePageSections
-              ),
-            }}
-          >
+              )
+            : getHomePageSectionStyle('individualPublicVisibility').order;
+
+        return (
+          <div style={{ order: indOrder }}>
             <PublicFinancialTransparencySection language={language} />
           </div>
-        )}
+        );
+      })()}
 
-      {/* ── FINANCIAL TRANSPARENCY DASHBOARD ── */}
+      {/* ── FINANCIAL TRANSPARENCY DASHBOARD (INDEPENDENT) ── */}
       <div style={getHomePageSectionStyle('financials')}>
-        {centralFinanceProjection?.visible &&
-          centralFinanceProjection.homepagePosition === 'REPLACE_FINANCIALS_SLOT' && (
-            <PublicFinancialTransparencySection language={language} />
-          )}
         <FinancialTransparencyDashboard
           language={language}
           onNavigateDonate={() => onNavigate('donate')}
