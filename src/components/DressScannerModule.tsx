@@ -32,7 +32,7 @@ import { playScanSuccessSound, playScanErrorSound } from '../utils/audioAlert';
 import { QrCameraScanner } from './common/QrCameraScanner';
 import { GlobalPagination } from './common/GlobalPagination';
 import { paginate } from '../utils/pagination';
-import { DEFAULT_STUDENT_AVATAR_PLACEHOLDER } from '../services/studentPhotoStorageService';
+import { ScanResultProfileCard } from './common/ScanResultProfileCard';
 
 interface DressScannerModuleProps {
   language: Language;
@@ -545,45 +545,18 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
           )}
 
           {scannedStudent ? (
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
-              {/* Student Header with Photograph */}
-              <div className="flex items-start gap-4 pb-6 border-b border-slate-100">
-                <img
-                  src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                  alt={scannedStudent.fullName}
-                  className="w-20 h-24 object-cover rounded-2xl border-2 border-slate-200 shadow-xs bg-slate-100 shrink-0"
-                />
+            <div className="bg-slate-50/70 rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+              {/* Student Profile & Large Photo Card */}
+              <ScanResultProfileCard
+                student={scannedStudent}
+                categoryLabel={scannedStudent.category === 'former' ? 'Former Student' : 'Current Student'}
+                idAccentClass="text-indigo-600"
+                tokenBadgeClass="text-amber-800 bg-amber-50 border-amber-300"
+                layout="inline"
+              />
 
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                      {scannedStudent.category === 'former' ? 'Former Student' : 'Current Student'}
-                    </span>
-                    <span className="font-mono text-xs font-black text-indigo-600">
-                      {scannedStudent.id}
-                    </span>
-                  </div>
-
-                  <h3 className="text-xl font-black text-slate-900 truncate">
-                    {scannedStudent.fullName}
-                  </h3>
-
-                  <p className="text-xs text-slate-500 font-medium">
-                    Batch: <span className="font-bold text-slate-800">{scannedStudent.batchName}</span>
-                    {scannedStudent.passingYear && ` • Passing Year: ${scannedStudent.passingYear}`}
-                  </p>
-
-                  <div className="pt-1 flex items-center gap-2 text-xs">
-                    <span className="font-bold text-slate-500">TOKEN:</span>
-                    <span className="font-mono font-black tracking-widest text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded border border-amber-300">
-                      {scannedStudent.qrToken}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Registered Size Callout Box */}
-              <div className="p-5 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
+              {/* Registered Size Callout Card */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-indigo-50 border border-indigo-200 shadow-2xs flex items-center justify-between gap-3">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-indigo-700 tracking-wider block">
                     REGISTERED CLOTHING ITEM
@@ -596,7 +569,7 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
                   </span>
                 </div>
 
-                <div className="text-center bg-white px-4 py-2 rounded-xl border border-indigo-300 shadow-2xs">
+                <div className="text-center bg-white px-4 py-2 rounded-xl border border-indigo-300 shadow-2xs shrink-0">
                   <span className="text-[10px] font-bold text-slate-400 uppercase block">Size</span>
                   <span className="text-2xl font-black text-indigo-700 font-mono">
                     {scannedStudent.tShirtSize}
@@ -605,7 +578,7 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
               </div>
 
               {/* Distribution Status Card */}
-              <div className="p-4 rounded-2xl border flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex items-center justify-between flex-wrap gap-2">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block">
                     Distribution Status
@@ -652,50 +625,52 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
                 </div>
               </div>
 
-              {/* Primary Action Button: [ CONFIRM RECEIVED ] */}
-              {validationResult?.canReceive ? (
-                <button
-                  type="button"
-                  onClick={handleConfirmReceived}
-                  className="w-full py-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm tracking-wider uppercase transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
-                >
-                  <CheckCircle className="w-5 h-5" />
-                  <span>[ CONFIRM T-SHIRT (SIZE {scannedStudent.tShirtSize}) RECEIVED ]</span>
-                </button>
-              ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
-                  <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
-                    <AlertOctagon className="w-5 h-5 text-rose-600" />
-                    <span>BACK TO THE GATE</span>
+              {/* Actions Card */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+                {validationResult?.canReceive ? (
+                  <button
+                    type="button"
+                    onClick={handleConfirmReceived}
+                    className="w-full py-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm tracking-wider uppercase transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <CheckCircle className="w-5 h-5" />
+                    <span>[ CONFIRM T-SHIRT (SIZE {scannedStudent.tShirtSize}) RECEIVED ]</span>
+                  </button>
+                ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                    <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                      <AlertOctagon className="w-5 h-5 text-rose-600" />
+                      <span>BACK TO THE GATE</span>
+                    </div>
+                    <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                      Student has exited the event. T-shirt collection is currently blocked. Please ask the student to enter through the gate first.
+                    </p>
+                    <p className="text-[11px] font-semibold text-rose-700">
+                      শিক্ষার্থী অনুষ্ঠানস্থল ত্যাগ করেছেন। পুনরায় ভেতরে প্রবেশের জন্য অনুগ্রহ করে আগে গেটে যান।
+                    </p>
                   </div>
-                  <p className="text-xs text-rose-900 font-extrabold leading-snug">
-                    Student has exited the event. T-shirt collection is currently blocked. Please ask the student to enter through the gate first.
-                  </p>
-                  <p className="text-[11px] font-semibold text-rose-700">
-                    শিক্ষার্থী অনুষ্ঠানস্থল ত্যাগ করেছেন। পুনরায় ভেতরে প্রবেশের জন্য অনুগ্রহ করে আগে গেটে যান।
-                  </p>
-                </div>
-              ) : validationResult?.status === 'GATE_ENTRY_REQUIRED' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 text-center font-bold text-xs space-y-1.5 shadow-xs">
-                  <div className="flex items-center justify-center gap-1.5 text-rose-700 text-sm font-black">
-                    <DoorOpen className="w-5 h-5 text-rose-600" />
-                    <span>GATE ENTRY REQUIRED</span>
+                ) : validationResult?.status === 'GATE_ENTRY_REQUIRED' ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 text-center font-bold text-xs space-y-1.5 shadow-xs">
+                    <div className="flex items-center justify-center gap-1.5 text-rose-700 text-sm font-black">
+                      <DoorOpen className="w-5 h-5 text-rose-600" />
+                      <span>GATE ENTRY REQUIRED</span>
+                    </div>
+                    <p className="text-xs text-rose-800 font-bold">
+                      Student has not entered the event. Please complete gate entry first.
+                    </p>
+                    <p className="text-[11px] font-medium text-rose-700">
+                      শিক্ষার্থী এখনও অনুষ্ঠানে প্রবেশ করেননি। অনুগ্রহ করে আগে গেটে প্রবেশ সম্পন্ন করুন।
+                    </p>
                   </div>
-                  <p className="text-xs text-rose-800 font-bold">
-                    Student has not entered the event. Please complete gate entry first.
-                  </p>
-                  <p className="text-[11px] font-medium text-rose-700">
-                    শিক্ষার্থী এখনও অনুষ্ঠানে প্রবেশ করেননি। অনুগ্রহ করে আগে গেটে প্রবেশ সম্পন্ন করুন।
-                  </p>
-                </div>
-              ) : validationResult?.status === 'ALREADY_RECEIVED' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-center font-bold text-xs space-y-1">
-                  <p>Duplicate Prevention: Student has already received their T-shirt.</p>
-                  <p className="text-[11px] font-normal text-rose-700">
-                    Distribution staff cannot issue duplicate items. If an exception is authorized, contact Super Admin.
-                  </p>
-                </div>
-              ) : null}
+                ) : validationResult?.status === 'ALREADY_RECEIVED' ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-center font-bold text-xs space-y-1">
+                    <p>Duplicate Prevention: Student has already received their T-shirt.</p>
+                    <p className="text-[11px] font-normal text-rose-700">
+                      Distribution staff cannot issue duplicate items. If an exception is authorized, contact Super Admin.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
             </div>
           ) : (
             <div className="bg-slate-50 rounded-3xl p-12 border-2 border-dashed border-slate-200 text-center space-y-3">
@@ -961,7 +936,7 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
             </div>
 
             {/* Modal Body Content */}
-            <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div className="p-4 sm:p-5 space-y-3.5 max-h-[82vh] overflow-y-auto bg-slate-50/70">
               {/* Feedback Alert Notice */}
               {feedbackNotice && (
                 <div
@@ -982,44 +957,15 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
 
               {scannedStudent ? (
                 <>
-                  {/* Student Profile Card */}
-                  <div className="flex items-start gap-4 pb-5 border-b border-slate-100">
-                    <img
-                      src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                      alt={scannedStudent.fullName}
-                      className="w-20 h-24 object-cover rounded-2xl border-2 border-slate-200 shadow-xs bg-slate-100 shrink-0"
-                    />
+                  {/* Card 1: Large Profile Photo & Core Identity */}
+                  <ScanResultProfileCard
+                    student={scannedStudent}
+                    categoryLabel={scannedStudent.category === 'former' ? 'Former Student' : 'Current Student'}
+                    idAccentClass="text-indigo-600"
+                  />
 
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                          {scannedStudent.category === 'former' ? 'Former Student' : 'Current Student'}
-                        </span>
-                        <span className="font-mono text-xs font-black text-indigo-600">
-                          {scannedStudent.id}
-                        </span>
-                      </div>
-
-                      <h4 className="text-lg font-black text-slate-900 truncate">
-                        {scannedStudent.fullName}
-                      </h4>
-
-                      <p className="text-xs text-slate-500 font-medium">
-                        Batch: <span className="font-bold text-slate-800">{scannedStudent.batchName}</span>
-                        {scannedStudent.passingYear && ` • Passing Year: ${scannedStudent.passingYear}`}
-                      </p>
-
-                      <div className="pt-1 flex items-center gap-2 text-xs">
-                        <span className="font-bold text-slate-500">TOKEN:</span>
-                        <span className="font-mono font-black tracking-widest text-amber-900 bg-amber-100/80 px-2.5 py-0.5 rounded border border-amber-300">
-                          {scannedStudent.qrToken}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Registered Clothing Item & Big Size Badge */}
-                  <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
+                  {/* Card 2: Registered Clothing Item & Big Size Badge */}
+                  <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 shadow-2xs flex items-center justify-between gap-3">
                     <div>
                       <span className="text-[10px] uppercase font-bold text-indigo-700 tracking-wider block">
                         Registered Clothing Item
@@ -1029,7 +975,7 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
                       </span>
                     </div>
 
-                    <div className="text-center bg-white px-4 py-2 rounded-xl border border-indigo-300 shadow-2xs">
+                    <div className="text-center bg-white px-4 py-2 rounded-xl border border-indigo-300 shadow-2xs shrink-0">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Size</span>
                       <span className="text-2xl font-black text-indigo-700 font-mono">
                         {scannedStudent.tShirtSize}
@@ -1037,8 +983,8 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
                     </div>
                   </div>
 
-                  {/* Eligibility & Payment Status */}
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between flex-wrap gap-2">
+                  {/* Card 3: Eligibility & Payment Status */}
+                  <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs flex items-center justify-between flex-wrap gap-2">
                     <div>
                       <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block">
                         Distribution Status
@@ -1081,9 +1027,27 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
                       </span>
                     </div>
                   </div>
+                </>
+              ) : (
+                /* Ticket Not Found State */
+                <div className="p-6 text-center space-y-3 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                  <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+                    <XCircle className="w-6 h-6" />
+                  </div>
+                  <h4 className="text-base font-bold text-slate-900">
+                    {language === 'bn' ? 'কোনো টিকিট পাওয়া যায়নি' : 'Ticket Not Found'}
+                  </h4>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    {validationResult?.messageEn ||
+                      'Please verify the QR code image or check the registration ID number.'}
+                  </p>
+                </div>
+              )}
 
-                  {/* Primary Action Button */}
-                  {validationResult?.canReceive ? (
+              {/* Card 4: Actions Card */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
+                {scannedStudent && (
+                  validationResult?.canReceive ? (
                     <button
                       type="button"
                       onClick={handleConfirmReceived}
@@ -1125,36 +1089,22 @@ export const DressScannerModule: React.FC<DressScannerModuleProps> = ({
                         Duplicate issuance is strictly blocked by RBAC rules.
                       </p>
                     </div>
-                  ) : null}
-                </>
-              ) : (
-                /* Ticket Not Found State */
-                <div className="p-6 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
-                    <XCircle className="w-6 h-6" />
-                  </div>
-                  <h4 className="text-base font-bold text-slate-900">
-                    {language === 'bn' ? 'কোনো টিকিট পাওয়া যায়নি' : 'Ticket Not Found'}
-                  </h4>
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    {validationResult?.messageEn ||
-                      'Please verify the QR code image or check the registration ID number.'}
-                  </p>
-                </div>
-              )}
+                  ) : null
+                )}
 
-              {/* Close / Scan Next Student Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsResultPopupOpen(false);
-                  setScannedStudent(null);
-                  setFeedbackNotice(null);
-                }}
-                className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
-              >
-                {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Student / Close'}
-              </button>
+                {/* Close / Scan Next Student Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsResultPopupOpen(false);
+                    setScannedStudent(null);
+                    setFeedbackNotice(null);
+                  }}
+                  className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Student / Close'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

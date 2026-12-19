@@ -34,7 +34,7 @@ import { playScanSuccessSound, playScanErrorSound } from '../utils/audioAlert';
 import { QrCameraScanner } from './common/QrCameraScanner';
 import { GlobalPagination } from './common/GlobalPagination';
 import { paginate } from '../utils/pagination';
-import { DEFAULT_STUDENT_AVATAR_PLACEHOLDER } from '../services/studentPhotoStorageService';
+import { ScanResultProfileCard } from './common/ScanResultProfileCard';
 import { isDevTestBypassAllowed } from '../services/supabase';
 
 interface GateScannerModuleProps {
@@ -618,123 +618,98 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
           )}
 
           {scannedStudent ? (
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
-              {/* Visual Photo Comparison Card (Requirement 4.6) */}
-              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5 pb-6 border-b border-slate-100 text-center sm:text-left">
-                <div className="relative">
-                  <img
-                    src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                    alt={scannedStudent.fullName}
-                    className="w-28 h-36 object-cover rounded-2xl border-4 border-slate-200 shadow-md bg-slate-100"
-                  />
-                  <span className="absolute -bottom-2 inset-x-0 bg-slate-900 text-white text-[9px] font-bold uppercase tracking-wider py-0.5 text-center rounded-full">
-                    Official Photo
-                  </span>
-                </div>
+            <div className="bg-slate-50/70 rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+              {/* Visual Photo Verification Card (Requirement 4.6) */}
+              <ScanResultProfileCard
+                student={scannedStudent}
+                categoryLabel={
+                  scannedStudent.participantType === 'guardian'
+                    ? '👨‍👩‍👧 Parent / Guardian Pass'
+                    : scannedStudent.category === 'former'
+                    ? '🎓 Former Student'
+                    : (scannedStudent.category as string) === 'staff' || (scannedStudent.category as string) === 'teacher'
+                    ? '🛡️ Staff / Teacher'
+                    : '🎓 Current Student'
+                }
+                idAccentClass="text-emerald-700"
+                tokenBadgeClass="text-emerald-800 bg-emerald-50 border-emerald-300"
+                batchPrefix="Graduation / Batch:"
+                showOfficialPhotoBadge
+                layout="inline"
+              />
 
-                <div className="space-y-1.5 flex-1 min-w-0">
-                  <div className="flex items-center justify-center sm:justify-start gap-2">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                      {scannedStudent.participantType === 'guardian'
-                        ? '👨‍👩‍👧 Parent / Guardian Pass'
-                        : scannedStudent.category === 'former'
-                        ? '🎓 Former Student'
-                        : (scannedStudent.category as string) === 'staff' || (scannedStudent.category as string) === 'teacher'
-                        ? '🛡️ Staff / Teacher'
-                        : '🎓 Current Student'}
-                    </span>
-                    <span className="font-mono text-xs font-black text-emerald-700">
-                      {scannedStudent.id}
-                    </span>
-                  </div>
+              {/* Gate Status & Payment Card */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex items-center justify-between flex-wrap gap-2">
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
+                    isInside
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      : 'bg-slate-100 text-slate-700 border border-slate-300'
+                  }`}
+                >
+                  {isInside ? '● CURRENTLY INSIDE VENUE' : '○ CURRENTLY OUTSIDE'}
+                </span>
 
-                  <h3 className="text-2xl font-black text-slate-900 truncate">
-                    {scannedStudent.fullName}
-                  </h3>
-
-                  <p className="text-xs text-slate-500 font-medium">
-                    Graduation / Batch: <strong className="text-slate-800">{scannedStudent.batchName}</strong>
-                    {scannedStudent.passingYear && ` (${scannedStudent.passingYear})`}
-                  </p>
-
-                  <div className="pt-1 flex items-center justify-center sm:justify-start gap-2 text-xs">
-                    <span className="font-bold text-slate-500">TOKEN:</span>
-                    <span className="font-mono font-black tracking-widest text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-300">
-                      {scannedStudent.qrToken}
-                    </span>
-                  </div>
-
-                  <div className="pt-2 flex items-center justify-center sm:justify-start gap-2">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                        isInside
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                          : 'bg-slate-100 text-slate-700 border border-slate-300'
-                      }`}
-                    >
-                      {isInside ? '● CURRENTLY INSIDE VENUE' : '○ CURRENTLY OUTSIDE'}
-                    </span>
-
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                        scannedStudent.paymentStatus === 'paid'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-rose-100 text-rose-800'
-                      }`}
-                    >
-                      Payment: {scannedStudent.paymentStatus}
-                    </span>
-                  </div>
-                </div>
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
+                    scannedStudent.paymentStatus === 'paid'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-rose-100 text-rose-800'
+                  }`}
+                >
+                  Payment: {scannedStudent.paymentStatus}
+                </span>
               </div>
 
-              {/* Instructions Callout */}
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-3">
+              {/* Instructions Callout Card */}
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 shadow-2xs text-amber-900 text-xs flex items-center gap-3">
                 <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
                 <p>
                   <strong>Visual Verification Protocol:</strong> Staff must visually compare the student's face with the official registration photograph above before permitting entry.
                 </p>
               </div>
 
-              {/* Dual Gate Action Controls: ENTRY (Green) vs BACK (Red) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <button
-                  type="button"
-                  onClick={() => handleGateAction('ENTRY')}
-                  disabled={isInside || scannedStudent.paymentStatus !== 'paid'}
-                  className={`py-4 px-6 rounded-2xl font-black text-sm tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-md ${
-                    !isInside && scannedStudent.paymentStatus === 'paid'
-                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer hover:shadow-lg ring-2 ring-emerald-400/50'
-                      : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-                  }`}
-                  title={
-                    !isInside
-                      ? 'Mark ENTRY (Green): Allow event admission, meal & T-shirt distribution'
-                      : 'Student already has ENTRY status'
-                  }
-                >
-                  <UserCheck className="w-5 h-5" />
-                  <span>[ RECORD ENTRY ]</span>
-                </button>
+              {/* Actions Card: ENTRY (Green) vs BACK (Red) */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleGateAction('ENTRY')}
+                    disabled={isInside || scannedStudent.paymentStatus !== 'paid'}
+                    className={`py-4 px-6 rounded-2xl font-black text-sm tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-md ${
+                      !isInside && scannedStudent.paymentStatus === 'paid'
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer hover:shadow-lg ring-2 ring-emerald-400/50'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                    }`}
+                    title={
+                      !isInside
+                        ? 'Mark ENTRY (Green): Allow event admission, meal & T-shirt distribution'
+                        : 'Student already has ENTRY status'
+                    }
+                  >
+                    <UserCheck className="w-5 h-5" />
+                    <span>[ RECORD ENTRY ]</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleGateAction('BACK')}
-                  disabled={!isInside || scannedStudent.paymentStatus !== 'paid'}
-                  className={`py-4 px-6 rounded-2xl font-black text-sm tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-md ${
-                    isInside && scannedStudent.paymentStatus === 'paid'
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer hover:shadow-lg ring-2 ring-rose-400/50'
-                      : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-                  }`}
-                  title={
-                    isInside
-                      ? 'Mark BACK (Red): Student exits venue, blocks meal & T-shirt collection'
-                      : 'Student is not inside venue'
-                  }
-                >
-                  <UserX className="w-5 h-5" />
-                  <span>[ RECORD BACK ]</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGateAction('BACK')}
+                    disabled={!isInside || scannedStudent.paymentStatus !== 'paid'}
+                    className={`py-4 px-6 rounded-2xl font-black text-sm tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-md ${
+                      isInside && scannedStudent.paymentStatus === 'paid'
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer hover:shadow-lg ring-2 ring-rose-400/50'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                    }`}
+                    title={
+                      isInside
+                        ? 'Mark BACK (Red): Student exits venue, blocks meal & T-shirt collection'
+                        : 'Student is not inside venue'
+                    }
+                  >
+                    <UserX className="w-5 h-5" />
+                    <span>[ RECORD BACK ]</span>
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -999,7 +974,7 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
             </div>
 
             {/* Modal Body Content */}
-            <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div className="p-4 sm:p-5 space-y-3.5 max-h-[82vh] overflow-y-auto bg-slate-50/70">
               {/* Feedback Alert Notice */}
               {actionNotice && (
                 <div
@@ -1126,7 +1101,7 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
                   </div>
                 </div>
               ) : guestNotice?.type === 'error' ? (
-                <div className="p-6 text-center space-y-3">
+                <div className="p-6 text-center space-y-3 bg-white rounded-2xl border border-slate-200 shadow-2xs">
                   <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
                     <XCircle className="w-6 h-6" />
                   </div>
@@ -1139,56 +1114,29 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
                 </div>
               ) : scannedStudent ? (
                 <>
-                  {/* Student Profile Card */}
-                  <div className="flex items-start gap-4 pb-5 border-b border-slate-100">
-                    <img
-                      src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                      alt={scannedStudent.fullName}
-                      className="w-20 h-24 object-cover rounded-2xl border-2 border-slate-200 shadow-xs bg-slate-100 shrink-0"
-                    />
+                  {/* Card 1: Large Profile Photo & Core Identity */}
+                  <ScanResultProfileCard
+                    student={scannedStudent}
+                    categoryLabel={
+                      scannedStudent.participantType === 'guardian'
+                        ? '👨‍👩‍👧 Parent / Guardian Pass'
+                        : scannedStudent.category === 'former'
+                        ? '🎓 Former Student'
+                        : (scannedStudent.category as string) === 'staff' || (scannedStudent.category as string) === 'teacher'
+                        ? '🛡️ Staff / Teacher'
+                        : '🎓 Current Student'
+                    }
+                    idAccentClass="text-sky-700"
+                  />
 
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                          {scannedStudent.participantType === 'guardian'
-                            ? '👨‍👩‍👧 Parent / Guardian Pass'
-                            : scannedStudent.category === 'former'
-                            ? '🎓 Former Student'
-                            : (scannedStudent.category as string) === 'staff' || (scannedStudent.category as string) === 'teacher'
-                            ? '🛡️ Staff / Teacher'
-                            : '🎓 Current Student'}
-                        </span>
-                        <span className="font-mono text-xs font-black text-sky-700">
-                          {scannedStudent.id}
-                        </span>
-                      </div>
-
-                      <h4 className="text-lg font-black text-slate-900 truncate">
-                        {scannedStudent.fullName}
-                      </h4>
-
-                      <p className="text-xs text-slate-500 font-medium">
-                        Batch: <span className="font-bold text-slate-800">{scannedStudent.batchName}</span>
-                        {scannedStudent.passingYear && ` • Passing Year: ${scannedStudent.passingYear}`}
-                      </p>
-
-                      <div className="pt-1 flex items-center gap-2 text-xs">
-                        <span className="font-bold text-slate-500">TOKEN:</span>
-                        <span className="font-mono font-black tracking-widest text-amber-900 bg-amber-100/80 px-2.5 py-0.5 rounded border border-amber-300">
-                          {scannedStudent.qrToken}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Gate State & Location Callout Box */}
+                  {/* Card 2: Gate State & Location Callout Card */}
                   <div
-                    className={`p-4 rounded-2xl border flex items-center justify-between ${
+                    className={`p-4 rounded-2xl border shadow-2xs flex items-center justify-between flex-wrap gap-2 ${
                       isInside
                         ? 'bg-emerald-50 border-emerald-300'
                         : EventStore.getStudentGateStatus(scannedStudent.id) === 'BACK'
                         ? 'bg-rose-50 border-rose-300'
-                        : 'bg-slate-100 border-slate-300'
+                        : 'bg-white border-slate-200'
                     }`}
                   >
                     <div>
@@ -1217,14 +1165,37 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
 
                     <div className="text-right">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Ticket</span>
-                      <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800">
+                      <span
+                        className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider ${
+                          scannedStudent.paymentStatus === 'paid'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
                         {scannedStudent.paymentStatus}
                       </span>
                     </div>
                   </div>
+                </>
+              ) : (
+                /* Ticket Not Found State */
+                <div className="p-6 text-center space-y-3 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                  <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+                    <XCircle className="w-6 h-6" />
+                  </div>
+                  <h4 className="text-base font-bold text-slate-900">
+                    {_language === 'bn' ? 'কোনো টিকিট পাওয়া যায়নি' : 'Ticket Not Found'}
+                  </h4>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Please verify the QR code image or check the registration ID number.
+                  </p>
+                </div>
+              )}
 
-                  {/* Gate Dual Actions: Record Entry / Record Back */}
-                  <div className="grid grid-cols-2 gap-3 pt-1">
+              {/* Card 3: Actions Card */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
+                {!scannedGuest && guestNotice?.type !== 'error' && scannedStudent && (
+                  <div className="grid grid-cols-2 gap-3">
                     <button
                       type="button"
                       onClick={() => handleGateAction('ENTRY')}
@@ -1253,34 +1224,21 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
                       <span>{!isInside ? 'Already Outside' : 'Record Back'}</span>
                     </button>
                   </div>
-                </>
-              ) : (
-                /* Ticket Not Found State */
-                <div className="p-6 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
-                    <XCircle className="w-6 h-6" />
-                  </div>
-                  <h4 className="text-base font-bold text-slate-900">
-                    {_language === 'bn' ? 'কোনো টিকিট পাওয়া যায়নি' : 'Ticket Not Found'}
-                  </h4>
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    Please verify the QR code image or check the registration ID number.
-                  </p>
-                </div>
-              )}
+                )}
 
-              {/* Close / Scan Next Student Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsResultPopupOpen(false);
-                  setScannedStudent(null);
-                  setActionNotice(null);
-                }}
-                className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
-              >
-                {_language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Student / Close'}
-              </button>
+                {/* Close / Scan Next Student Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsResultPopupOpen(false);
+                    setScannedStudent(null);
+                    setActionNotice(null);
+                  }}
+                  className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  {_language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Student / Close'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

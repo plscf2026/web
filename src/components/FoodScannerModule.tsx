@@ -40,7 +40,7 @@ import { playScanSuccessSound, playScanErrorSound } from '../utils/audioAlert';
 import { QrCameraScanner } from './common/QrCameraScanner';
 import { GlobalPagination } from './common/GlobalPagination';
 import { paginate } from '../utils/pagination';
-import { DEFAULT_STUDENT_AVATAR_PLACEHOLDER } from '../services/studentPhotoStorageService';
+import { ScanResultProfileCard } from './common/ScanResultProfileCard';
 import { MealControlService, EVENT_MEAL_CONTROL_SYNC } from '../services/mealControlService';
 import { MealTimeScannerControlPanel } from './admin/MealTimeScannerControlPanel';
 
@@ -1254,49 +1254,24 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
               )}
             </div>
           ) : scannedStudent ? (
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
-              {/* Student Header with Photograph */}
-              <div className="flex items-start gap-4 pb-6 border-b border-slate-100">
-                <img
-                  src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                  alt={scannedStudent.fullName}
-                  className="w-20 h-24 object-cover rounded-2xl border-2 border-slate-200 shadow-xs bg-slate-100 shrink-0"
-                />
+            <div className="bg-slate-50/70 rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+              {/* Student Profile & Large Photo Card */}
+              <ScanResultProfileCard
+                student={scannedStudent}
+                categoryLabel={
+                  scannedStudent.participantType === 'guardian'
+                    ? 'Parent / Guardian'
+                    : scannedStudent.category === 'former'
+                    ? 'Former Student'
+                    : 'Current Student'
+                }
+                idAccentClass="text-amber-600"
+                tokenBadgeClass="text-amber-800 bg-amber-50 border-amber-300"
+                layout="inline"
+              />
 
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                      {scannedStudent.participantType === 'guardian'
-                        ? 'Parent / Guardian'
-                        : scannedStudent.category === 'former'
-                        ? 'Former Student'
-                        : 'Current Student'}
-                    </span>
-                    <span className="font-mono text-xs font-black text-amber-600">
-                      {scannedStudent.id}
-                    </span>
-                  </div>
-
-                  <h3 className="text-xl font-black text-slate-900 truncate">
-                    {scannedStudent.fullName}
-                  </h3>
-
-                  <p className="text-xs text-slate-500 font-medium">
-                    Batch: <span className="font-bold text-slate-800">{scannedStudent.batchName}</span>
-                    {scannedStudent.passingYear && ` • Passing Year: ${scannedStudent.passingYear}`}
-                  </p>
-
-                  <div className="pt-1 flex items-center gap-2 text-xs">
-                    <span className="font-bold text-slate-500">TOKEN:</span>
-                    <span className="font-mono font-black tracking-widest text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded border border-amber-300">
-                      {scannedStudent.qrToken}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Status Badge */}
-              <div className="p-4 rounded-2xl border flex items-center justify-between">
+              {/* Status Badge Card */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex items-center justify-between flex-wrap gap-2">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block">
                     {mealType} Collection Status
@@ -1311,31 +1286,16 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                         <CheckCircle className="w-4 h-4" /> NOT COLLECTED (ELIGIBLE)
                       </span>
                     ) : validationResult?.status === 'TIMEOUT' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
-                  <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
-                    <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
-                    <span>TIME OUT</span>
-                  </div>
-                  <p className="text-xs text-rose-900 font-extrabold leading-snug">
-                    {language === 'bn'
-                      ? 'খাবার বিতরণের সময় শেষ অথবা স্ক্যানার নিষ্ক্রিয় রয়েছে।'
-                      : 'Meal scanner is inactive or scheduled time has expired.'}
-                  </p>
-                  <p className="text-[11px] font-semibold text-rose-700">
-                    {language === 'bn' ? validationResult.messageBn : validationResult.messageEn}
-                  </p>
-                </div>
-              ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
+                      <span className="text-sm font-black text-rose-600 flex items-center gap-1.5 animate-pulse">
+                        <Clock className="w-4 h-4 text-rose-600" /> TIME OUT
+                      </span>
+                    ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
                       <span className="text-sm font-black text-rose-600 flex items-center gap-1.5 animate-pulse">
                         <AlertOctagon className="w-4 h-4 text-rose-600" /> GATE ENTRY REQUIRED (BACK)
                       </span>
                     ) : validationResult?.status === 'GATE_ENTRY_REQUIRED' ? (
                       <span className="text-sm font-black text-rose-600 flex items-center gap-1.5">
                         <DoorOpen className="w-4 h-4 text-rose-600" /> GATE ENTRY REQUIRED (NOT ENTERED)
-                      </span>
-                    ) : validationResult?.status === 'TIMEOUT' ? (
-                      <span className="text-sm font-black text-rose-600 flex items-center gap-1.5 animate-pulse">
-                        <Clock className="w-4 h-4 text-rose-600" /> TIME OUT
                       </span>
                     ) : (
                       <span className="text-sm font-black text-rose-700 flex items-center gap-1.5">
@@ -1362,75 +1322,77 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                 </div>
               </div>
 
-              {/* Primary Action Button: [ CONFIRM RECEIVED ] */}
-              {!currentMealStatus.isOpen ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
-                  <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
-                    <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
-                    <span>TIME OUT</span>
+              {/* Actions Card */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+                {!currentMealStatus.isOpen ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                    <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                      <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
+                      <span>TIME OUT</span>
+                    </div>
+                    <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                      {language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}
+                    </p>
                   </div>
-                  <p className="text-xs text-rose-900 font-extrabold leading-snug">
-                    {language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}
-                  </p>
-                </div>
-              ) : validationResult?.canCollect ? (
-                <button
-                  type="button"
-                  onClick={() => void handleConfirmReceived()}
-                  className="w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm tracking-wider uppercase transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
-                >
-                  <CheckCircle className="w-5 h-5" />
-                  <span>[ CONFIRM {mealType.toUpperCase()} RECEIVED ]</span>
-                </button>
-              ) : validationResult?.status === 'TIMEOUT' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
-                  <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
-                    <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
-                    <span>TIME OUT</span>
+                ) : validationResult?.canCollect ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmReceived()}
+                    className="w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm tracking-wider uppercase transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <CheckCircle className="w-5 h-5" />
+                    <span>[ CONFIRM {mealType.toUpperCase()} RECEIVED ]</span>
+                  </button>
+                ) : validationResult?.status === 'TIMEOUT' ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                    <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                      <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
+                      <span>TIME OUT</span>
+                    </div>
+                    <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                      {language === 'bn'
+                        ? 'খাবার বিতরণের সময় শেষ অথবা স্ক্যানার নিষ্ক্রিয় রয়েছে।'
+                        : 'Meal scanner is inactive or scheduled time has expired.'}
+                    </p>
+                    <p className="text-[11px] font-semibold text-rose-700">
+                      {language === 'bn' ? validationResult.messageBn : validationResult.messageEn}
+                    </p>
                   </div>
-                  <p className="text-xs text-rose-900 font-extrabold leading-snug">
-                    {language === 'bn'
-                      ? 'খাবার বিতরণের সময় শেষ অথবা স্ক্যানার নিষ্ক্রিয় রয়েছে।'
-                      : 'Meal scanner is inactive or scheduled time has expired.'}
-                  </p>
-                  <p className="text-[11px] font-semibold text-rose-700">
-                    {language === 'bn' ? validationResult.messageBn : validationResult.messageEn}
-                  </p>
-                </div>
-              ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
-                  <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
-                    <AlertOctagon className="w-5 h-5 text-rose-600" />
-                    <span>BACK TO THE GATE</span>
+                ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                    <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                      <AlertOctagon className="w-5 h-5 text-rose-600" />
+                      <span>BACK TO THE GATE</span>
+                    </div>
+                    <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                      Student has exited the event. Food collection is not allowed. Please ask the student to enter through the gate first.
+                    </p>
+                    <p className="text-[11px] font-semibold text-rose-700">
+                      শিক্ষার্থী অনুষ্ঠানস্থল ত্যাগ করেছেন। পুনরায় ভেতরে প্রবেশের জন্য অনুগ্রহ করে আগে গেটে যান।
+                    </p>
                   </div>
-                  <p className="text-xs text-rose-900 font-extrabold leading-snug">
-                    Student has exited the event. Food collection is not allowed. Please ask the student to enter through the gate first.
-                  </p>
-                  <p className="text-[11px] font-semibold text-rose-700">
-                    শিক্ষার্থী অনুষ্ঠানস্থল ত্যাগ করেছেন। পুনরায় ভেতরে প্রবেশের জন্য অনুগ্রহ করে আগে গেটে যান।
-                  </p>
-                </div>
-              ) : validationResult?.status === 'GATE_ENTRY_REQUIRED' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 text-center font-bold text-xs space-y-1.5 shadow-xs">
-                  <div className="flex items-center justify-center gap-1.5 text-rose-700 text-sm font-black">
-                    <DoorOpen className="w-5 h-5 text-rose-600" />
-                    <span>GATE ENTRY REQUIRED</span>
+                ) : validationResult?.status === 'GATE_ENTRY_REQUIRED' ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 text-center font-bold text-xs space-y-1.5 shadow-xs">
+                    <div className="flex items-center justify-center gap-1.5 text-rose-700 text-sm font-black">
+                      <DoorOpen className="w-5 h-5 text-rose-600" />
+                      <span>GATE ENTRY REQUIRED</span>
+                    </div>
+                    <p className="text-xs text-rose-800 font-bold">
+                      Student has not entered the event. Please complete gate entry first.
+                    </p>
+                    <p className="text-[11px] font-medium text-rose-700">
+                      শিক্ষার্থী এখনও অনুষ্ঠানে প্রবেশ করেননি। অনুগ্রহ করে আগে গেটে প্রবেশ সম্পন্ন করুন।
+                    </p>
                   </div>
-                  <p className="text-xs text-rose-800 font-bold">
-                    Student has not entered the event. Please complete gate entry first.
-                  </p>
-                  <p className="text-[11px] font-medium text-rose-700">
-                    শিক্ষার্থী এখনও অনুষ্ঠানে প্রবেশ করেননি। অনুগ্রহ করে আগে গেটে প্রবেশ সম্পন্ন করুন।
-                  </p>
-                </div>
-              ) : validationResult?.status === 'ALREADY_COLLECTED' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-center font-bold text-xs space-y-1">
-                  <p>Duplicate Prevention: Student has already collected this meal.</p>
-                  <p className="text-[11px] font-normal text-rose-700">
-                    Staff members cannot reverse confirmed collections. If an administrative correction is needed, please contact Super Admin.
-                  </p>
-                </div>
-              ) : null}
+                ) : validationResult?.status === 'ALREADY_COLLECTED' ? (
+                  <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-center font-bold text-xs space-y-1">
+                    <p>Duplicate Prevention: Student has already collected this meal.</p>
+                    <p className="text-[11px] font-normal text-rose-700">
+                      Staff members cannot reverse confirmed collections. If an administrative correction is needed, please contact Super Admin.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
             </div>
           ) : (
             <div className="bg-slate-50 rounded-3xl p-12 border-2 border-dashed border-slate-200 text-center space-y-3">
@@ -1693,7 +1655,7 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
             </div>
 
             {/* Modal Body Content */}
-            <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div className="p-4 sm:p-5 space-y-3.5 max-h-[82vh] overflow-y-auto bg-slate-50/70">
               {/* Feedback Alert Notice */}
               {feedbackNotice && (
                 <div
@@ -2160,48 +2122,21 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                 </>
               ) : scannedStudent ? (
                 <>
-                  {/* Student Profile Card */}
-                  <div className="flex items-start gap-4 pb-5 border-b border-slate-100">
-                    <img
-                      src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                      alt={scannedStudent.fullName}
-                      className="w-20 h-24 object-cover rounded-2xl border-2 border-slate-200 shadow-xs bg-slate-100 shrink-0"
-                    />
+                  {/* Card 1: Large Profile Photo & Core Identity */}
+                  <ScanResultProfileCard
+                    student={scannedStudent}
+                    categoryLabel={
+                      scannedStudent.participantType === 'guardian'
+                        ? 'Parent / Guardian'
+                        : scannedStudent.category === 'former'
+                        ? 'Former Student'
+                        : 'Current Student'
+                    }
+                    idAccentClass="text-amber-600"
+                  />
 
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                          {scannedStudent.participantType === 'guardian'
-                            ? 'Parent / Guardian'
-                            : scannedStudent.category === 'former'
-                            ? 'Former Student'
-                            : 'Current Student'}
-                        </span>
-                        <span className="font-mono text-xs font-black text-amber-600">
-                          {scannedStudent.id}
-                        </span>
-                      </div>
-
-                      <h4 className="text-lg font-black text-slate-900 truncate">
-                        {scannedStudent.fullName}
-                      </h4>
-
-                      <p className="text-xs text-slate-500 font-medium">
-                        Batch: <span className="font-bold text-slate-800">{scannedStudent.batchName}</span>
-                        {scannedStudent.passingYear && ` • Passing Year: ${scannedStudent.passingYear}`}
-                      </p>
-
-                      <div className="pt-1 flex items-center gap-2 text-xs">
-                        <span className="font-bold text-slate-500">TOKEN:</span>
-                        <span className="font-mono font-black tracking-widest text-amber-900 bg-amber-100/80 px-2.5 py-0.5 rounded border border-amber-300">
-                          {scannedStudent.qrToken}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Meal Station & Status Box */}
-                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between">
+                  {/* Card 2: Meal Station & Status Box */}
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 shadow-2xs flex items-center justify-between gap-3">
                     <div>
                       <span className="text-[10px] uppercase font-bold text-amber-700 tracking-wider block">
                         Assigned Food Station
@@ -2211,7 +2146,7 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                       </span>
                     </div>
 
-                    <div className="text-center bg-white px-4 py-2 rounded-xl border border-amber-300 shadow-2xs">
+                    <div className="text-center bg-white px-4 py-2 rounded-xl border border-amber-300 shadow-2xs shrink-0">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Meal</span>
                       <span className="text-sm font-black text-amber-700 font-mono capitalize">
                         {mealType}
@@ -2219,8 +2154,8 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                     </div>
                   </div>
 
-                  {/* Eligibility & Payment Status */}
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between flex-wrap gap-2">
+                  {/* Card 3: Eligibility & Payment Status */}
+                  <div className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs flex items-center justify-between flex-wrap gap-2">
                     <div>
                       <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block">
                         Collection Status
@@ -2268,112 +2203,159 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
                     </div>
                   </div>
 
-                  {/* Primary Action Button */}
-                  {!currentMealStatus.isOpen ? (
-                    <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
-                      <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
-                        <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
-                        <span>TIME OUT</span>
+                  {/* Card 4: Actions Card */}
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
+                    {!currentMealStatus.isOpen ? (
+                      <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                        <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                          <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
+                          <span>TIME OUT</span>
+                        </div>
+                        <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                          {language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}
+                        </p>
                       </div>
-                      <p className="text-xs text-rose-900 font-extrabold leading-snug">
-                        {language === 'bn' ? currentMealStatus.reasonBn : currentMealStatus.reasonEn}
-                      </p>
-                    </div>
-                  ) : validationResult?.canCollect ? (
+                    ) : validationResult?.canCollect ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmReceived()}
+                        className="w-full py-4 rounded-2xl bg-amber-600 hover:bg-amber-700 active:scale-[0.99] text-white font-black text-sm tracking-wider uppercase transition-all shadow-lg shadow-amber-600/25 cursor-pointer flex items-center justify-center gap-2"
+                      >
+                        <CheckCircle className="w-5 h-5" />
+                        <span>[ CONFIRM {mealType.toUpperCase()} COLLECTED ]</span>
+                      </button>
+                    ) : validationResult?.status === 'TIMEOUT' ? (
+                      <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
+                        <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
+                          <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
+                          <span>TIME OUT</span>
+                        </div>
+                        <p className="text-xs text-rose-900 font-extrabold leading-snug">
+                          {language === 'bn'
+                            ? 'খাবার বিতরণের সময় শেষ অথবা স্ক্যানার নিষ্ক্রিয় রয়েছে।'
+                            : 'Meal scanner is inactive or scheduled time has expired.'}
+                        </p>
+                        <p className="text-[11px] font-semibold text-rose-700">
+                          {language === 'bn' ? validationResult.messageBn : validationResult.messageEn}
+                        </p>
+                      </div>
+                    ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
+                      <div className="p-4 rounded-2xl bg-rose-600 text-white text-center font-bold text-xs space-y-1.5 shadow-md">
+                        <div className="flex items-center justify-center gap-1.5 text-amber-300 text-sm font-black tracking-wider uppercase">
+                          <AlertOctagon className="w-5 h-5 text-amber-300" />
+                          <span>GATE ENTRY REQUIRED (BACK TO THE GATE)</span>
+                        </div>
+                        <p className="text-xs text-white font-extrabold leading-snug">
+                          Student has exited the event. Food collection is not allowed. Please ask the student to enter through the gate first.
+                        </p>
+                        <p className="text-[11px] font-medium text-rose-100">
+                          গেট এন্ট্রি আবশ্যক: শিক্ষার্থী অনুষ্ঠানস্থল ত্যাগ করেছেন (BACK)। পুনরায় খাবার নিতে হলে আগে গেট দিয়ে প্রবেশ (ENTRY) করতে হবে।
+                        </p>
+                      </div>
+                    ) : validationResult?.status === 'GATE_ENTRY_REQUIRED' ? (
+                      <div className="p-4 rounded-2xl bg-rose-600 text-white text-center font-bold text-xs space-y-1.5 shadow-md">
+                        <div className="flex items-center justify-center gap-1.5 text-amber-300 text-sm font-black tracking-wider uppercase">
+                          <DoorOpen className="w-5 h-5 text-amber-300" />
+                          <span>GATE ENTRY REQUIRED</span>
+                        </div>
+                        <p className="text-xs text-white font-extrabold leading-snug">
+                          Student has not entered the event. Please complete gate entry first.
+                        </p>
+                        <p className="text-[11px] font-medium text-rose-100">
+                          গেট এন্ট্রি আবশ্যক: শিক্ষার্থী এখনও অনুষ্ঠানে প্রবেশ করেননি। খাবার নেওয়ার আগে গেট দিয়ে প্রবেশ (ENTRY) সম্পন্ন করুন।
+                        </p>
+                      </div>
+                    ) : validationResult?.status === 'ALREADY_COLLECTED' ? (
+                      <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-center font-bold text-xs space-y-1">
+                        <p>Student has already collected this {mealType} meal.</p>
+                        <p className="text-[11px] font-normal text-rose-700">
+                          Duplicate food collections are blocked by event security rules.
+                        </p>
+                      </div>
+                    ) : null}
+
+                    {/* Close / Scan Next Student Button */}
                     <button
                       type="button"
-                      onClick={() => void handleConfirmReceived()}
-                      className="w-full py-4 rounded-2xl bg-amber-600 hover:bg-amber-700 active:scale-[0.99] text-white font-black text-sm tracking-wider uppercase transition-all shadow-lg shadow-amber-600/25 cursor-pointer flex items-center justify-center gap-2"
+                      onClick={() => {
+                        setIsResultPopupOpen(false);
+                        setScannedStudent(null);
+                        setScannedGuest(null);
+                        setGuestFacilities(null);
+                        setGuestNotice(null);
+                        setScannedStaff(null);
+                        setStaffFacilities(null);
+                        setStaffNotice(null);
+                        setFeedbackNotice(null);
+                      }}
+                      className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
                     >
-                      <CheckCircle className="w-5 h-5" />
-                      <span>[ CONFIRM {mealType.toUpperCase()} COLLECTED ]</span>
+                      {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Ticket / Close'}
                     </button>
-                  ) : validationResult?.status === 'TIMEOUT' ? (
-                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-500 text-rose-950 text-center font-bold text-xs space-y-2 shadow-md">
-                  <div className="flex items-center justify-center gap-2 text-rose-700 text-sm font-black uppercase tracking-wider">
-                    <Clock className="w-5 h-5 text-rose-600 animate-pulse" />
-                    <span>TIME OUT</span>
                   </div>
-                  <p className="text-xs text-rose-900 font-extrabold leading-snug">
-                    {language === 'bn'
-                      ? 'খাবার বিতরণের সময় শেষ অথবা স্ক্যানার নিষ্ক্রিয় রয়েছে।'
-                      : 'Meal scanner is inactive or scheduled time has expired.'}
-                  </p>
-                  <p className="text-[11px] font-semibold text-rose-700">
-                    {language === 'bn' ? validationResult.messageBn : validationResult.messageEn}
-                  </p>
-                </div>
-              ) : validationResult?.status === 'BACK_TO_THE_GATE' ? (
-                    <div className="p-4 rounded-2xl bg-rose-600 text-white text-center font-bold text-xs space-y-1.5 shadow-md">
-                      <div className="flex items-center justify-center gap-1.5 text-amber-300 text-sm font-black tracking-wider uppercase">
-                        <AlertOctagon className="w-5 h-5 text-amber-300" />
-                        <span>GATE ENTRY REQUIRED (BACK TO THE GATE)</span>
-                      </div>
-                      <p className="text-xs text-white font-extrabold leading-snug">
-                        Student has exited the event. Food collection is not allowed. Please ask the student to enter through the gate first.
-                      </p>
-                      <p className="text-[11px] font-medium text-rose-100">
-                        গেট এন্ট্রি আবশ্যক: শিক্ষার্থী অনুষ্ঠানস্থল ত্যাগ করেছেন (BACK)। পুনরায় খাবার নিতে হলে আগে গেট দিয়ে প্রবেশ (ENTRY) করতে হবে।
-                      </p>
-                    </div>
-                  ) : validationResult?.status === 'GATE_ENTRY_REQUIRED' ? (
-                    <div className="p-4 rounded-2xl bg-rose-600 text-white text-center font-bold text-xs space-y-1.5 shadow-md">
-                      <div className="flex items-center justify-center gap-1.5 text-amber-300 text-sm font-black tracking-wider uppercase">
-                        <DoorOpen className="w-5 h-5 text-amber-300" />
-                        <span>GATE ENTRY REQUIRED</span>
-                      </div>
-                      <p className="text-xs text-white font-extrabold leading-snug">
-                        Student has not entered the event. Please complete gate entry first.
-                      </p>
-                      <p className="text-[11px] font-medium text-rose-100">
-                        গেট এন্ট্রি আবশ্যক: শিক্ষার্থী এখনও অনুষ্ঠানে প্রবেশ করেননি। খাবার নেওয়ার আগে গেট দিয়ে প্রবেশ (ENTRY) সম্পন্ন করুন।
-                      </p>
-                    </div>
-                  ) : validationResult?.status === 'ALREADY_COLLECTED' ? (
-                    <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-center font-bold text-xs space-y-1">
-                      <p>Student has already collected this {mealType} meal.</p>
-                      <p className="text-[11px] font-normal text-rose-700">
-                        Duplicate food collections are blocked by event security rules.
-                      </p>
-                    </div>
-                  ) : null}
                 </>
               ) : (
-                /* Ticket Not Found State */
-                <div className="p-6 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
-                    <XCircle className="w-6 h-6" />
+                <>
+                  {/* Ticket Not Found State */}
+                  <div className="p-6 text-center space-y-3 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+                    <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+                      <XCircle className="w-6 h-6" />
+                    </div>
+                    <h4 className="text-base font-bold text-slate-900">
+                      {validationResult?.messageEn?.includes('Guest Pass') || guestNotice
+                        ? (language === 'bn' ? 'গেস্ট পাস পাওয়া যায়নি' : 'Guest Pass Not Found')
+                        : (language === 'bn' ? 'কোনো টিকিট পাওয়া যায়নি' : 'Ticket Not Found')}
+                    </h4>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      {validationResult?.messageEn ||
+                        'Please verify the QR code image or check the registration ID number.'}
+                    </p>
                   </div>
-                  <h4 className="text-base font-bold text-slate-900">
-                    {validationResult?.messageEn?.includes('Guest Pass') || guestNotice
-                      ? (language === 'bn' ? 'গেস্ট পাস পাওয়া যায়নি' : 'Guest Pass Not Found')
-                      : (language === 'bn' ? 'কোনো টিকিট পাওয়া যায়নি' : 'Ticket Not Found')}
-                  </h4>
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    {validationResult?.messageEn ||
-                      'Please verify the QR code image or check the registration ID number.'}
-                  </p>
-                </div>
+
+                  {/* Close / Scan Next Student Button */}
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsResultPopupOpen(false);
+                        setScannedStudent(null);
+                        setScannedGuest(null);
+                        setGuestFacilities(null);
+                        setGuestNotice(null);
+                        setScannedStaff(null);
+                        setStaffFacilities(null);
+                        setStaffNotice(null);
+                        setFeedbackNotice(null);
+                      }}
+                      className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                    >
+                      {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Ticket / Close'}
+                    </button>
+                  </div>
+                </>
               )}
 
-              {/* Close / Scan Next Student Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsResultPopupOpen(false);
-                  setScannedStudent(null);
-                  setScannedGuest(null);
-                  setGuestFacilities(null);
-                  setGuestNotice(null);
-                  setScannedStaff(null);
-                  setStaffFacilities(null);
-                  setStaffNotice(null);
-                  setFeedbackNotice(null);
-                }}
-                className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
-              >
-                {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Ticket / Close'}
-              </button>
+              {(scannedGuest || scannedStaff) && (
+                <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsResultPopupOpen(false);
+                      setScannedStudent(null);
+                      setScannedGuest(null);
+                      setGuestFacilities(null);
+                      setGuestNotice(null);
+                      setScannedStaff(null);
+                      setStaffFacilities(null);
+                      setStaffNotice(null);
+                      setFeedbackNotice(null);
+                    }}
+                    className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Ticket / Close'}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

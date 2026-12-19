@@ -31,7 +31,7 @@ import { MealControlService, EVENT_MEAL_CONTROL_SYNC } from '../services/mealCon
 import { parseScannedInput } from '../utils/tokenGenerator';
 import { playScanSuccessSound, playScanErrorSound } from '../utils/audioAlert';
 import { QrCameraScanner } from './common/QrCameraScanner';
-import { DEFAULT_STUDENT_AVATAR_PLACEHOLDER } from '../services/studentPhotoStorageService';
+import { ScanResultProfileCard } from './common/ScanResultProfileCard';
 
 export type DeskStationId =
   | 'MASTER_DESK'
@@ -555,45 +555,27 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
         {/* Right Column: Multi-Station Verification Card & Direct Action Buttons */}
         <div className="lg:col-span-7">
           {scannedStudent ? (
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6">
-              {/* Attendee Profile Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pb-6 border-b border-slate-100">
-                <img
-                  src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                  alt={scannedStudent.fullName}
-                  className="w-20 h-20 rounded-2xl object-cover border-2 border-slate-900 shadow-sm shrink-0 bg-slate-100"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap mb-1">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-900 text-white">
-                      {scannedStudent.participantType === 'guardian'
-                        ? 'Parent / Guardian'
-                        : scannedStudent.category === 'former'
-                        ? 'Alumni'
-                        : 'Current Student'}
-                    </span>
-                    <span className="font-mono text-xs text-sky-800 bg-sky-50 px-2 py-0.5 rounded border border-sky-200 font-bold">
-                      {scannedStudent.id}
-                    </span>
-                    <span className="font-mono text-xs text-amber-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-300 font-bold tracking-widest">
-                      TOKEN: {scannedStudent.qrToken}
-                    </span>
-                  </div>
-                  <h3 className="text-xl font-black text-slate-900 truncate">
-                    {scannedStudent.fullName}
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium">
-                    Batch: <span className="font-semibold text-slate-800">{scannedStudent.batchName}</span> • Size:{' '}
-                    <span className="font-bold text-slate-900">{scannedStudent.tShirtSize}</span>
-                  </p>
-                </div>
-              </div>
+            <div className="bg-slate-50/70 rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-xs space-y-4">
+              {/* Attendee Profile & Large Photo Card */}
+              <ScanResultProfileCard
+                student={scannedStudent}
+                categoryLabel={
+                  scannedStudent.participantType === 'guardian'
+                    ? 'Parent / Guardian'
+                    : scannedStudent.category === 'former'
+                    ? 'Alumni'
+                    : 'Current Student'
+                }
+                idAccentClass="text-sky-800"
+                tokenBadgeClass="text-amber-900 bg-amber-50 border-amber-300"
+                layout="inline"
+              />
 
               {/* Multi-Station Service Checklist Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {/* 1. Gate Status Card */}
                 <div
-                  className={`p-4 rounded-2xl border ${isInside ? 'bg-emerald-50 border-emerald-300' : 'bg-slate-50 border-slate-200'
+                  className={`p-4 rounded-2xl border shadow-2xs ${isInside ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-slate-200'
                     }`}
                 >
                   <div className="flex items-center justify-between mb-2">
@@ -623,7 +605,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                 </div>
 
                 {/* 2. Food Status Card */}
-                <div className="p-4 rounded-2xl border bg-amber-50/50 border-amber-200">
+                <div className="p-4 rounded-2xl border bg-amber-50/70 border-amber-200 shadow-2xs">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[10px] uppercase font-bold text-amber-800">Food / Meals</span>
                     <Utensils className="w-4 h-4 text-amber-600" />
@@ -679,7 +661,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
 
                 {/* 3. T-Shirt & Kit Status Card */}
                 <div
-                  className={`p-4 rounded-2xl border ${dressRecord ? 'bg-indigo-50 border-indigo-300' : 'bg-slate-50 border-slate-200'
+                  className={`p-4 rounded-2xl border shadow-2xs ${dressRecord ? 'bg-indigo-50 border-indigo-300' : 'bg-white border-slate-200'
                     }`}
                 >
                   <div className="flex items-center justify-between mb-2">
@@ -707,7 +689,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
               </div>
 
               {/* Station Context Banner */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex items-center justify-between text-xs">
                 <div>
                   <span className="font-bold text-slate-900 block">Active Operating Desk</span>
                   <span className="text-slate-500">
@@ -720,7 +702,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                     setScannedStudent(null);
                     setScanInput('');
                   }}
-                  className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-xl font-bold cursor-pointer transition-colors"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-xl font-bold cursor-pointer transition-colors"
                 >
                   Clear Attendee Card
                 </button>
@@ -783,7 +765,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
             </div>
 
             {/* Modal Body Content */}
-            <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div className="p-4 sm:p-5 space-y-3.5 max-h-[82vh] overflow-y-auto bg-slate-50/70">
               {/* Feedback Alert Notice */}
               {actionNotice && (
                 <div
@@ -804,50 +786,23 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
 
               {scannedStudent ? (
                 <>
-                  {/* Student Profile Header */}
-                  <div className="flex items-start gap-4 pb-5 border-b border-slate-100">
-                    <img
-                      src={scannedStudent.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                      alt={scannedStudent.fullName}
-                      className="w-20 h-24 object-cover rounded-2xl border-2 border-slate-200 shadow-xs bg-slate-100 shrink-0"
-                    />
+                  {/* Card 1: Large Profile Photo & Core Identity */}
+                  <ScanResultProfileCard
+                    student={scannedStudent}
+                    categoryLabel={
+                      scannedStudent.participantType === 'guardian'
+                        ? 'Parent / Guardian'
+                        : scannedStudent.category === 'former'
+                        ? 'Former Student'
+                        : 'Current Student'
+                    }
+                    idAccentClass="text-sky-700"
+                  />
 
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
-                          {scannedStudent.participantType === 'guardian'
-                            ? 'Parent / Guardian'
-                            : scannedStudent.category === 'former'
-                            ? 'Former Student'
-                            : 'Current Student'}
-                        </span>
-                        <span className="font-mono text-xs font-black text-sky-700">
-                          {scannedStudent.id}
-                        </span>
-                      </div>
-
-                      <h4 className="text-lg font-black text-slate-900 truncate">
-                        {scannedStudent.fullName}
-                      </h4>
-
-                      <p className="text-xs text-slate-500 font-medium">
-                        Batch: <span className="font-bold text-slate-800">{scannedStudent.batchName}</span>
-                        {scannedStudent.passingYear && ` • Passing Year: ${scannedStudent.passingYear}`}
-                      </p>
-
-                      <div className="pt-1 flex items-center gap-2 text-xs">
-                        <span className="font-bold text-slate-500">TOKEN:</span>
-                        <span className="font-mono font-black tracking-widest text-amber-900 bg-amber-100/80 px-2.5 py-0.5 rounded border border-amber-300">
-                          {scannedStudent.qrToken}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Multi-Station Eligibility Grid */}
+                  {/* Multi-Station Eligibility Cards */}
                   <div className="space-y-3">
                     {/* 1. Gate Pass */}
-                    <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <ShieldCheck className="w-4 h-4 text-sky-600" />
                         <div>
@@ -872,7 +827,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                     </div>
 
                     {/* 2. T-Shirt Kit */}
-                    <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Shirt className="w-4 h-4 text-indigo-600" />
                         <div>
@@ -900,7 +855,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                     </div>
 
                     {/* 3. Meals Quick Grid */}
-                    <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 space-y-2">
+                    <div className="p-3.5 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-2">
                       <div className="flex items-center gap-2">
                         <Utensils className="w-4 h-4 text-amber-600" />
                         <span className="text-xs font-bold text-slate-900">Meal Vouchers</span>
@@ -957,7 +912,7 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                 </>
               ) : (
                 /* Ticket Not Found State */
-                <div className="p-6 text-center space-y-3">
+                <div className="p-6 text-center space-y-3 bg-white rounded-2xl border border-slate-200 shadow-2xs">
                   <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
                     <XCircle className="w-6 h-6" />
                   </div>
@@ -970,18 +925,20 @@ export const MultiStationDesk: React.FC<MultiStationDeskProps> = ({
                 </div>
               )}
 
-              {/* Close / Scan Next Student Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsResultPopupOpen(false);
-                  setScannedStudent(null);
-                  setActionNotice(null);
-                }}
-                className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
-              >
-                {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Student / Close'}
-              </button>
+              {/* Actions Card: Close / Scan Next Student Button */}
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsResultPopupOpen(false);
+                    setScannedStudent(null);
+                    setActionNotice(null);
+                  }}
+                  className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  {language === 'bn' ? 'পরবর্তী টিকিট স্ক্যান করুন' : 'Scan Next Student / Close'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
