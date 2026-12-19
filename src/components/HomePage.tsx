@@ -22,8 +22,7 @@ import {
   User,
   Image as ImageIcon,
   Megaphone,
-  Handshake,
-  Trophy,
+  BookOpen,
   X,
   RefreshCw,
 } from 'lucide-react';
@@ -705,35 +704,16 @@ export const HomePage: React.FC<HomePageProps> = ({
             />
           </div>
 
-          <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-6">
-            {/* Core Reunion Pillars */}
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-4 sm:gap-6 text-xs sm:text-sm font-bold text-white">
-              <div className="flex items-center gap-2">
-                <Handshake className="w-5 h-5 text-[#38BDF8]" />
-                <span>{language === 'bn' ? 'বন্ধুদের সাথে পুনর্মিলন' : 'Reconnect with Friends'}</span>
-              </div>
-              <span className="hidden sm:inline text-sky-400/40 font-light">|</span>
-              <div className="flex items-center gap-2">
-                <Trophy className="w-5 h-5 text-[#38BDF8]" />
-                <span>{language === 'bn' ? 'আমাদের ঐতিহ্য উদযাপন' : 'Celebrate Our Legacy'}</span>
-              </div>
-              <span className="hidden sm:inline text-sky-400/40 font-light">|</span>
-              <div className="flex items-center gap-2">
-                <Users className="w-5 h-5 text-[#38BDF8]" />
-                <span>{language === 'bn' ? 'আমাদের বন্ধন সুদৃঢ়করণ' : 'Strengthen Our Bond'}</span>
-              </div>
-            </div>
-
-            {/* Action CTA Button */}
-            {isGovernanceReady && isGlobalRegistrationOpen(feeSettings) && (
-              <button
-                onClick={() => onNavigate('register')}
-                className="px-6 py-3.5 rounded-full bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-black text-xs sm:text-sm shadow-lg shadow-sky-600/30 transition-all transform hover:scale-105 active:scale-100 cursor-pointer flex items-center gap-2 shrink-0"
-              >
-                <span>{language === 'bn' ? 'রিইউনিয়ন যাত্রায় যোগ দিন' : 'Join the Reunion Journey'}</span>
-                <ArrowRight className="w-4 h-4 text-white" />
-              </button>
-            )}
+          <div className="relative z-10 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => onNavigate('souvenir')}
+              className="px-7 py-3.5 rounded-full bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-black text-xs sm:text-sm shadow-lg shadow-sky-600/30 transition-all transform hover:scale-105 active:scale-100 cursor-pointer flex items-center gap-2.5 shrink-0"
+            >
+              <BookOpen className="w-4 h-4 text-white" />
+              <span>{language === 'bn' ? 'স্মারক' : 'Souvenir'}</span>
+              <ArrowRight className="w-4 h-4 text-white" />
+            </button>
           </div>
         </div>
       </section>
