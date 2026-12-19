@@ -17,6 +17,7 @@ import {
 } from '../utils/security';
 import { parseScannedInput, toGuardianPassRecord } from '../utils/tokenGenerator';
 import { GuardianBookingRecord } from '../utils/guardianBookingsView';
+import { formatMobileForIdCard } from '../utils/officialCardTemplates';
 import { broadcastLogout } from './authSync';
 
 // Supabase configuration provided by the user
@@ -1447,6 +1448,17 @@ export const SupabaseService = {
       };
     }
 
+    const maskPublicTicketMobile = (reg: RegistrationRecord): RegistrationRecord => {
+      if (!reg || typeof reg.gender !== 'string' || reg.gender.trim().toLowerCase() !== 'female') {
+        return reg;
+      }
+      return {
+        ...reg,
+        mobileNumber: reg.mobileNumber ? formatMobileForIdCard(reg.mobileNumber, reg.gender) : reg.mobileNumber,
+        parentPhone: reg.parentPhone ? formatMobileForIdCard(reg.parentPhone, reg.gender) : reg.parentPhone,
+      };
+    };
+
     // Fast-path: If ID matches donation prefix DON- or INV-DON-, query donation directly
     if (cleanId.toUpperCase().startsWith('DON-') || cleanId.toUpperCase().startsWith('INV-DON-')) {
       const donRes = await this.lookupDonation(cleanId, cleanMobile);
@@ -1474,7 +1486,7 @@ export const SupabaseService = {
           }
           if (data.ticket) {
             const mapped = fromRegistrationDbRow(data.ticket);
-            if (mapped.category === 'former' && !('last_class_attended' in data.ticket)) {
+            if (!mapped.gender || (mapped.category === 'former' && !('last_class_attended' in data.ticket))) {
               try {
                 const { data: rpcData, error: rpcErr } = await supabase.rpc('rpc_lookup_ticket', {
                   p_identifier: cleanId,
@@ -1483,14 +1495,18 @@ export const SupabaseService = {
                 const rpcTicket = !rpcErr && rpcData?.success
                   ? (rpcData.tickets?.[0] || rpcData.student || rpcData.ticket)
                   : null;
-                if (rpcTicket?.last_class_attended) {
+                if (rpcTicket?.last_class_attended && !mapped.lastClassAttended) {
                   mapped.lastClassAttended = String(rpcTicket.last_class_attended).trim() || undefined;
+                }
+                if (rpcTicket?.gender && !mapped.gender) {
+                  mapped.gender = String(rpcTicket.gender).trim().toLowerCase() as RegistrationRecord['gender'];
                 }
               } catch {
                 // Non-blocking enrichment fallback
               }
             }
-            return { type: 'registration', registration: mapped, registrations: [mapped] };
+            const safeMapped = maskPublicTicketMobile(mapped);
+            return { type: 'registration', registration: safeMapped, registrations: [safeMapped] };
           }
         }
         // Fail closed cleanly if rate limited (HTTP 429) without bypassing to un-rate-limited RPC
@@ -1557,7 +1573,7 @@ export const SupabaseService = {
                 reg.parentPhotoStoragePath = data.guardian.photo_storage_path;
               }
             }
-            return reg;
+            return maskPublicTicketMobile(reg);
           });
 
           return {
@@ -1638,9 +1654,10 @@ export const SupabaseService = {
               (Boolean(cleanId) &&
                 ((r.guardianRegistrationId && r.guardianRegistrationId.toUpperCase() === strippedCleanId) ||
                   (r.guardianQrToken && r.guardianQrToken.toUpperCase() === strippedCleanId)));
-            return matchedAsGuardian && r.participantType !== 'guardian'
+            const resolved = matchedAsGuardian && r.participantType !== 'guardian'
               ? toGuardianPassRecord(r, { preserveId: Boolean(r.isManualRegistration && !r.guardianRegistrationId) })
               : r;
+            return maskPublicTicketMobile(resolved);
           });
           return { type: 'registration', registration: normalizedMatches[0], registrations: normalizedMatches };
         }

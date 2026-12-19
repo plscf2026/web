@@ -24,6 +24,20 @@ function normalizeMobile(value: string): string {
   return digits.startsWith('880') ? `0${digits.slice(3)}` : digits;
 }
 
+const MOBILE_PLACEHOLDERS = new Set(['01XXX XXXXXX', '01XXXXXXXXX', 'N/A', 'Verified Pass']);
+
+function maskMobileForIdCard(mobile: unknown, gender: unknown): string {
+  if (mobile === undefined || mobile === null) return '';
+  const trimmed = String(mobile).trim();
+  if (!trimmed || MOBILE_PLACEHOLDERS.has(trimmed)) return trimmed;
+  const normalizedGender = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
+  if (normalizedGender === 'female') {
+    if (trimmed.length <= 4) return '*'.repeat(trimmed.length);
+    return '*'.repeat(trimmed.length - 4) + trimmed.slice(-4);
+  }
+  return trimmed;
+}
+
 async function hmacHex(secret: string, value: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
@@ -174,7 +188,7 @@ serve(async (req) => {
       if (gMatch) {
         const { data: linkedStudent } = await supabase
           .from(targetTable)
-          .select('id, full_name, mobile_number, category, batch_name, current_class, passing_year, qr_token')
+          .select('id, full_name, mobile_number, gender, category, batch_name, current_class, passing_year, qr_token')
           .eq('id', gMatch.student_registration_id)
           .maybeSingle();
 
@@ -190,6 +204,8 @@ serve(async (req) => {
           gMatch.qr_token
         ) {
           const safeGPhoto = resolveSafePhoto(gMatch.photo_url, gMatch.photo_storage_path);
+          const rawGuardianMobile = gMatch.guardian_phone || gMatch.mobile_number || linkedStudent?.mobile_number || '';
+          const maskedGuardianMobile = maskMobileForIdCard(rawGuardianMobile, linkedStudent?.gender);
           return jsonResponse(
             {
               success: true,
@@ -199,10 +215,11 @@ serve(async (req) => {
                 participant_type: 'guardian',
                 student_registration_id: gMatch.student_registration_id,
                 linked_student_name: linkedStudent?.full_name || null,
+                gender: linkedStudent?.gender || null,
                 full_name: gMatch.guardian_name,
                 photo_url: safeGPhoto,
                 photo_storage_path: gMatch.photo_storage_path || null,
-                mobile_number: gMatch.guardian_phone || gMatch.mobile_number || linkedStudent?.mobile_number || '',
+                mobile_number: maskedGuardianMobile,
                 category: linkedStudent?.category || 'current',
                 batch_name: linkedStudent?.batch_name || 'Guardian Pass',
                 current_class: linkedStudent?.current_class || null,
@@ -213,7 +230,7 @@ serve(async (req) => {
                 registered_at: gMatch.registered_at,
                 has_parent: true,
                 parent_name: gMatch.guardian_name,
-                parent_phone: gMatch.guardian_phone || gMatch.mobile_number || linkedStudent?.mobile_number || '',
+                parent_phone: maskedGuardianMobile,
                 parent_relation: gMatch.guardian_relation,
                 parent_photo_url: safeGPhoto,
                 parent_photo_storage_path: gMatch.photo_storage_path || null,
@@ -223,6 +240,13 @@ serve(async (req) => {
               },
               guardian: {
                 ...gMatch,
+                gender: linkedStudent?.gender || null,
+                guardian_phone: gMatch.guardian_phone
+                  ? maskMobileForIdCard(gMatch.guardian_phone, linkedStudent?.gender)
+                  : null,
+                mobile_number: gMatch.mobile_number
+                  ? maskMobileForIdCard(gMatch.mobile_number, linkedStudent?.gender)
+                  : null,
                 photo_url: safeGPhoto,
                 photo_storage_path: gMatch.photo_storage_path || null,
               },
@@ -238,7 +262,7 @@ serve(async (req) => {
       for (const col of ['id', 'qr_token'] as const) {
         const legRes = await supabase
           .from(targetTable)
-          .select('id, full_name, mobile_number, category, passing_year, current_class, batch_name, payment_status, registration_approval_status, registered_at, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path')
+          .select('id, full_name, mobile_number, gender, category, passing_year, current_class, batch_name, payment_status, registration_approval_status, registered_at, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path')
           .eq(col, cleanLookupId)
           .eq('year', year)
           .maybeSingle();
@@ -264,6 +288,8 @@ serve(async (req) => {
             legacyParentReg.parent_photo_url,
             legacyParentReg.parent_photo_storage_path
           );
+          const rawLegacyPhone = legacyParentReg.parent_phone || legacyParentReg.mobile_number || '';
+          const maskedLegacyPhone = maskMobileForIdCard(rawLegacyPhone, legacyParentReg.gender);
           return jsonResponse(
             {
               success: true,
@@ -272,10 +298,11 @@ serve(async (req) => {
                 id: `PAR-${legacyParentReg.id}`,
                 participant_type: 'guardian',
                 student_registration_id: legacyParentReg.id,
+                gender: legacyParentReg.gender || null,
                 full_name: legacyParentReg.parent_name || 'Parent / Guardian',
                 photo_url: safeLegacyGPhoto,
                 photo_storage_path: legacyParentReg.parent_photo_storage_path || null,
-                mobile_number: legacyParentReg.parent_phone || legacyParentReg.mobile_number || '',
+                mobile_number: maskedLegacyPhone,
                 category: legacyParentReg.category || 'current',
                 batch_name: legacyParentReg.batch_name || 'Guardian Pass',
                 current_class: legacyParentReg.current_class || null,
@@ -286,7 +313,7 @@ serve(async (req) => {
                 registered_at: legacyParentReg.registered_at,
                 has_parent: true,
                 parent_name: legacyParentReg.parent_name || 'Parent / Guardian',
-                parent_phone: legacyParentReg.parent_phone || legacyParentReg.mobile_number || '',
+                parent_phone: maskedLegacyPhone,
                 parent_relation: legacyParentReg.parent_relation || 'Guardian',
                 parent_photo_url: safeLegacyGPhoto,
                 parent_photo_storage_path: legacyParentReg.parent_photo_storage_path || null,
@@ -310,7 +337,7 @@ serve(async (req) => {
     let { data: registration, error } = await supabase
       .from(targetTable)
       .select(
-        'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
+        'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, gender, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
       )
       .eq('id', registrationId)
       .eq('year', year)
@@ -320,7 +347,7 @@ serve(async (req) => {
       const byTokenRes = await supabase
         .from(targetTable)
         .select(
-          'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
+          'id, full_name, full_name_bn, photo_url, photo_storage_path, mobile_number, gender, category, student_id, passing_year, last_class_attended, current_class, group_or_section, batch_name, t_shirt_size, registration_fee, donation_amount, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, registered_at, qr_token, card_serial_number, guardian_card_serial_number, year, has_parent, parent_name, parent_phone, parent_relation, parent_photo_url, parent_photo_storage_path'
         )
         .eq('qr_token', registrationId.toUpperCase())
         .eq('year', year)
@@ -365,11 +392,19 @@ serve(async (req) => {
       const resolvedParentPhotoPath =
         guardianRow?.photo_storage_path || registration.parent_photo_storage_path || null;
 
+      const rawParentPhone = guardianRow?.guardian_phone ?? registration.parent_phone;
+      const maskedMobile = maskMobileForIdCard(registration.mobile_number, registration.gender);
+      const maskedParentPhone = rawParentPhone
+        ? maskMobileForIdCard(rawParentPhone, registration.gender)
+        : null;
+
       return jsonResponse(
         {
           success: true,
           ticket: {
             ...registration,
+            mobile_number: maskedMobile,
+            parent_phone: maskedParentPhone,
             photo_url: safePhotoUrl,
             photo_storage_path: registration.photo_storage_path || null,
             parent_photo_url: safeParentPhotoUrl || null,
@@ -388,6 +423,10 @@ serve(async (req) => {
           guardian: guardianRow
             ? {
                 ...guardianRow,
+                gender: registration.gender || null,
+                guardian_phone: guardianRow.guardian_phone
+                  ? maskMobileForIdCard(guardianRow.guardian_phone, registration.gender)
+                  : null,
                 photo_url: safeParentPhotoUrl || null,
                 photo_storage_path: resolvedParentPhotoPath,
               }
@@ -401,7 +440,7 @@ serve(async (req) => {
     // Fallback: Direct Guardian lookup by Guardian ID or Guardian QR Token + Guardian Mobile
     let { data: guardianDirect } = await supabase
       .from('guardian_registrations_2027')
-      .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
+      .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, card_serial_number, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
       .eq('id', registrationId)
       .eq('year', year)
       .maybeSingle();
@@ -409,7 +448,7 @@ serve(async (req) => {
     if (!guardianDirect) {
       const byGuardianTokenRes = await supabase
         .from('guardian_registrations_2027')
-        .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
+        .select('id, student_registration_id, guardian_name, guardian_phone, mobile_number, guardian_relation, photo_url, photo_storage_path, qr_token, card_serial_number, payment_status, registration_approval_status, is_checked_in, gate_status, year, registered_at')
         .eq('qr_token', registrationId.toUpperCase())
         .eq('year', year)
         .maybeSingle();
@@ -433,11 +472,15 @@ serve(async (req) => {
 
     const { data: linkedStudent } = await supabase
       .from(targetTable)
-      .select('id, full_name, category, batch_name, current_class, passing_year')
+      .select('id, full_name, gender, category, batch_name, current_class, passing_year')
       .eq('id', guardianDirect.student_registration_id)
       .maybeSingle();
 
     const safeGPhoto = resolveSafePhoto(guardianDirect.photo_url, guardianDirect.photo_storage_path);
+    const maskedDirectGuardianPhone = maskMobileForIdCard(
+      guardianDirect.guardian_phone || guardianDirect.mobile_number,
+      linkedStudent?.gender
+    );
 
     return jsonResponse(
       {
@@ -448,10 +491,11 @@ serve(async (req) => {
           participant_type: 'guardian',
           student_registration_id: guardianDirect.student_registration_id,
           linked_student_name: linkedStudent?.full_name || null,
+          gender: linkedStudent?.gender || null,
           full_name: guardianDirect.guardian_name,
           photo_url: safeGPhoto,
           photo_storage_path: guardianDirect.photo_storage_path || null,
-          mobile_number: guardianDirect.guardian_phone || guardianDirect.mobile_number,
+          mobile_number: maskedDirectGuardianPhone,
           category: linkedStudent?.category || 'current',
           batch_name: linkedStudent?.batch_name || 'Guardian Pass',
           current_class: linkedStudent?.current_class || null,
@@ -462,7 +506,7 @@ serve(async (req) => {
           registered_at: guardianDirect.registered_at,
           has_parent: true,
           parent_name: guardianDirect.guardian_name,
-          parent_phone: guardianDirect.guardian_phone || guardianDirect.mobile_number,
+          parent_phone: maskedDirectGuardianPhone,
           parent_relation: guardianDirect.guardian_relation,
           parent_photo_url: safeGPhoto,
           parent_photo_storage_path: guardianDirect.photo_storage_path || null,
@@ -472,6 +516,13 @@ serve(async (req) => {
         },
         guardian: {
           ...guardianDirect,
+          gender: linkedStudent?.gender || null,
+          guardian_phone: guardianDirect.guardian_phone
+            ? maskMobileForIdCard(guardianDirect.guardian_phone, linkedStudent?.gender)
+            : null,
+          mobile_number: guardianDirect.mobile_number
+            ? maskMobileForIdCard(guardianDirect.mobile_number, linkedStudent?.gender)
+            : null,
           photo_url: safeGPhoto,
           photo_storage_path: guardianDirect.photo_storage_path || null,
         },

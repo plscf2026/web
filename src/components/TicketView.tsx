@@ -18,6 +18,7 @@ import { RegistrationRecord, Language } from '../types';
 import { translations } from '../i18n/translations';
 import { formatSafeQrPayload } from '../utils/tokenGenerator';
 import { formatCardSerialNumber } from '../utils/cardSerial';
+import { formatMobileForIdCard } from '../utils/officialCardTemplates';
 import { StudentIdCardBadge } from './idcard/StudentIdCardBadge';
 import { ParentIdCardBadge } from './idcard/ParentIdCardBadge';
 import { IdCardStore } from '../services/idCardStore';
@@ -247,7 +248,7 @@ export const TicketView: React.FC<TicketViewProps> = ({
                   <div className="pt-2 text-xs text-amber-300/90 font-mono space-y-1">
                     <div>অভিভাবক / Parent: <span className="font-bold text-white">{registration.parentName || registration.fullName || 'N/A'}</span></div>
                     <div>সম্পর্ক / Relation: <span className="font-bold text-white">{registration.parentRelation || 'Guardian'}</span></div>
-                    <div>মোবাইল / Phone: <span className="font-bold text-white">{registration.parentPhone || registration.mobileNumber || 'Verified Pass'}</span></div>
+                    <div>মোবাইল / Phone: <span className="font-bold text-white">{formatMobileForIdCard(registration.parentPhone || registration.mobileNumber, registration.gender) || 'Verified Pass'}</span></div>
                   </div>
                 </div>
                 <div className="w-full max-w-[300px] sm:max-w-[320px] shrink-0 mx-auto lg:mx-0">
