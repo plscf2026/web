@@ -863,3 +863,45 @@ test('24. Open Contribution Audio Memory & Photos sections include full Bengali 
     assert.ok(submitSrc.includes(snippet), `Missing Photos Bengali guidance: ${snippet}`);
   }
 });
+
+test('25. Full-Content Editorial Magazine Reader renders complete stories with zero truncation, zero ellipsis, and zero click-to-read modal triggers', () => {
+  const magSrc = fs.readFileSync(
+    path.join(ROOT, 'src/components/souvenir/SouvenirMagazineReader.tsx'),
+    'utf8'
+  );
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
+  const initSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+
+  // Integrated directly onto SouvenirPage without clicking
+  assert.ok(pageSrc.includes('<SouvenirMagazineReader'), 'SouvenirPage must render SouvenirMagazineReader directly');
+  assert.ok(pageSrc.includes('setPublishedSubmissions'), 'SouvenirPage must store full published submissions in React state');
+  assert.ok(pageSrc.includes('onRequestReadMode'), 'Cover read action must scroll inline to magazine instead of opening Turn.js overlay');
+
+  // Zero truncation or click-based reading inside SouvenirMagazineReader
+  assert.equal(magSrc.includes('Read More'), false, 'Must not contain Read More button');
+  assert.equal(magSrc.includes('আরও পড়ুন'), false, 'Must not contain Bengali Read More button');
+  assert.equal(magSrc.includes('line-clamp'), false, 'Must never clamp lines in magazine reader');
+  assert.equal(magSrc.includes('<dialog'), false, 'Must never use modal dialog to read stories');
+  assert.equal(magSrc.includes('text-overflow: ellipsis'), false, 'Must never use ellipsis truncation');
+  assert.equal(/contentPlain\.slice\(/.test(magSrc), false, 'Must never slice story body text');
+  assert.equal(/\.title\.slice\(/.test(magSrc), false, 'Must never slice story title');
+
+  // Complete editorial structure present
+  assert.ok(magSrc.includes('mag-story-title'), 'Must render complete title heading');
+  assert.ok(magSrc.includes('mag-story-byline'), 'Must render author name and batch/designation');
+  assert.ok(magSrc.includes('mag-story-content'), 'Must render complete description/content');
+  assert.ok(magSrc.includes('sanitizeSouvenirHtml'), 'Rich HTML stories must be sanitized with DOMPurify');
+  assert.ok(magSrc.includes('resolvePlayableAudioUrl'), 'Voice recordings must resolve playable blob URLs');
+
+  // Global CSS rules no longer truncate .memory-title, .memory-byline, or .memory-excerpt
+  assert.equal(cssSrc.includes('-webkit-line-clamp: 2'), false, 'Legacy 2-line clamp on sample excerpts must be removed');
+  assert.ok(cssSrc.includes('.mag-two-col-flow'), 'Desktop two-column magazine flow styles must exist');
+  assert.ok(cssSrc.includes('column-count: 2'), 'Desktop must use balanced 2-column magazine layout');
+  assert.ok(cssSrc.includes('column-count: 1'), 'Mobile must use single-column vertical layout');
+  assert.equal(/^\s*(html|body|:root)\b/m.test(cssSrc), false, 'CSS must remain scoped to .souvenir-book-shell');
+
+  // Legacy initSouvenirBook no longer slices quotes/poems or forces click-to-open-modal on cards
+  assert.equal(initSrc.includes('bodyText.slice(0, 260)'), false, 'Quote text must not be sliced');
+  assert.equal(initSrc.includes('entry.memory.trim().slice(0, 420)'), false, 'Poetry text must not be sliced');
+});

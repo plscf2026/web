@@ -9,17 +9,21 @@ import {
   DEFAULT_SOUVENIR_READER_SETTINGS,
   SouvenirBookPresentationConfig,
   SouvenirCategory,
+  SouvenirChapterModel,
   SouvenirFeatureFlags,
   SouvenirMediaPolicy,
+  SouvenirPageAssignmentMeta,
+  SouvenirPageModel,
   SouvenirReaderSettings,
+  SouvenirSubmission,
   SouvenirVerificationChallenge,
 } from '../types/souvenir';
 import { SouvenirService } from '../services/souvenirService';
 import {
   initSouvenirBook,
-  ensureTurnJs,
   SouvenirBookController,
 } from './souvenir/initSouvenirBook';
+import { SouvenirMagazineReader } from './souvenir/SouvenirMagazineReader';
 import { SouvenirSubmitAndTrack } from './souvenir/SouvenirSubmitAndTrack';
 import './souvenir/souvenirBook.css';
 
@@ -187,11 +191,28 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
   const [captchaError, setCaptchaError] = useState<string | null>(null);
   const captchaSeqRef = useRef(0);
   const [publishedCount, setPublishedCount] = useState<number>(0);
+  const [publishedSubmissions, setPublishedSubmissions] = useState<SouvenirSubmission[]>([]);
+  const [publishedChapters, setPublishedChapters] = useState<SouvenirChapterModel[]>([]);
+  const [publishedPages, setPublishedPages] = useState<SouvenirPageModel[]>([]);
+  const [publishedAssignments, setPublishedAssignments] = useState<SouvenirPageAssignmentMeta[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
+  const [forceSamplePreview, setForceSamplePreview] = useState<boolean>(false);
+  const [highlightedTrackingId, setHighlightedTrackingId] = useState<string | null>(null);
   const [bookConfig, setBookConfig] = useState<SouvenirBookPresentationConfig | null>(null);
   const [readerSettings, setReaderSettings] = useState<SouvenirReaderSettings>(
     DEFAULT_SOUVENIR_READER_SETTINGS
   );
   const bgFetchAbortRef = useRef<AbortController | null>(null);
+
+  const scrollToMagazine = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById('souvenir-magazine-archive');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  }, []);
 
   const refreshCaptchaOnly = async (): Promise<SouvenirVerificationChallenge | null> => {
     const reqId = ++captchaSeqRef.current;
@@ -218,6 +239,7 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
   const refreshConfigAndCatalog = async () => {
     const reqId = ++captchaSeqRef.current;
     setCaptchaLoading(true);
+    setCatalogLoading(true);
     setCaptchaError(null);
     bgFetchAbortRef.current?.abort();
     const bgAbort = new AbortController();
@@ -247,6 +269,10 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
         }
       }
       setPublishedCount(Math.max(catalog.total, catalog.items.length));
+      setPublishedChapters(catalog.chapters || []);
+      setPublishedPages(catalog.pages || []);
+      setPublishedAssignments(catalog.pageAssignments || []);
+      setPublishedSubmissions(catalog.items || []);
 
       controllerRef.current?.setPublishedCatalog(
         catalog,
@@ -263,6 +289,11 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
             try {
               const nextBatch = await SouvenirService.getPublicCatalog({ page: pg, pageSize: 200 });
               if (bgAbort.signal.aborted || nextBatch.items.length === 0) break;
+              setPublishedSubmissions((prev) => {
+                const seen = new Set(prev.map((x) => x.id));
+                const additions = nextBatch.items.filter((x) => !seen.has(x.id));
+                return additions.length > 0 ? [...prev, ...additions] : prev;
+              });
               controllerRef.current?.appendPublishedItems(nextBatch.items);
             } catch {
               break;
@@ -272,12 +303,14 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
       }
 
       // Deep link support for sharing or audio QR codes: ?read=SUV-2027-XXXXXX
+      // Scroll directly to the full story inline on the page — no popup modal!
       if (typeof window !== 'undefined') {
         const sp = new URLSearchParams(window.location.search);
         const readId = sp.get('read');
         if (readId) {
           setActiveSection('read');
-          controllerRef.current?.openEntryByTrackingId(readId);
+          setForceSamplePreview(false);
+          setHighlightedTrackingId(readId);
         }
       }
     } catch (err: any) {
@@ -288,6 +321,7 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
     } finally {
       if (reqId === captchaSeqRef.current) {
         setCaptchaLoading(false);
+        setCatalogLoading(false);
       }
     }
   };
@@ -296,11 +330,18 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
     const shell = shellRef.current;
     if (!shell || subRoute !== 'public') return;
 
-    // Preload Turn.js silently in the background so opening the book feels instant
-    void ensureTurnJs().catch(() => undefined);
-
     const controller = initSouvenirBook(shell, latestLangRef.current, {
       onRequestSubmitMode: () => navigatePublicSection('submit'),
+      onRequestReadMode: () => {
+        setForceSamplePreview(false);
+        navigatePublicSection('read');
+        scrollToMagazine();
+      },
+      onRequestSampleMode: () => {
+        setForceSamplePreview(true);
+        navigatePublicSection('read');
+        scrollToMagazine();
+      },
       onLanguageChange: (nextLang) => handleBookLanguageChange(nextLang),
     });
     controllerRef.current = controller;
@@ -424,10 +465,9 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
             <button
               type="button"
               onClick={() => {
+                setForceSamplePreview(false);
                 navigatePublicSection('read');
-                window.requestAnimationFrame(() => {
-                  controllerRef.current?.openReader();
-                });
+                scrollToMagazine();
               }}
               aria-pressed={activeSection === 'read'}
               className="souvenir-section-pill"
@@ -698,6 +738,23 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
             <span />
           </button>
         </section>
+
+        {/* Full-Content Editorial Magazine Reader — EVERY published story visible directly, no clicking or modal */}
+        <SouvenirMagazineReader
+          language={activeLang}
+          submissions={publishedSubmissions}
+          categories={categories}
+          chapters={publishedChapters}
+          pages={publishedPages}
+          pageAssignments={publishedAssignments}
+          bookConfig={bookConfig}
+          showSampleWhenEmpty={featureFlags.show_sample_demo_when_empty}
+          forceSamplePreview={forceSamplePreview}
+          isLoading={catalogLoading}
+          highlightedTrackingId={highlightedTrackingId}
+          onWriteMemory={() => navigatePublicSection('submit')}
+          onExitSamplePreview={() => setForceSamplePreview(false)}
+        />
 
         <div
           data-sb-id="interior"

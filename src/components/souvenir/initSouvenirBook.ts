@@ -497,6 +497,8 @@ export function initSouvenirBook(
   initialLanguage: BookLanguage,
   callbacks?: {
     onRequestSubmitMode?: () => void;
+    onRequestReadMode?: () => void;
+    onRequestSampleMode?: () => void;
     onLanguageChange?: (lang: BookLanguage) => void;
   }
 ): SouvenirBookController {
@@ -1577,20 +1579,13 @@ export function initSouvenirBook(
     image.loading = full ? 'eager' : 'lazy';
     image.decoding = 'async';
     let selected = initialPhoto;
-    const enlarge = full ? null : createButton('card-photo-button', '');
-    if (enlarge) {
-      enlarge.setAttribute('aria-haspopup', 'dialog');
-      enlarge.addEventListener('click', () => openEntry(entry, selected));
-      enlarge.append(image);
-    }
-    wrapper.append(enlarge || image);
+    wrapper.append(image);
 
     function showPhoto(index: number): void {
       selected = index;
       const values = { n: num(index + 1) };
       image.src = entry.photos[index];
       image.alt = t('photoLabel', values);
-      enlarge?.setAttribute('aria-label', t('enlargePhoto', values));
     }
 
     showPhoto(selected);
@@ -1757,13 +1752,11 @@ export function initSouvenirBook(
   function memoryCard(entry: SouvenirEntry, position: number): HTMLElement {
     const card = element('article', 'memory-card' + (position % 2 ? ' reverse' : ''));
     const info = element('div', 'card-info');
-    const title = createButton('memory-title', entry.title, entry.title);
-    title.title = entry.title;
-    title.addEventListener('click', () => openEntry(entry));
+    const title = element('h3', 'memory-title', entry.title);
     info.append(
       title,
       element('p', 'memory-byline', byline(entry)),
-      element('p', 'memory-excerpt', entry.memory.replace(/\s+/gu, ' '))
+      element('p', 'memory-excerpt', entry.memory)
     );
     card.append(gallery(entry), info);
     return card;
@@ -2178,23 +2171,20 @@ export function initSouvenirBook(
     const info = element('div', 'card-info');
     if (template === 'quote_page') {
       const qMark = element('span', 'tpl-quote-glyph', '“');
-      const quoteText = element('blockquote', 'tpl-quote-text', bodyText.slice(0, 260));
-      const attr = createButton('tpl-quote-author', `— ${byline(entry)}`, entry.title);
-      attr.addEventListener('click', () => openEntry(entry));
+      const quoteText = element('blockquote', 'tpl-quote-text', bodyText);
+      const attr = element('p', 'tpl-quote-author', `— ${byline(entry)}`);
       info.append(qMark, quoteText, attr);
       card.append(info);
       return card;
     }
 
-    const title = createButton('memory-title', entry.title, entry.title);
-    title.title = entry.title;
-    title.addEventListener('click', () => openEntry(entry));
+    const title = element('h3', 'memory-title', entry.title);
 
     const excerptEl = element(
       'p',
       `memory-excerpt${position === 0 && (template === 'featured_story' || template === 'double_page_spread' || template === 'featured_spread' || template === 'minimalist_story') ? ' has-dropcap' : ''}${template === 'poetry_layout' || template === 'poem_columns' ? ' is-verse' : ''}`,
       template === 'poetry_layout' || template === 'poem_columns'
-        ? entry.memory.trim().slice(0, 420)
+        ? entry.memory.trim()
         : bodyText
     );
 
@@ -3039,6 +3029,14 @@ export function initSouvenirBook(
     if (opening || destroyed) return;
     if (target === 'writer' && callbacks?.onRequestSubmitMode) {
       callbacks.onRequestSubmitMode();
+      return;
+    }
+    if (target === 'reader' && callbacks?.onRequestReadMode) {
+      callbacks.onRequestReadMode();
+      return;
+    }
+    if (target === 'sample' && callbacks?.onRequestSampleMode) {
+      callbacks.onRequestSampleMode();
       return;
     }
     if ((target === 'reader' || target === 'sample') && readerSettings.immersive_mobile_reader) {
