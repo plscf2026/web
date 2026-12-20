@@ -495,7 +495,10 @@ export async function ensureTurnJs(): Promise<any> {
 export function initSouvenirBook(
   root: HTMLElement,
   initialLanguage: BookLanguage,
-  callbacks?: { onRequestSubmitMode?: () => void }
+  callbacks?: {
+    onRequestSubmitMode?: () => void;
+    onLanguageChange?: (lang: BookLanguage) => void;
+  }
 ): SouvenirBookController {
   const abortController = new AbortController();
   const { signal } = abortController;
@@ -596,6 +599,7 @@ export function initSouvenirBook(
   let entryFolios = new Map<string, number>();
   let pendingFocusEntryId: string | null = null;
   let pendingOpenTrackingId: string | null = null;
+  let activeDialogEntry: { entry: SouvenirEntry; initialPhoto: number } | null = null;
   let desktop = false;
   let layoutSize = '';
   let turning = false;
@@ -800,7 +804,29 @@ export function initSouvenirBook(
     renderVoiceControls();
     renderPhotos();
     renderStatus();
+    const fullscreenBtn = root.querySelector<HTMLElement>('[data-sb-id="fullscreen-btn"]');
+    if (fullscreenBtn) {
+      fullscreenBtn.textContent = t(document.fullscreenElement ? 'fullscreenExit' : 'fullscreenEnter');
+    }
+    const continueBanner = root.querySelector<HTMLElement>('[data-sb-id="continue-reading-banner"]');
+    if (continueBanner && !continueBanner.hidden && continueBanner.dataset.savedFolio) {
+      const savedFolio = Number(continueBanner.dataset.savedFolio);
+      const msgNode = root.querySelector<HTMLElement>('[data-sb-id="continue-reading-msg"]');
+      const resumeBtn = root.querySelector<HTMLButtonElement>('[data-sb-id="continue-reading-resume"]');
+      const restartBtn = root.querySelector<HTMLButtonElement>('[data-sb-id="continue-reading-restart"]');
+      if (msgNode && resumeBtn && restartBtn && Number.isFinite(savedFolio) && savedFolio > 0) {
+        msgNode.textContent =
+          language === 'bn'
+            ? `আপনি সর্বশেষ ${num(savedFolio)} নম্বর পৃষ্ঠায় ছিলেন। সেখান থেকে পড়া শুরু করবেন?`
+            : `You were last on page ${savedFolio}. Continue from there?`;
+        resumeBtn.textContent = language === 'bn' ? 'পড়া চালিয়ে যান' : 'Continue Reading';
+        restartBtn.textContent = language === 'bn' ? 'শুরু থেকে পড়ুন' : 'Start from Beginning';
+      }
+    }
     if (sampleIndex.open) renderIndexFilterDialog();
+    if (dialog.open && activeDialogEntry) {
+      openEntry(activeDialogEntry.entry, activeDialogEntry.initialPhoto);
+    }
   }
 
   function renderCounter(): void {
@@ -1585,6 +1611,7 @@ export function initSouvenirBook(
   }
 
   function openEntry(entry: SouvenirEntry, initialPhoto = 0): void {
+    activeDialogEntry = { entry, initialPhoto };
     const article = qs('entry-full');
     const title = element('h2', '', entry.title);
     title.id = 'souvenir-detail-title';
@@ -1724,7 +1751,7 @@ export function initSouvenirBook(
       article.append(stamp);
     }
     dialog.setAttribute('aria-labelledby', title.id);
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
   }
 
   function memoryCard(entry: SouvenirEntry, position: number): HTMLElement {
@@ -3180,9 +3207,11 @@ export function initSouvenirBook(
       const languageButton = target?.closest<HTMLElement>('[data-language]');
       if (languageButton?.dataset.language) {
         const nextLang = languageButton.dataset.language === 'en' ? 'en' : 'bn';
+        const changed = nextLang !== language;
         language = nextLang;
         renderLanguage();
-        if (mode === 'reader') rebuildFixedPageLayout();
+        if (changed && mode === 'reader') rebuildFixedPageLayout();
+        callbacks?.onLanguageChange?.(nextLang);
         return;
       }
       const openButton = target?.closest<HTMLElement>('[data-open]');
@@ -3453,6 +3482,7 @@ export function initSouvenirBook(
   dialog.addEventListener(
     'close',
     () => {
+      activeDialogEntry = null;
       dialog.querySelector<HTMLAudioElement>('.entry-voice audio')?.pause();
       if (typeof window !== 'undefined' && window.location.search.includes('read=')) {
         const sp = new URLSearchParams(window.location.search);
@@ -3624,10 +3654,11 @@ export function initSouvenirBook(
 
   return {
     setLanguage(nextLang: BookLanguage) {
-      if (destroyed || nextLang === language) return;
+      if (destroyed) return;
+      const changed = nextLang !== language;
       language = nextLang;
       renderLanguage();
-      if (mode === 'reader') rebuildFixedPageLayout();
+      if (changed && mode === 'reader') rebuildFixedPageLayout();
     },
     setReaderSettings(nextSettings: SouvenirReaderSettings) {
       if (destroyed) return;

@@ -700,7 +700,9 @@ export default function App() {
               <GalleryPage language={language} onNavigate={handleNavigate} />
             )}
 
-            {activeView === 'souvenir' && <SouvenirPage language={language} />}
+            {activeView === 'souvenir' && (
+              <SouvenirPage language={language} onLanguageChange={handleLanguageChange} />
+            )}
 
             {activeView === 'about' && <AboutContactPage language={language} />}
 

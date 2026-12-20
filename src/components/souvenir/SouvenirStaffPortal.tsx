@@ -56,6 +56,7 @@ type StaffNavTab =
 
 interface SouvenirStaffPortalProps {
   language: 'bn' | 'en';
+  onLanguageChange?: (lang: 'bn' | 'en') => void;
   categories: SouvenirCategory[];
   mediaPolicy?: SouvenirMediaPolicy;
   onRequireLogin: () => void;
@@ -85,12 +86,16 @@ const SignedStaffAudioPlayer: React.FC<{ signedUrl: string }> = ({ signedUrl }) 
 
 export const SouvenirStaffPortal: React.FC<SouvenirStaffPortalProps> = ({
   language,
+  onLanguageChange,
   categories,
   mediaPolicy = DEFAULT_SOUVENIR_MEDIA_POLICY,
   onRequireLogin,
   onBackToSouvenir,
 }) => {
   const [uiLang, setUiLang] = useState<'bn' | 'en'>(language);
+  useEffect(() => {
+    setUiLang(language);
+  }, [language]);
   const isBn = uiLang === 'bn';
 
   const [profile, setProfile] = useState<SouvenirStaffMember | null>(null);
@@ -482,7 +487,11 @@ export const SouvenirStaffPortal: React.FC<SouvenirStaffPortalProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setUiLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+              onClick={() => {
+                const next = uiLang === 'bn' ? 'en' : 'bn';
+                setUiLang(next);
+                onLanguageChange?.(next);
+              }}
               className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold border border-white/15 cursor-pointer"
             >
               {isBn ? 'English' : 'বাংলা'}

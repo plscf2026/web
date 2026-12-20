@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, PenSquare, RotateCcw, SearchCheck, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { Language } from '../types';
 import {
@@ -38,13 +38,36 @@ function detectSouvenirSubRoute(): 'public' | 'staff-login' | 'staff' {
 
 interface SouvenirPageProps {
   language: Language;
+  onLanguageChange?: (lang: Language) => void;
 }
 
-export function SouvenirPage({ language }: SouvenirPageProps) {
-  const isBn = language === 'bn';
+export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) {
+  const [localLanguage, setLocalLanguage] = useState<Language>(language);
+  useEffect(() => {
+    setLocalLanguage(language);
+  }, [language]);
+
+  const activeLang: Language = onLanguageChange ? language : localLanguage;
+  const isBn = activeLang === 'bn';
   const shellRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<SouvenirBookController | null>(null);
-  const initialLangRef = useRef<Language>(language);
+  const latestLangRef = useRef<Language>(activeLang);
+  latestLangRef.current = activeLang;
+
+  const handleBookLanguageChange = useCallback(
+    (nextLang: Language) => {
+      if (latestLangRef.current !== nextLang) {
+        latestLangRef.current = nextLang;
+        if (onLanguageChange) {
+          onLanguageChange(nextLang);
+        } else {
+          setLocalLanguage(nextLang);
+        }
+      }
+      controllerRef.current?.setLanguage(nextLang);
+    },
+    [onLanguageChange]
+  );
 
   const [subRoute, setSubRoute] = useState<'public' | 'staff-login' | 'staff'>(() =>
     detectSouvenirSubRoute()
@@ -192,8 +215,9 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     // Preload Turn.js silently in the background so opening the book feels instant
     void ensureTurnJs().catch(() => undefined);
 
-    const controller = initSouvenirBook(shell, initialLangRef.current, {
+    const controller = initSouvenirBook(shell, latestLangRef.current, {
       onRequestSubmitMode: () => setActiveSection('submit'),
+      onLanguageChange: (nextLang) => handleBookLanguageChange(nextLang),
     });
     controllerRef.current = controller;
 
@@ -219,8 +243,8 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
   }, [subRoute]);
 
   useEffect(() => {
-    controllerRef.current?.setLanguage(language);
-  }, [language]);
+    controllerRef.current?.setLanguage(activeLang);
+  }, [activeLang, activeSection, featureFlags.souvenir_enabled, publishedCount]);
 
   useEffect(() => {
     if (subRoute === 'public' && activeSection === 'submit') {
@@ -238,7 +262,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     return (
       <Suspense fallback={<div className="p-12 text-center text-sm font-bold">Loading Staff Login...</div>}>
         <SouvenirStaffLogin
-          language={language === 'bn' ? 'bn' : 'en'}
+          language={activeLang === 'bn' ? 'bn' : 'en'}
           onLoginSuccess={() => navigateSouvenirSubRoute('staff')}
           onBackToSouvenir={() => navigateSouvenirSubRoute('public')}
         />
@@ -250,7 +274,8 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     return (
       <Suspense fallback={<div className="p-12 text-center text-sm font-bold">Loading Editorial Workspace...</div>}>
         <SouvenirStaffPortal
-          language={language === 'bn' ? 'bn' : 'en'}
+          language={activeLang === 'bn' ? 'bn' : 'en'}
+          onLanguageChange={(nextLang) => handleBookLanguageChange(nextLang)}
           categories={categories}
           mediaPolicy={mediaPolicy}
           onRequireLogin={() => navigateSouvenirSubRoute('staff-login')}
@@ -272,7 +297,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
     <div
       ref={shellRef}
       className="souvenir-book-shell"
-      data-book-lang={language}
+      data-book-lang={activeLang}
       style={
         {
           '--cover-desktop-art': `url("${desktopArtUrl}")`,
@@ -348,12 +373,22 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
               className="language cover-language nav-language"
               role="group"
               data-label="language"
-              aria-label="Book language"
+              aria-label={isBn ? 'বইয়ের ভাষা' : 'Book language'}
             >
-              <button type="button" data-language="bn" aria-pressed={language === 'bn'}>
+              <button
+                type="button"
+                data-language="bn"
+                aria-pressed={activeLang === 'bn'}
+                onClick={() => handleBookLanguageChange('bn')}
+              >
                 বাংলা
               </button>
-              <button type="button" data-language="en" aria-pressed={language === 'en'}>
+              <button
+                type="button"
+                data-language="en"
+                aria-pressed={activeLang === 'en'}
+                onClick={() => handleBookLanguageChange('en')}
+              >
                 EN
               </button>
             </div>
@@ -378,7 +413,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             <div className="px-3 sm:px-6 pb-20">
               <SouvenirSubmitAndTrack
                 mode="submit"
-                language={language}
+                language={activeLang}
                 categories={categories}
                 mediaPolicy={mediaPolicy}
                 featureFlags={featureFlags}
@@ -396,7 +431,7 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             <div className="px-3 sm:px-6 pb-20">
               <SouvenirSubmitAndTrack
                 mode="track"
-                language={language}
+                language={activeLang}
                 categories={categories}
                 mediaPolicy={mediaPolicy}
                 featureFlags={featureFlags}
@@ -449,9 +484,15 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
           <div className="cover-content cover-layered-content">
             {/* Mobile-only top-left curved navy corner ribbon crest */}
             <div className="cover-mobile-corner-crest" aria-hidden="true">
-              <span className="corner-65">65</span>
-              <span className="corner-sub">Years Souvenir</span>
-              <span className="corner-est">{bookConfig?.anniversaryEstEn || 'ESTD. 1962'}</span>
+              <span className="corner-65">{isBn ? '৬৫' : '65'}</span>
+              <span className="corner-sub">{isBn ? 'বছরের স্মরণিকা' : 'Years Souvenir'}</span>
+              <span className="corner-est">
+                {isBn
+                  ? !bookConfig?.anniversaryEstEn || bookConfig.anniversaryEstEn === 'ESTD. 1962'
+                    ? 'স্থাপিত ১৯৬২'
+                    : bookConfig.anniversaryEstEn
+                  : bookConfig?.anniversaryEstEn || 'ESTD. 1962'}
+              </span>
             </div>
 
             {/* Layer 5: Original Unaltered Official School Logo */}
@@ -577,8 +618,8 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
             type="button"
             data-sb-id="immersive-close-x"
             className="immersive-close-x"
-            aria-label="Close Book"
-            title="Close Book"
+            aria-label={isBn ? 'বই বন্ধ করুন' : 'Close Book'}
+            title={isBn ? 'বই বন্ধ করুন' : 'Close Book'}
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -684,12 +725,22 @@ export function SouvenirPage({ language }: SouvenirPageProps) {
                 className="language inner-language"
                 role="group"
                 data-label="language"
-                aria-label="Book language"
+                aria-label={isBn ? 'বইয়ের ভাষা' : 'Book language'}
               >
-                <button type="button" data-language="bn" aria-pressed={language === 'bn'}>
+                <button
+                  type="button"
+                  data-language="bn"
+                  aria-pressed={activeLang === 'bn'}
+                  onClick={() => handleBookLanguageChange('bn')}
+                >
                   বাংলা
                 </button>
-                <button type="button" data-language="en" aria-pressed={language === 'en'}>
+                <button
+                  type="button"
+                  data-language="en"
+                  aria-pressed={activeLang === 'en'}
+                  onClick={() => handleBookLanguageChange('en')}
+                >
                   English
                 </button>
               </div>

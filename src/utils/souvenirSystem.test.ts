@@ -35,6 +35,7 @@ import {
   computeVisibleHydrationWindow,
 } from './souvenirReaderViewport';
 import { DEFAULT_SOUVENIR_READER_SETTINGS } from '../types/souvenir';
+import { initSouvenirBook } from '../components/souvenir/initSouvenirBook';
 
 const ROOT = process.cwd();
 
@@ -593,4 +594,178 @@ test('21. Reader Settings SQL migration & security rules lock admin writes and v
   assert.ok(readerSrc.includes('data-souvenir-reader-immersive'));
   assert.ok(readerSrc.includes('popstate'));
   assert.ok(readerSrc.includes("event.key === 'Escape'"));
+});
+
+test('22. Souvenir English/Bangla language toggles synchronize App, SouvenirPage, StaffPortal, and initSouvenirBook DOM', async () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
+  const initSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+  const staffSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirStaffPortal.tsx'), 'utf8');
+
+  assert.ok(
+    appSrc.includes('<SouvenirPage language={language} onLanguageChange={handleLanguageChange} />'),
+    'App.tsx must pass onLanguageChange to SouvenirPage'
+  );
+  assert.ok(
+    pageSrc.includes('onLanguageChange?: (lang: Language) => void'),
+    'SouvenirPage must accept onLanguageChange callback'
+  );
+  assert.ok(
+    pageSrc.includes("onClick={() => handleBookLanguageChange('bn')}") &&
+      pageSrc.includes("onClick={() => handleBookLanguageChange('en')}"),
+    'Both nav and toolbar language buttons must trigger handleBookLanguageChange'
+  );
+  assert.ok(
+    pageSrc.includes('onLanguageChange: (nextLang) => handleBookLanguageChange(nextLang)'),
+    'initSouvenirBook callbacks must forward language changes back to React'
+  );
+  assert.equal(pageSrc.includes('initialLangRef'), false, 'SouvenirPage must not use stale initialLangRef across subRoutes');
+  assert.ok(
+    staffSrc.includes('setUiLang(language)'),
+    'SouvenirStaffPortal must stay synchronized when parent language prop changes'
+  );
+  assert.ok(
+    initSrc.includes('callbacks?.onLanguageChange?.(nextLang)'),
+    'initSouvenirBook click handler must notify React parent on language switch'
+  );
+
+  // Runtime JSDOM test of initSouvenirBook bilingual toggle & setLanguage synchronization
+  const dom = new JSDOM(
+    `<!DOCTYPE html><html><body>
+      <div id="shell" class="souvenir-book-shell" data-book-lang="bn">
+        <div class="language nav-language">
+          <button type="button" data-language="bn" aria-pressed="true">বাংলা</button>
+          <button type="button" data-language="en" aria-pressed="false">EN</button>
+        </div>
+        <section data-sb-id="cover">
+          <p data-sb-id="cover-entry-count"></p>
+          <button type="button" data-open="reader"><span data-t="open">বই খুলুন</span></button>
+          <button type="button" data-open="writer"><span data-t="write">স্মৃতি লিখুন</span></button>
+        </section>
+        <div data-sb-id="interior" hidden>
+          <button type="button" data-sb-id="close-book"><span data-t="backCover">Cover</span></button>
+          <button type="button" data-sb-id="reader-tab" data-tab="reader" data-t="read">Read</button>
+          <button type="button" data-sb-id="writer-tab" data-tab="writer" data-t="write">Write</button>
+          <button type="button" data-sb-id="sound" data-label="mute"></button>
+          <div class="language inner-language">
+            <button type="button" data-language="bn" aria-pressed="true">বাংলা</button>
+            <button type="button" data-language="en" aria-pressed="false">English</button>
+          </div>
+          <section data-sb-id="reader">
+            <div data-sb-id="sample-notice" hidden></div>
+            <div data-sb-id="reader-stage">
+              <div data-sb-id="left-edge-stack"></div>
+              <div data-sb-id="book"></div>
+              <div data-sb-id="right-edge-stack"></div>
+              <div data-sb-id="page-measurer"></div>
+            </div>
+            <button type="button" data-sb-id="index-button"></button>
+            <button type="button" data-sb-id="previous"></button>
+            <output data-sb-id="folio"></output>
+            <button type="button" data-sb-id="next"></button>
+          </section>
+          <section data-sb-id="writer" hidden>
+            <article data-sb-id="inscription-preview"></article>
+            <form data-sb-id="memory-form">
+              <input name="author" />
+              <select name="role"><option value="">Choose</option><option value="former">Former</option></select>
+              <label data-sb-id="batch-field" hidden><select name="batch"></select></label>
+              <label data-sb-id="class-field" hidden><select name="classYear"></select></label>
+              <input name="title" />
+              <textarea name="memory"></textarea>
+              <span data-sb-id="character-count"></span>
+              <button type="button" data-sb-id="voice-record"></button>
+              <button type="button" data-sb-id="voice-remove" hidden></button>
+              <span data-sb-id="voice-timer"></span>
+              <audio data-sb-id="voice-preview" hidden></audio>
+              <p data-sb-id="voice-status"></p>
+              <fieldset data-sb-id="photo-field">
+                <input data-sb-id="photo-input" type="file" />
+                <span data-sb-id="photo-count"></span>
+                <div data-sb-id="photo-slots"></div>
+                <p data-sb-id="photo-order-status"></p>
+                <p data-sb-id="photo-order-hint" hidden></p>
+              </fieldset>
+              <div data-sb-id="seal-options"></div>
+              <p data-sb-id="form-status"></p>
+              <button type="submit"></button>
+            </form>
+          </section>
+        </div>
+        <dialog data-sb-id="entry-dialog"><article data-sb-id="entry-full"></article></dialog>
+        <dialog data-sb-id="sample-index-dialog">
+          <button type="button" data-sb-id="index-jump-folio1" hidden></button>
+          <input data-sb-id="index-search" />
+          <button type="button" data-sb-id="index-search-clear" hidden></button>
+          <div data-sb-id="index-role-pills"></div>
+          <select data-sb-id="index-category-select"></select>
+          <select data-sb-id="index-period-select"></select>
+          <select data-sb-id="index-sort-select"></select>
+          <button type="button" data-sb-id="index-voice-toggle" hidden></button>
+          <p data-sb-id="index-results-meta"></p>
+          <button type="button" data-sb-id="index-reset-filters" hidden></button>
+          <div data-sb-id="sample-index-list"></div>
+          <div data-sb-id="index-empty-state" hidden></div>
+          <button type="button" data-sb-id="index-empty-reset"></button>
+        </dialog>
+        <audio data-sb-id="page-flip-audio"></audio>
+        <audio data-sb-id="cover-open-audio"></audio>
+      </div>
+    </body></html>`,
+    { url: 'http://localhost/souvenir' }
+  );
+
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevOption = (globalThis as any).Option;
+  const prevAbortController = (globalThis as any).AbortController;
+  const prevHTMLElement = (globalThis as any).HTMLElement;
+
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).Option = dom.window.Option;
+  (globalThis as any).AbortController = dom.window.AbortController;
+  (globalThis as any).HTMLElement = dom.window.HTMLElement;
+
+  try {
+    const shell = dom.window.document.getElementById('shell')!;
+    const notified: string[] = [];
+    const controller = initSouvenirBook(shell, 'bn', {
+      onLanguageChange: (lang) => notified.push(lang),
+    });
+
+    assert.equal(shell.dataset.bookLang, 'bn');
+    assert.equal(shell.querySelector('[data-t="open"]')?.textContent, 'বই খুলুন');
+
+    const navEnBtn = shell.querySelector<HTMLButtonElement>('.nav-language [data-language="en"]')!;
+    const navBnBtn = shell.querySelector<HTMLButtonElement>('.nav-language [data-language="bn"]')!;
+    navEnBtn.click();
+
+    assert.equal(shell.dataset.bookLang, 'en');
+    assert.equal(navEnBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(navBnBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(shell.querySelector('[data-t="open"]')?.textContent, 'Open the book');
+    assert.deepEqual(notified, ['en']);
+
+    // Simulate React resetting text and calling setLanguage('en') -> must re-sync DOM even when lang already equals 'en'
+    shell.querySelector('[data-t="open"]')!.textContent = 'Stale';
+    controller.setLanguage('en');
+    assert.equal(shell.querySelector('[data-t="open"]')?.textContent, 'Open the book');
+
+    navBnBtn.click();
+    assert.equal(shell.dataset.bookLang, 'bn');
+    assert.equal(navBnBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(navEnBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(shell.querySelector('[data-t="open"]')?.textContent, 'বই খুলুন');
+    assert.deepEqual(notified, ['en', 'bn']);
+
+    controller.destroy();
+  } finally {
+    dom.window.close();
+    (globalThis as any).window = prevWindow;
+    (globalThis as any).document = prevDocument;
+    (globalThis as any).Option = prevOption;
+    (globalThis as any).AbortController = prevAbortController;
+    (globalThis as any).HTMLElement = prevHTMLElement;
+  }
 });
