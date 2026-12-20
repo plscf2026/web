@@ -511,7 +511,7 @@ test.describe('PLSC Reunion 65 — Immersive Flipbook Reader QA Suite', () => {
     await page.keyboard.type('This is a verified E2E memory written directly from the shareable URL.');
     await expect(page.locator('form input[type="email"]')).toHaveCount(0);
     await expect(page.locator('form input[inputmode="numeric"]')).toHaveCount(0);
-    await page.locator('form input[type="checkbox"]').first().check();
+    await expect(page.locator('form input[type="checkbox"]')).toHaveCount(0);
     await page.locator('form button[type="submit"]:visible').first().click();
 
     await expect(page.locator('.souvenir-thankyou-card')).toBeVisible({ timeout: 15000 });

@@ -122,7 +122,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const [categoryId, setCategoryId] = useState(categories[0]?.id || 'memories');
   const [contentHtml, setContentHtml] = useState('');
   const [contentPlain, setContentPlain] = useState('');
-  const [consent, setConsent] = useState(false);
   const cachedUploadRef = useRef<{ signature: string; attachments: any[] } | null>(null);
 
   // ── LOCAL INDEXEDDB DRAFT AUTO-SAVE & RECOVERY STATE ────────────────────────
@@ -437,7 +436,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       categoryId,
       contentHtml,
       contentPlain,
-      consent,
+      consent: true,
       authorPhoto: authorPhoto ? toStoredImage(authorPhoto) : null,
       supportingImages: supportingImages.map(toStoredImage),
       audioItem: audioItem
@@ -509,7 +508,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     categoryId,
     contentHtml,
     contentPlain,
-    consent,
     authorPhoto,
     supportingImages,
     audioItem,
@@ -952,7 +950,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     if (d.categoryId) setCategoryId(d.categoryId);
     setContentHtml(d.contentHtml || '');
     setContentPlain(d.contentPlain || '');
-    setConsent(Boolean(d.consent));
     setAuthorPhoto(d.authorPhoto ? fromStoredImage(d.authorPhoto) : null);
     setSupportingImages(Array.isArray(d.supportingImages) ? d.supportingImages.map(fromStoredImage) : []);
     if (d.audioItem?.blob) {
@@ -1011,7 +1008,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     setTitle('');
     setContentHtml('');
     setContentPlain('');
-    setConsent(false);
     setAuthorPhoto(null);
     setSupportingImages([]);
     setAudioItem(null);
@@ -1059,12 +1055,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         isBn
           ? 'অনুগ্রহ করে নাম, মোবাইল নম্বর, শিরোনাম এবং মূল লেখা পূরণ করুন।'
           : 'Please complete your name, mobile number, title, and written content.'
-      );
-      return;
-    }
-    if (!consent) {
-      setSubmitErr(
-        isBn ? 'প্রকাশনার সম্মতি (Consent) বক্সে টিক চিহ্ন দিন।' : 'Please confirm publication consent.'
       );
       return;
     }
@@ -1194,7 +1184,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         contentHtml: sanitizeSouvenirHtml(contentHtml),
         contentPlain: extractPlainTextFromHtml(contentHtml),
         language,
-        publicationConsent: consent,
+        publicationConsent: true,
         attachments: uploadedAttachments,
         captchaAnswer: '',
         captchaToken: '',
@@ -2309,24 +2299,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
                 <span>আপনার কণ্ঠে বেঁচে থাকুক প্রিয় বিদ্যালয়ের স্মৃতি।</span>
               </p>
             </div>
-          </div>
-
-          {/* Publication Consent */}
-          <div className="bg-amber-50 border border-amber-300 rounded-xl p-4">
-            <label className="flex items-start gap-2.5 text-xs sm:text-sm font-semibold text-[#352116] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={consent}
-                onChange={(e) => setConsent(e.target.checked)}
-                className="w-4 h-4 mt-0.5 accent-[#732824]"
-                required
-              />
-              <span>
-                {isBn
-                  ? 'আমি সম্মতি দিচ্ছি যে আমার প্রদত্ত লেখা ও সংযুক্ত ফাইলসমূহ সম্পাদনা ও অনুমোদনের পর পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুরের ৬৫ বছর পূর্তি ডিজিটাল ও মুদ্রিত স্মরণিকায় প্রকাশিত হতে পারবে।'
-                  : 'I grant permission to edit and publish my submitted writing and media in the PLSC Faridpur 65 Years Digital & Print Souvenir.'}
-              </span>
-            </label>
           </div>
 
           {submitBusy && (
