@@ -544,7 +544,7 @@ export const DEFAULT_SOUVENIR_FEATURE_FLAGS: SouvenirFeatureFlags = {
   public_reading_enabled: true,
   contributor_editing_enabled: true,
   show_sample_demo_when_empty: true,
-  require_captcha_challenge: true,
+  require_captcha_challenge: false,
   require_registered_mobile: false,
   default_page_number: 2,
 };

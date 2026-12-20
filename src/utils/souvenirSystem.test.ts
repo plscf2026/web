@@ -300,20 +300,26 @@ test('12. IndexedDB local draft scopes isolate contributors and never retain ver
   assert.equal(draftStoreSrc.includes('localStorage'), false, 'Media drafts must use IndexedDB, never localStorage');
 });
 
-test('13. Math verification removes fake 2+3 fallback, clears answers on rotation, and enforces backend eligibility', () => {
+test('13. Math spam challenge removed from open submission form while keeping consent, eligibility, and idempotency', () => {
   const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
   const serviceSrc = fs.readFileSync(path.join(ROOT, 'src/services/souvenirService.ts'), 'utf8');
   const submitSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirSubmitAndTrack.tsx'), 'utf8');
+  const typesSrc = fs.readFileSync(path.join(ROOT, 'src/types/souvenir.ts'), 'utf8');
   const migSrc = fs.readFileSync(
     path.join(ROOT, 'supabase/migrations/20270509030000_souvenir_access_control_autofill_idempotency.sql'),
+    'utf8'
+  );
+  const disableCapMig = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20270522000000_souvenir_disable_captcha_challenge.sql'),
     'utf8'
   );
 
   assert.equal(pageSrc.includes('2 + 3 = ?'), false, 'SouvenirPage must never fall back to fake 2 + 3 = ?');
   assert.equal(serviceSrc.includes('2 + 3 = ?'), false, 'SouvenirService must never return fake 2 + 3 = ?');
-  assert.ok(submitSrc.includes('prevCaptchaTokenRef.current = nextToken'), 'Captcha token rotation must clear old answer');
-  assert.ok(submitSrc.includes('onRefreshCaptchaOnly'), 'Failed captcha load must expose lightweight retry handler');
-  assert.ok(migSrc.includes('CAPTCHA_EXPIRED:'), 'Backend must distinguish expired vs incorrect challenges');
+  assert.equal(submitSrc.includes('স্প্যাম সুরক্ষা যাচাই'), false, 'Math spam challenge UI must be removed');
+  assert.ok(submitSrc.includes('আমি সম্মতি দিচ্ছি'), 'Publication consent checkbox must remain intact');
+  assert.ok(typesSrc.includes('require_captcha_challenge: false'), 'Default feature flags must disable math challenge');
+  assert.ok(disableCapMig.includes("'require_captcha_challenge', false"), 'Migration must disable require_captcha_challenge');
   assert.ok(migSrc.includes('REGISTRATION_REQUIRED:'), 'Backend must enforce registered mobile mode strictly');
   assert.ok(migSrc.includes('client_submission_id'), 'Backend must enforce client idempotency key for network retries');
 });

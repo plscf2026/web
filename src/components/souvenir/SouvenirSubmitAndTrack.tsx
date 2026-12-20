@@ -18,7 +18,6 @@ import {
   Save,
   Search,
   Send,
-  ShieldCheck,
   Smartphone,
   Square,
   Trash2,
@@ -45,7 +44,6 @@ import {
   loadSouvenirLocalDraft,
   LocalSouvenirDraftRecord,
   normalizeSouvenirBdMobile,
-  normalizeSouvenirDigits,
   saveSouvenirLocalDraft,
   StoredDraftImageRecord,
 } from '../../utils/souvenirDraftStore';
@@ -90,10 +88,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   categories,
   mediaPolicy,
   featureFlags,
-  initialCaptcha,
-  captchaLoading = false,
-  captchaError = null,
-  onRefreshCaptchaOnly,
   onRefreshConfig,
   onSwitchToRead,
 }) => {
@@ -129,12 +123,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const [contentHtml, setContentHtml] = useState('');
   const [contentPlain, setContentPlain] = useState('');
   const [consent, setConsent] = useState(false);
-  const [captchaAnswer, setCaptchaAnswer] = useState('');
-  const [captcha, setCaptcha] = useState<SouvenirVerificationChallenge | null>(initialCaptcha);
-  const [captchaNotice, setCaptchaNotice] = useState<string | null>(null);
-  const [refreshingCaptcha, setRefreshingCaptcha] = useState(false);
-  const prevCaptchaTokenRef = useRef<string>(initialCaptcha?.token || '');
-  const captchaInputRef = useRef<HTMLInputElement | null>(null);
   const cachedUploadRef = useRef<{ signature: string; attachments: any[] } | null>(null);
 
   // ── LOCAL INDEXEDDB DRAFT AUTO-SAVE & RECOVERY STATE ────────────────────────
@@ -325,16 +313,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const [removeAttIds, setRemoveAttIds] = useState<string[]>([]);
   const [newEditImages, setNewEditImages] = useState<PendingImageUpload[]>([]);
   const [editSavedBanner, setEditSavedBanner] = useState<string | null>(null);
-
-  // Synchronize verification challenge & automatically clear old answer whenever question changes
-  useEffect(() => {
-    setCaptcha(initialCaptcha);
-    const nextToken = initialCaptcha?.token || '';
-    if (nextToken && nextToken !== prevCaptchaTokenRef.current) {
-      prevCaptchaTokenRef.current = nextToken;
-      setCaptchaAnswer('');
-    }
-  }, [initialCaptcha]);
 
   // Monitor browser online/offline state
   useEffect(() => {
@@ -1053,35 +1031,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     setDraftReadyForAutoSave(true);
   };
 
-  const triggerManualCaptchaRefresh = async (notice?: string) => {
-    if (!onRefreshCaptchaOnly) {
-      await onRefreshConfig();
-      setCaptchaAnswer('');
-      if (notice) setCaptchaNotice(notice);
-      return;
-    }
-    setRefreshingCaptcha(true);
-    try {
-      const next = await onRefreshCaptchaOnly();
-      if (next?.token) {
-        prevCaptchaTokenRef.current = next.token;
-        setCaptcha(next);
-        setCaptchaAnswer('');
-        if (notice) setCaptchaNotice(notice);
-      }
-    } finally {
-      setRefreshingCaptcha(false);
-    }
-  };
-
-  const isCaptchaExpiredLocally = (challenge: SouvenirVerificationChallenge | null): boolean => {
-    if (!challenge?.token) return true;
-    const issuedFromToken = Number(challenge.token.split('.')[0] || 0);
-    const expiresAt = challenge.expiresAtMs || (issuedFromToken > 0 ? issuedFromToken + 30 * 60 * 1000 : 0);
-    if (!expiresAt) return false;
-    return Date.now() >= expiresAt - 30000;
-  };
-
   const buildMediaCacheSignature = () =>
     JSON.stringify({
       a: authorPhoto ? `${authorPhoto.compressed.fileName}:${authorPhoto.compressed.compressedSizeBytes}` : null,
@@ -1093,7 +1042,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitErr(null);
-    setCaptchaNotice(null);
 
     if (!isOnline) {
       setSubmitErr(
@@ -1119,47 +1067,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         isBn ? 'প্রকাশনার সম্মতি (Consent) বক্সে টিক চিহ্ন দিন।' : 'Please confirm publication consent.'
       );
       return;
-    }
-
-    const needsCaptcha = featureFlags.require_captcha_challenge !== false;
-    const normalizedCaptcha = normalizeSouvenirDigits(captchaAnswer);
-
-    if (needsCaptcha) {
-      if (captchaError || !captcha?.token) {
-        setSubmitErr(
-          isBn
-            ? 'নিরাপত্তা যাচাই প্রশ্ন লোড হয়নি। অনুগ্রহ করে "আবার চেষ্টা করুন" বাটনে ক্লিক করে প্রশ্নটি লোড করুন — আপনার লেখা সংরক্ষিত আছে।'
-            : 'Security verification failed to load. Click Retry to load a question — your draft is preserved.'
-        );
-        return;
-      }
-
-      if (isCaptchaExpiredLocally(captcha)) {
-        await triggerManualCaptchaRefresh(
-          isBn
-            ? 'দীর্ঘ সময় অতিবাহিত হওয়ায় নিরাপত্তা যাচাই প্রশ্নটি আপডেট করা হয়েছে। আপনার লেখা ও ফাইল সংরক্ষিত আছে — অনুগ্রহ করে নতুন যোগফলের উত্তর দিন।'
-            : 'Your previous security check expired while writing. A fresh question has been generated — your draft is preserved.'
-        );
-        captchaInputRef.current?.focus();
-        return;
-      }
-
-      if (!normalizedCaptcha) {
-        setSubmitErr(
-          isBn ? 'নিরাপত্তা যোগফলের উত্তর দিন।' : 'Please answer the verification math question.'
-        );
-        captchaInputRef.current?.focus();
-        return;
-      }
-      if (!/^\d{1,4}$/.test(normalizedCaptcha)) {
-        setSubmitErr(
-          isBn
-            ? 'নিরাপত্তা যাচাইয়ের ঘরে সঠিক সংখ্যা (বাংলা বা ইংরেজি অঙ্কে) লিখুন।'
-            : 'Please enter a valid number for the security math check.'
-        );
-        captchaInputRef.current?.focus();
-        return;
-      }
     }
 
     setSubmitBusy(true);
@@ -1289,8 +1196,8 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
         language,
         publicationConsent: consent,
         attachments: uploadedAttachments,
-        captchaAnswer: normalizedCaptcha,
-        captchaToken: captcha?.token || '',
+        captchaAnswer: '',
+        captchaToken: '',
         registrationId: verifiedMatch?.registrationId || null,
         clientSubmissionId: draftId,
       });
@@ -1322,10 +1229,8 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-      // Reset fields cleanly & prepare fresh draftId + fresh CAPTCHA
+      // Reset fields cleanly & prepare fresh draftId
       resetFormFieldsForFreshDraft(requireRegisteredMobile);
-      setCaptchaAnswer('');
-      await triggerManualCaptchaRefresh();
     } catch (err: any) {
       if (dbTickTimer) {
         window.clearInterval(dbTickTimer);
@@ -1341,22 +1246,11 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
             ? `একই লেখা ও শিরোনাম ইতোমধ্যেই জমা দেওয়া হয়েছে! আপনার পূর্বের Tracking ID: ${dupId}`
             : `Duplicate submission prevented. Existing Tracking ID: ${dupId}`
         );
-      } else if (rawMsg.includes('CAPTCHA_EXPIRED')) {
-        await triggerManualCaptchaRefresh(
-          isBn
-            ? 'যাচাই প্রশ্নের সময় শেষ হয়ে গেছে। নতুন প্রশ্ন দেওয়া হয়েছে — অনুগ্রহ করে উত্তর দিয়ে আবার "স্মরণিকা জমা দিন" ক্লিক করুন। আপনার লেখা ও ফাইল সংরক্ষিত আছে।'
-            : 'Verification challenge expired. A fresh question is ready — please answer and resubmit. Your draft is preserved.'
-        );
+      } else if (rawMsg.includes('CAPTCHA_')) {
         setSubmitErr(
           isBn
-            ? 'নিরাপত্তা যাচাইয়ের সময়সীমা শেষ হয়ে গিয়েছিল। নিচের নতুন প্রশ্নের উত্তর লিখে আবার জমা দিন।'
-            : 'Verification challenge expired. Answer the new question below and click Submit.'
-        );
-      } else if (rawMsg.includes('CAPTCHA_INCORRECT') || rawMsg.includes('CAPTCHA_MISSING')) {
-        setSubmitErr(
-          isBn
-            ? 'নিরাপত্তা যোগফলের উত্তরটি সঠিক নয়। দয়া করে প্রশ্নটি দেখে আবার লিখুন (আপনার লেখা ও ফাইল সংরক্ষিত আছে)।'
-            : 'The math verification answer is incorrect. Please check and try again (your draft is preserved).'
+            ? 'নিরাপত্তা যাচাই সার্ভারে এখনও চালু রয়েছে। অনুগ্রহ করে সুপার অ্যাডমিন সেটিংস বা ডাটাবেজ আপডেট সম্পন্ন করে আবার চেষ্টা করুন।'
+            : 'Spam challenge is still active on the server. Disable Require Spam Challenge in Super Admin settings or apply the database migration.'
         );
       } else if (rawMsg.includes('REGISTRATION_ELIGIBILITY_CHANGED') || rawMsg.includes('REGISTRATION_REQUIRED')) {
         setSubmitErr(
@@ -2428,8 +2322,8 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
             </div>
           </div>
 
-          {/* Consent & Anti-Spam Verification */}
-          <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3">
+          {/* Publication Consent */}
+          <div className="bg-amber-50 border border-amber-300 rounded-xl p-4">
             <label className="flex items-start gap-2.5 text-xs sm:text-sm font-semibold text-[#352116] cursor-pointer">
               <input
                 type="checkbox"
@@ -2444,72 +2338,6 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
                   : 'I grant permission to edit and publish my submitted writing and media in the PLSC Faridpur 65 Years Digital & Print Souvenir.'}
               </span>
             </label>
-
-            {featureFlags.require_captcha_challenge !== false && (
-              <div className="pt-2 border-t border-amber-200 space-y-2">
-                {captchaNotice && (
-                  <p className="text-xs font-bold text-amber-900 bg-amber-100 border border-amber-300 rounded-lg px-3 py-2">
-                    {captchaNotice}
-                  </p>
-                )}
-
-                {(captchaLoading || refreshingCaptcha) && !captcha?.token ? (
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#69523f]">
-                    <RefreshCw className="w-4 h-4 animate-spin text-[#732824]" />
-                    <span>{isBn ? 'নিরাপত্তা যাচাই প্রশ্ন লোড হচ্ছে...' : 'Loading verification challenge...'}</span>
-                  </div>
-                ) : captchaError || !captcha?.token ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-xs text-rose-800 font-bold">
-                    <span>
-                      {isBn
-                        ? 'নিরাপত্তা যাচাই প্রশ্ন লোড করা যায়নি (আপনার লেখা ও খসড়া নিরাপদ আছে)।'
-                        : 'Could not load security challenge (your draft remains safe).'}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={refreshingCaptcha}
-                      onClick={() => void triggerManualCaptchaRefresh()}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#732824] text-amber-50 font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingCaptcha ? 'animate-spin' : ''}`} />
-                      {isBn ? 'আবার চেষ্টা করুন' : 'Retry'}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span className="text-xs font-bold text-[#352116]">
-                      {isBn ? 'স্প্যাম সুরক্ষা যাচাই:' : 'Security check:'}{' '}
-                      <strong className="text-[#732824] text-sm">{captcha.question}</strong>
-                    </span>
-                    <input
-                      ref={captchaInputRef}
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      value={captchaAnswer}
-                      onChange={(e) => setCaptchaAnswer(e.target.value)}
-                      placeholder={isBn ? 'উত্তর (১২ / 12)' : 'Answer'}
-                      className="w-32 px-3 py-1.5 rounded-lg border border-[#b89b77] bg-white text-sm font-bold"
-                    />
-                    <button
-                      type="button"
-                      disabled={refreshingCaptcha}
-                      onClick={() =>
-                        void triggerManualCaptchaRefresh(
-                          isBn ? 'নতুন প্রশ্ন দেওয়া হয়েছে — অনুগ্রহ করে নতুন উত্তর লিখুন।' : 'Question refreshed — enter the new answer.'
-                        )
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#b89b77] text-xs font-bold text-[#352116] hover:bg-amber-100 cursor-pointer disabled:opacity-50"
-                      title={isBn ? 'নতুন প্রশ্ন নিন' : 'Refresh question'}
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingCaptcha ? 'animate-spin' : ''}`} />
-                      <span>{isBn ? 'প্রশ্ন বদলান' : 'New Question'}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
           {submitBusy && (
@@ -2579,13 +2407,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
 
           <button
             type="submit"
-            disabled={
-              submitBusy ||
-              mediaBusy !== null ||
-              recording ||
-              !isOnline ||
-              (featureFlags.require_captcha_challenge !== false && (!captcha?.token || Boolean(captchaError) || captchaLoading))
-            }
+            disabled={submitBusy || mediaBusy !== null || recording || !isOnline}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#732824] hover:bg-[#5c1e1a] text-white text-sm font-black shadow-lg disabled:opacity-50"
           >
             <Send className="w-4 h-4" />
