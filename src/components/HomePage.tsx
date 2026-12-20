@@ -23,6 +23,7 @@ import {
   Image as ImageIcon,
   Megaphone,
   BookOpen,
+  PenLine,
   X,
   RefreshCw,
 } from 'lucide-react';
@@ -689,31 +690,229 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </section>
 
-      {/* BOTTOM NAVY WAVE RIBBON */}
+      {/* SOUVENIR SHOWCASE BANNER */}
       <section
-        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full -mt-6"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full"
         style={getHomePageSectionStyle('pillarsRibbon')}
+        data-testid="home-souvenir-banner"
       >
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-950 via-[#0F172A] to-slate-950 text-white p-6 sm:p-8 shadow-xl border border-[#0284C7]/30">
-          {/* Subtle watermark illustration of campus */}
-          <div className="absolute right-0 bottom-0 top-0 w-96 opacity-15 pointer-events-none overflow-hidden">
+        <div
+          className="relative overflow-hidden rounded-3xl sm:rounded-[28px] text-white shadow-[0_20px_50px_-14px_rgba(2,42,110,0.45)] border border-[#38BDF8]/30"
+          style={{
+            background: 'linear-gradient(105deg, #021f4e 0%, #053b8b 38%, #0952b3 72%, #074396 100%)',
+          }}
+        >
+          {/* Ambient radial highlight behind left emblem */}
+          <div
+            className="pointer-events-none absolute -top-20 -left-16 w-72 h-72 rounded-full opacity-45"
+            style={{
+              background: 'radial-gradient(circle, rgba(56,189,248,0.42) 0%, rgba(14,165,233,0.12) 48%, transparent 72%)',
+            }}
+          />
+
+          {/* Mobile/Small Tablet Top Campus Strip */}
+          <div className="relative h-40 sm:h-48 w-full md:hidden overflow-hidden">
             <img
-              src="/assets/id_card/campus_footer.png"
-              alt="Campus Silhouette"
-              className="w-full h-full object-contain object-right-bottom"
+              src="/assets/homepage/souvenir_campus.jpg"
+              alt={language === 'bn' ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ ক্যাম্পাস' : 'Police Lines School & College Campus'}
+              className="w-full h-full object-cover object-[65%_42%]"
+              loading="lazy"
+              decoding="async"
+            />
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background: 'linear-gradient(to top, #053b8b 4%, rgba(5,59,139,0.55) 45%, rgba(2,31,78,0.15) 100%)',
+              }}
             />
           </div>
 
-          <div className="relative z-10 flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => onNavigate('souvenir')}
-              className="px-7 py-3.5 rounded-full bg-[#0284C7] hover:bg-[#0EA5E9] text-white font-black text-xs sm:text-sm shadow-lg shadow-sky-600/30 transition-all transform hover:scale-105 active:scale-100 cursor-pointer flex items-center gap-2.5 shrink-0"
-            >
-              <BookOpen className="w-4 h-4 text-white" />
-              <span>{language === 'bn' ? 'স্মারক' : 'Souvenir'}</span>
-              <ArrowRight className="w-4 h-4 text-white" />
-            </button>
+          {/* Desktop/Tablet Right Campus Photography with Seamless Blend */}
+          <div className="hidden md:block absolute inset-y-0 right-0 w-[48%] lg:w-[43%] xl:w-[41%] pointer-events-none select-none overflow-hidden">
+            <img
+              src="/assets/homepage/souvenir_campus.jpg"
+              alt={language === 'bn' ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ ক্যাম্পাস' : 'Police Lines School & College Campus'}
+              className="w-full h-full object-cover object-[72%_44%]"
+              loading="lazy"
+              decoding="async"
+            />
+            {/* Multi-stop gradient mask blending smoothly into royal blue gradient */}
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(90deg, #064193 0%, rgba(6,65,147,0.92) 14%, rgba(7,70,156,0.55) 34%, rgba(7,70,156,0.14) 60%, rgba(4,38,94,0.06) 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background: 'linear-gradient(180deg, rgba(2,31,78,0.18) 0%, transparent 25%, transparent 78%, rgba(2,31,78,0.28) 100%)',
+              }}
+            />
+          </div>
+
+          {/* Decorative Bottom-Left & Bottom-Right Golden Swooshes */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 260 110"
+            className="pointer-events-none absolute bottom-0 left-0 w-36 sm:w-44 md:w-52 h-auto opacity-95"
+            preserveAspectRatio="none"
+          >
+            <path d="M0,18 C36,68 95,94 210,110 L0,110 Z" fill="#032660" opacity="0.65" />
+            <path d="M0,36 C32,76 82,98 165,110 L0,110 Z" fill="url(#souvenirGoldLeft)" />
+            <defs>
+              <linearGradient id="souvenirGoldLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#fde047" />
+                <stop offset="55%" stopColor="#f59e0b" />
+                <stop offset="100%" stopColor="#d97706" />
+              </linearGradient>
+            </defs>
+          </svg>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 240 100"
+            className="pointer-events-none absolute bottom-0 right-0 w-36 sm:w-44 md:w-48 h-auto z-10 opacity-95"
+            preserveAspectRatio="none"
+          >
+            <path d="M240,20 C196,62 128,84 40,100 L240,100 Z" fill="#04337a" opacity="0.72" />
+            <path d="M240,34 C198,70 142,88 76,100 L240,100 Z" fill="url(#souvenirGoldRight)" />
+            <defs>
+              <linearGradient id="souvenirGoldRight" x1="100%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#fde047" />
+                <stop offset="55%" stopColor="#f59e0b" />
+                <stop offset="100%" stopColor="#d97706" />
+              </linearGradient>
+            </defs>
+          </svg>
+
+          {/* Foreground Interactive Content */}
+          <div className="relative z-20 px-5 pb-6 pt-3 sm:px-8 sm:py-7 md:px-10 md:py-7 lg:px-12 flex flex-col md:flex-row items-center gap-5 md:gap-7 lg:gap-9 md:max-w-[74%] lg:max-w-[68%]">
+            {/* Left Emblem + Title */}
+            <div className="flex flex-col items-center text-center shrink-0">
+              {/* Open Book & Golden Feather SVG */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 96 70"
+                className="w-16 h-12 sm:w-20 sm:h-14 drop-shadow-[0_6px_14px_rgba(0,0,0,0.35)]"
+                fill="none"
+              >
+                {/* Open book base shadow & cover */}
+                <path
+                  d="M12 52C24 47 36 48 48 56C60 48 72 47 84 52L87 56C74 51 61 52 48 60C35 52 22 51 9 56L12 52Z"
+                  fill="#07224f"
+                  stroke="#fbbf24"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+                {/* Left page stack */}
+                <path
+                  d="M15 26C27 23 38 27 47 35V53C37 46 26 44 13 48L15 26Z"
+                  fill="#f8fafc"
+                  stroke="#1e3a8a"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+                {/* Right page stack */}
+                <path
+                  d="M81 26C69 23 58 27 49 35V53C59 46 70 44 83 48L81 26Z"
+                  fill="#e2e8f0"
+                  stroke="#1e3a8a"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+                {/* Subtle page lines */}
+                <path d="M21 34C29 32 36 34 42 39" stroke="#64748b" strokeWidth="1.3" strokeLinecap="round" />
+                <path d="M20 40C28 38 35 40 42 44" stroke="#64748b" strokeWidth="1.3" strokeLinecap="round" />
+                <path d="M75 34C67 32 60 34 54 39" stroke="#64748b" strokeWidth="1.3" strokeLinecap="round" />
+                <path d="M76 40C68 38 61 40 54 44" stroke="#64748b" strokeWidth="1.3" strokeLinecap="round" />
+                {/* Golden Feather / Quill */}
+                <path
+                  d="M72 6C59 9 50 18 46 31C44 37 43 43 42 48C48 42 54 35 59 29C66 21 71 14 72 6Z"
+                  fill="url(#quillGrad)"
+                  stroke="#fef08a"
+                  strokeWidth="1.1"
+                  strokeLinejoin="round"
+                />
+                <path d="M40 51C47 38 56 23 70 9" stroke="#92400e" strokeWidth="1.4" strokeLinecap="round" />
+                <defs>
+                  <linearGradient id="quillGrad" x1="42" y1="48" x2="72" y2="6" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#d97706" />
+                    <stop offset="50%" stopColor="#fbbf24" />
+                    <stop offset="100%" stopColor="#fef08a" />
+                  </linearGradient>
+                </defs>
+              </svg>
+
+              <h2 className="mt-1 text-2xl sm:text-[28px] font-black tracking-tight text-white leading-none drop-shadow-xs">
+                {language === 'bn' ? 'স্মরণিকা' : 'SOUVENIR'}
+              </h2>
+
+              {/* Curved Gold Swoosh Underline */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 110 12"
+                className="w-24 sm:w-28 h-2.5 mt-1"
+                fill="none"
+              >
+                <path
+                  d="M6 9C34 2 74 2 104 6"
+                  stroke="#fbbf24"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                />
+                <path d="M97 2.5L106 6.2L96 8.8" fill="#fbbf24" />
+              </svg>
+            </div>
+
+            {/* Divider (Vertical on Desktop, Subtle Horizontal on Mobile) */}
+            <div className="w-24 h-px md:w-px md:h-24 shrink-0 bg-gradient-to-r md:bg-gradient-to-b from-transparent via-[#fbbf24]/85 to-transparent" />
+
+            {/* Center Editorial Messaging + Dual CTAs */}
+            <div className="flex-1 text-center md:text-left space-y-2.5">
+              <h3 className="text-lg sm:text-xl lg:text-[22px] font-extrabold text-white leading-snug tracking-tight drop-shadow-xs">
+                {language === 'bn'
+                  ? 'অতীতের স্মৃতি ফিরে দেখুন—পড়ুন আমাদের স্মরণিকা।'
+                  : 'Relive Past School Memories—Read Our Souvenir.'}
+              </h3>
+              <p className="text-xs sm:text-sm lg:text-[15px] font-medium text-sky-100/95 leading-relaxed">
+                {language === 'bn' ? (
+                  <>
+                    আপনার স্মৃতি, অভিজ্ঞতা ও লেখা দিয়ে সমৃদ্ধ করুন{' '}
+                    <span className="font-extrabold text-[#fbbf24]">৬৫ বছরের ইতিহাস।</span>
+                  </>
+                ) : (
+                  <>
+                    Enrich our{' '}
+                    <span className="font-extrabold text-[#fbbf24]">65-Year Legacy</span>{' '}
+                    with your memories, experiences, and writings.
+                  </>
+                )}
+              </p>
+
+              {/* CTA Buttons */}
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 pt-1.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('souvenir', false, { tab: 'write-your-memories' })}
+                  className="px-6 py-2.5 sm:px-7 sm:py-3 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] hover:from-[#38bdf8] hover:to-[#0ea5e9] text-white font-extrabold text-xs sm:text-sm shadow-[0_0_24px_rgba(14,165,233,0.55)] ring-1 ring-sky-300/60 transition-all transform hover:scale-[1.03] active:scale-100 cursor-pointer inline-flex items-center gap-2 shrink-0"
+                >
+                  <PenLine className="w-4 h-4 text-white" />
+                  <span>{language === 'bn' ? 'লেখা জমা দিন' : 'Submit Writing'}</span>
+                  <ArrowRight className="w-4 h-4 text-white" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('souvenir')}
+                  className="px-6 py-2.5 sm:px-7 sm:py-3 rounded-full bg-[#03265a]/75 hover:bg-[#05357b]/90 backdrop-blur-xs text-white border-[1.5px] border-white/85 hover:border-white font-bold text-xs sm:text-sm shadow-md transition-all transform hover:scale-[1.03] active:scale-100 cursor-pointer inline-flex items-center gap-2 shrink-0"
+                >
+                  <BookOpen className="w-4 h-4 text-white" />
+                  <span>{language === 'bn' ? 'বই খুলুন' : 'Open Book'}</span>
+                  <ArrowRight className="w-4 h-4 text-white" />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </section>

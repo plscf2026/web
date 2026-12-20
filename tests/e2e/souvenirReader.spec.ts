@@ -684,4 +684,64 @@ test.describe('PLSC Reunion 65 — Immersive Flipbook Reader QA Suite', () => {
     await stopBtn.click();
     await expect(audioCard.locator('audio')).toBeVisible({ timeout: 10000 });
   });
+
+  test('7. Redesigned HomePage Souvenir Banner renders cleanly across viewports & routes both CTAs accurately', async ({
+    page,
+  }) => {
+    await mockSouvenirBackend(page, { itemCount: 5 });
+
+    for (const vp of [
+      { width: 1280, height: 800, name: 'desktop' },
+      { width: 768, height: 1024, name: 'tablet' },
+      { width: 390, height: 844, name: 'mobile' },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto('/', { waitUntil: 'domcontentloaded' });
+      const banner = page.locator('[data-testid="home-souvenir-banner"]');
+      await expect(banner).toBeVisible({ timeout: 15000 });
+      await banner.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
+
+      await expect(banner).toContainText('স্মরণিকা');
+      await expect(banner).toContainText('অতীতের স্মৃতি ফিরে দেখুন—পড়ুন আমাদের স্মরণিকা।');
+      await expect(banner).toContainText('৬৫ বছরের ইতিহাস।');
+      await expect(banner.getByRole('button', { name: /লেখা জমা দিন/ })).toBeVisible();
+      await expect(banner.getByRole('button', { name: /বই খুলুন/ })).toBeVisible();
+
+      const imgOk = await banner.evaluate((el) => {
+        const imgs = Array.from(el.querySelectorAll('img'));
+        return imgs.some((img) => {
+          const rect = img.getBoundingClientRect();
+          return rect.width > 0 && img.complete && img.naturalWidth > 0;
+        });
+      });
+      expect(imgOk, `Graded campus photo should load cleanly on ${vp.name}`).toBe(true);
+
+      const overflow = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+      }));
+      expect(overflow.scrollW, `No horizontal overflow on ${vp.name}`).toBeLessThanOrEqual(overflow.innerW + 1);
+
+      await banner.screenshot({
+        path: `/Users/sagarkumarsaha/.gemini/antigravity/brain/32117df0-353f-4a2b-ae37-be67586b6579/scratch/home-souvenir-${vp.name}.png`,
+      });
+    }
+
+    // Primary CTA routes directly to /souvenir/write-your-memories contribution form
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    const desktopBanner = page.locator('[data-testid="home-souvenir-banner"]');
+    await desktopBanner.scrollIntoViewIfNeeded();
+    await desktopBanner.getByRole('button', { name: /লেখা জমা দিন/ }).click();
+    await expect(page).toHaveURL(/\/souvenir\/write-your-memories$/);
+    await expect(page.locator('[data-testid="souvenir-copy-write-link"]')).toBeVisible({ timeout: 15000 });
+
+    // Secondary CTA routes directly to /souvenir landing / book view
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await desktopBanner.scrollIntoViewIfNeeded();
+    await desktopBanner.getByRole('button', { name: /বই খুলুন/ }).click();
+    await expect(page).toHaveURL(/\/souvenir$/);
+    await expect(page.locator('[data-open="reader"].cover-primary')).toBeVisible({ timeout: 15000 });
+  });
 });
