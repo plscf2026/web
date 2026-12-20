@@ -2968,9 +2968,16 @@ export function initSouvenirBook(
     if (target === 'writer' && callbacks?.onRequestSubmitMode) {
       if (document.documentElement.getAttribute('data-souvenir-reader-immersive') === 'true') {
         setBackgroundSiteInert(false);
-        pushedReaderHistory = false;
       }
+      setVisualZoom(1, 0, 0);
+      mode = 'cover';
+      isSample = false;
+      cover.hidden = false;
+      interior.hidden = true;
+      reader.hidden = true;
+      writer.hidden = true;
       callbacks.onRequestSubmitMode();
+      pushedReaderHistory = false;
       return;
     }
     if (mode === 'writer' && target !== 'writer') {

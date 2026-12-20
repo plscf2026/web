@@ -46,6 +46,7 @@ export function parseRegistrationCategory(raw: string | null | undefined): Stude
 }
 
 export const STORAGE_KEY_CURRENT_VIEW = 'plscf_current_view';
+export const SOUVENIR_WRITE_MEMORIES_PATH = '/souvenir/write-your-memories';
 
 /**
  * Route aliases mapping common friendly paths to existing application views
@@ -232,7 +233,7 @@ export function resolveRouteFromLocation(): ResolvedRoute {
       };
     }
 
-    // Nested souvenir routes: /souvenir, /souvenir/staff-login, /souvenir/staff
+    // Nested souvenir routes: /souvenir, /souvenir/write-your-memories, /souvenir/staff-login, /souvenir/staff
     if (primarySegment === 'souvenir' || primarySegment === 'souvenir-book') {
       return {
         view: 'souvenir',
@@ -324,6 +325,19 @@ export function getUrlForView(view: string, extraParams?: Record<string, string>
     const roleSlug = queryParams.role.replace(/_/g, '-');
     delete queryParams.role;
     basePath = `/${view}/${roleSlug}`;
+  }
+
+  // Format dedicated Souvenir sub-routes cleanly (/souvenir/write-your-memories, /souvenir/staff-login, /souvenir/staff)
+  if (view === 'souvenir' && queryParams.tab) {
+    const normalizedTab = queryParams.tab.trim().toLowerCase();
+    if (
+      normalizedTab === 'write-your-memories' ||
+      normalizedTab === 'staff-login' ||
+      normalizedTab === 'staff'
+    ) {
+      delete queryParams.tab;
+      basePath = `/souvenir/${normalizedTab}`;
+    }
   }
 
   if (Object.keys(queryParams).length > 0) {

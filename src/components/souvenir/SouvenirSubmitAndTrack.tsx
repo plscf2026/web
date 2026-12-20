@@ -9,6 +9,7 @@ import {
   FileAudio,
   ImagePlus,
   KeyRound,
+  Link2,
   Lock,
   Mic,
   RefreshCw,
@@ -211,6 +212,80 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     title?: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copiedWriteLink, setCopiedWriteLink] = useState<boolean>(false);
+
+  const getWriteMemoriesShareUrl = () => {
+    if (typeof window !== 'undefined') {
+      return `${window.location.origin}/souvenir/write-your-memories`;
+    }
+    return 'https://www.plscf65.online/souvenir/write-your-memories';
+  };
+
+  const handleCopyWriteMemoriesLink = async () => {
+    const shareUrl = getWriteMemoriesShareUrl();
+    let copied = false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = shareUrl;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedWriteLink(true);
+      window.setTimeout(() => setCopiedWriteLink(false), 2500);
+    }
+  };
+
+  const renderCopyWriteLinkButton = () => (
+    <button
+      type="button"
+      onClick={() => void handleCopyWriteMemoriesLink()}
+      data-testid="souvenir-copy-write-link"
+      aria-label={
+        isBn
+          ? 'স্মৃতি লেখার সরাসরি লিংক কপি করুন'
+          : 'Copy direct shareable link to Write Your Memories'
+      }
+      title={getWriteMemoriesShareUrl()}
+      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold transition-colors shadow-xs cursor-pointer ${
+        copiedWriteLink
+          ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+          : 'bg-white/95 hover:bg-amber-50 border-[#8c5d37] text-[#732824]'
+      }`}
+    >
+      {copiedWriteLink ? (
+        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+      ) : (
+        <Link2 className="w-3.5 h-3.5" />
+      )}
+      <span>
+        {copiedWriteLink
+          ? isBn
+            ? 'লিংক কপি হয়েছে!'
+            : 'Link Copied!'
+          : isBn
+            ? 'লিংক কপি করুন'
+            : 'Copy Link'}
+      </span>
+    </button>
+  );
 
   // ── TRACK & EDIT STATE ──────────────────────────────────────────────────────
   const [trackInput, setTrackInput] = useState('');
@@ -1574,7 +1649,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
     if (requireRegisteredMobile && !verifiedMatch) {
       return (
         <div className="max-w-xl mx-auto my-6 bg-[#faf0dc] border-2 border-[#8c5d37] rounded-2xl p-6 sm:p-8 shadow-2xl text-[#352116] space-y-5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={onSwitchToRead}
@@ -1583,10 +1658,13 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               <ArrowLeft className="w-3.5 h-3.5" />
               {isBn ? 'পেছনে যান' : 'Back'}
             </button>
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#732824] bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-full">
-              <Smartphone className="w-3.5 h-3.5" />
-              {isBn ? 'নিবন্ধিত অংশগ্রহণকারী যাচাই' : 'Registered Participant Check'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {renderCopyWriteLinkButton()}
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#732824] bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-full">
+                <Smartphone className="w-3.5 h-3.5" />
+                {isBn ? 'নিবন্ধিত অংশগ্রহণকারী যাচাই' : 'Registered Participant Check'}
+              </span>
+            </div>
           </div>
 
           <div className="text-center space-y-2.5">
@@ -1766,16 +1844,19 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
                   ? 'রেজিস্ট্রেশন ছাড়াই উন্মুক্ত জমা'
                   : 'OPEN CONTRIBUTION PORTAL'}
             </span>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold ${
-                isOnline
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                  : 'bg-rose-50 border-rose-300 text-rose-800'
-              }`}
-            >
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              {isOnline ? (isBn ? 'অনলাইন' : 'Online') : isBn ? 'অফলাইন' : 'Offline'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {renderCopyWriteLinkButton()}
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold ${
+                  isOnline
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-rose-50 border-rose-300 text-rose-800'
+                }`}
+              >
+                {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+                {isOnline ? (isBn ? 'অনলাইন' : 'Online') : isBn ? 'অফলাইন' : 'Offline'}
+              </span>
+            </div>
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-[#352116] mt-1">
             {isBn ? '৬৫ বছর পূর্তি স্মরণিকায় আপনার লেখা ও স্মৃতি জমা দিন' : 'Submit Your Souvenir Story, Poem, Photo or Audio'}

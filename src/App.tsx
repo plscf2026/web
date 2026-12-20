@@ -147,7 +147,16 @@ export default function App() {
 
   // Synchronize non-visual <head> SEO metadata per route & active language
   useEffect(() => {
-    syncDocumentSeo(activeView, language);
+    let seoView = activeView;
+    if (activeView === 'souvenir' && typeof window !== 'undefined') {
+      const pathLower = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+      if (pathLower.endsWith('/write-your-memories')) {
+        seoView = 'souvenir-write';
+      } else if (pathLower.endsWith('/staff-login') || pathLower.endsWith('/staff')) {
+        seoView = 'souvenir-staff';
+      }
+    }
+    syncDocumentSeo(seoView, language);
   }, [activeView, language]);
 
   // Cross-tab authentication synchronization listener
@@ -526,6 +535,10 @@ export default function App() {
         }
         if (resolved.view === 'scanner') {
           setScannerModule(resolved.tab);
+        }
+        const readParam = params.get('read');
+        if (resolved.view === 'souvenir' && readParam) {
+          nextParams.read = readParam;
         }
         syncRouteHistory(
           resolved.view,

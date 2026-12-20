@@ -1,6 +1,8 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, PenSquare, RotateCcw, SearchCheck, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { Language } from '../types';
+import { syncDocumentSeo } from '../utils/seo';
+import { SOUVENIR_WRITE_MEMORIES_PATH } from '../utils/navigation';
 import {
   DEFAULT_SOUVENIR_FEATURE_FLAGS,
   DEFAULT_SOUVENIR_MEDIA_POLICY,
@@ -28,12 +30,44 @@ const SouvenirStaffPortal = React.lazy(() =>
   import('./souvenir/SouvenirStaffPortal').then((m) => ({ default: m.SouvenirStaffPortal }))
 );
 
-function detectSouvenirSubRoute(): 'public' | 'staff-login' | 'staff' {
-  if (typeof window === 'undefined') return 'public';
+export interface SouvenirLocationState {
+  subRoute: 'public' | 'staff-login' | 'staff';
+  section: 'read' | 'submit' | 'track';
+}
+
+export function detectSouvenirLocationState(): SouvenirLocationState {
+  if (typeof window === 'undefined') {
+    return { subRoute: 'public', section: 'read' };
+  }
   const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-  if (path.endsWith('/souvenir/staff-login')) return 'staff-login';
-  if (path.endsWith('/souvenir/staff')) return 'staff';
-  return 'public';
+  const sp = new URLSearchParams(window.location.search);
+  const tabParam = (sp.get('tab') || '').trim().toLowerCase();
+
+  if (
+    path.endsWith('/souvenir/staff-login') ||
+    path.endsWith('/souvenir-book/staff-login') ||
+    tabParam === 'staff-login'
+  ) {
+    return { subRoute: 'staff-login', section: 'read' };
+  }
+  if (
+    path.endsWith('/souvenir/staff') ||
+    path.endsWith('/souvenir-book/staff') ||
+    tabParam === 'staff'
+  ) {
+    return { subRoute: 'staff', section: 'read' };
+  }
+  if (
+    path.endsWith('/souvenir/write-your-memories') ||
+    path.endsWith('/souvenir-book/write-your-memories') ||
+    tabParam === 'write-your-memories'
+  ) {
+    return { subRoute: 'public', section: 'submit' };
+  }
+  if (tabParam === 'track') {
+    return { subRoute: 'public', section: 'track' };
+  }
+  return { subRoute: 'public', section: 'read' };
 }
 
 interface SouvenirPageProps {
@@ -73,13 +107,44 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
     [onLanguageChange]
   );
 
-  const [subRoute, setSubRoute] = useState<'public' | 'staff-login' | 'staff'>(() =>
-    detectSouvenirSubRoute()
+  const [subRoute, setSubRoute] = useState<'public' | 'staff-login' | 'staff'>(
+    () => detectSouvenirLocationState().subRoute
   );
-  const [activeSection, setActiveSection] = useState<'read' | 'submit' | 'track'>('read');
+  const [activeSection, setActiveSection] = useState<'read' | 'submit' | 'track'>(
+    () => detectSouvenirLocationState().section
+  );
+  const prevActiveSectionRef = useRef<'read' | 'submit' | 'track'>(activeSection);
+
+  const navigatePublicSection = useCallback((target: 'read' | 'submit' | 'track') => {
+    setSubRoute('public');
+    setActiveSection(target);
+    if (typeof window !== 'undefined') {
+      const nextUrl =
+        target === 'submit'
+          ? SOUVENIR_WRITE_MEMORIES_PATH
+          : target === 'track'
+            ? '/souvenir?tab=track'
+            : '/souvenir';
+      const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+      const currentUrl = `${currentPath}${window.location.search}`;
+      if (currentUrl !== nextUrl) {
+        const currentState = window.history.state as { souvenirReaderOpen?: boolean } | null;
+        const nextState = { view: 'souvenir', subRoute: 'public', section: target };
+        if (currentState?.souvenirReaderOpen) {
+          window.history.replaceState(nextState, '', nextUrl);
+        } else {
+          window.history.pushState(nextState, '', nextUrl);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
 
   const navigateSouvenirSubRoute = (target: 'public' | 'staff-login' | 'staff') => {
     setSubRoute(target);
+    if (target === 'public') {
+      setActiveSection('read');
+    }
     if (typeof window !== 'undefined') {
       const nextPath =
         target === 'staff-login'
@@ -87,7 +152,8 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
           : target === 'staff'
             ? '/souvenir/staff'
             : '/souvenir';
-      if (window.location.pathname !== nextPath) {
+      const currentUrl = `${window.location.pathname.replace(/\/+$/, '') || '/'}${window.location.search}`;
+      if (currentUrl !== nextPath) {
         window.history.pushState({ view: 'souvenir', subRoute: target }, '', nextPath);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -95,10 +161,24 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
   };
 
   useEffect(() => {
-    const onPop = () => setSubRoute(detectSouvenirSubRoute());
+    const onPop = () => {
+      const next = detectSouvenirLocationState();
+      setSubRoute(next.subRoute);
+      setActiveSection(next.section);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  useEffect(() => {
+    const seoKey =
+      subRoute === 'staff-login' || subRoute === 'staff'
+        ? 'souvenir-staff'
+        : activeSection === 'submit'
+          ? 'souvenir-write'
+          : 'souvenir';
+    syncDocumentSeo(seoKey, activeLang);
+  }, [subRoute, activeSection, activeLang]);
   const [featureFlags, setFeatureFlags] = useState<SouvenirFeatureFlags>(DEFAULT_SOUVENIR_FEATURE_FLAGS);
   const [mediaPolicy, setMediaPolicy] = useState<SouvenirMediaPolicy>(DEFAULT_SOUVENIR_MEDIA_POLICY);
   const [categories, setCategories] = useState<SouvenirCategory[]>([]);
@@ -220,7 +300,7 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
     void ensureTurnJs().catch(() => undefined);
 
     const controller = initSouvenirBook(shell, latestLangRef.current, {
-      onRequestSubmitMode: () => setActiveSection('submit'),
+      onRequestSubmitMode: () => navigatePublicSection('submit'),
       onLanguageChange: (nextLang) => handleBookLanguageChange(nextLang),
     });
     controllerRef.current = controller;
@@ -251,7 +331,9 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
   }, [activeLang, activeSection, featureFlags.souvenir_enabled, publishedCount]);
 
   useEffect(() => {
-    if (subRoute === 'public' && activeSection === 'submit') {
+    const prevSection = prevActiveSectionRef.current;
+    prevActiveSectionRef.current = activeSection;
+    if (subRoute === 'public' && activeSection === 'submit' && prevSection !== 'submit') {
       void SouvenirService.getPublicConfig()
         .then((cfg) => {
           setFeatureFlags(cfg.featureFlags);
@@ -330,9 +412,10 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
           <nav className="souvenir-section-tabs" aria-label={isBn ? 'স্মরণিকা বিভাগসমূহ' : 'Souvenir Sections'}>
             <button
               type="button"
-              onClick={() => setActiveSection('submit')}
+              onClick={() => navigatePublicSection('submit')}
               aria-pressed={activeSection === 'submit'}
               className="souvenir-section-pill"
+              data-nav-write-memories="true"
             >
               <PenSquare className="w-4 h-4" />
               <span>{isBn ? 'স্মরণিকা জমা দিন' : 'Submit Souvenir'}</span>
@@ -341,7 +424,7 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
             <button
               type="button"
               onClick={() => {
-                setActiveSection('read');
+                navigatePublicSection('read');
                 window.requestAnimationFrame(() => {
                   controllerRef.current?.openReader();
                 });
@@ -356,9 +439,10 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
 
             <button
               type="button"
-              onClick={() => setActiveSection('track')}
+              onClick={() => navigatePublicSection('track')}
               aria-pressed={activeSection === 'track'}
               className="souvenir-section-pill"
+              data-nav-track-souvenir="true"
             >
               <SearchCheck className="w-4 h-4" />
               <span>{isBn ? 'অবস্থা ও সম্পাদনা' : 'Track & Edit'}</span>
@@ -426,7 +510,7 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
                 captchaError={captchaError}
                 onRefreshCaptchaOnly={refreshCaptchaOnly}
                 onRefreshConfig={refreshConfigAndCatalog}
-                onSwitchToRead={() => setActiveSection('read')}
+                onSwitchToRead={() => navigatePublicSection('read')}
               />
             </div>
           )}
@@ -444,7 +528,7 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
                 captchaError={captchaError}
                 onRefreshCaptchaOnly={refreshCaptchaOnly}
                 onRefreshConfig={refreshConfigAndCatalog}
-                onSwitchToRead={() => setActiveSection('read')}
+                onSwitchToRead={() => navigatePublicSection('read')}
               />
             </div>
           )}

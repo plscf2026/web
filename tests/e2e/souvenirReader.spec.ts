@@ -442,4 +442,111 @@ test.describe('PLSC Reunion 65 — Immersive Flipbook Reader QA Suite', () => {
     expect(lock).toBeNull();
     await expect(page.locator('header').first()).toBeVisible();
   });
+
+  test('5. Dedicated Shareable URL /souvenir/write-your-memories works across direct open, refresh, Copy Link, Back/Forward, mobile/desktop, and submission', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => undefined);
+    await mockSouvenirBackend(page, { itemCount: 10 });
+
+    let capturedSubmitPayload: Record<string, any> | null = null;
+    await page.route('**/rest/v1/rpc/rpc_souvenir_submit_contribution', async (route) => {
+      capturedSubmitPayload = route.request().postDataJSON() || {};
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'sub-e2e-write-1',
+          trackingId: 'SUV-2027-WRITE1',
+          editToken: 'SUV-EDIT-1111-2222-3333',
+          recoveredDuplicate: false,
+          createdAt: '2026-12-20T07:00:00Z',
+        }),
+      });
+    });
+
+    // 1. Direct URL access (with social referrer query param like Facebook/Messenger/WhatsApp)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/souvenir/write-your-memories?fbclid=IwAR_e2e_share', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-testid="souvenir-copy-write-link"]')).toBeVisible({ timeout: 15000 });
+    await expect(page).toHaveURL(/\/souvenir\/write-your-memories$/);
+
+    // Zero horizontal overflow on mobile
+    const mobileOverflow = await page.evaluate(() => ({
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+    }));
+    expect(mobileOverflow.scrollW).toBeLessThanOrEqual(mobileOverflow.innerW + 1);
+
+    // 2. Test IndexedDB Draft Auto-Save & Recovery + Refresh browser on /souvenir/write-your-memories
+    await page.locator('form input[type="text"]').nth(2).fill('Draft Preservation Title');
+    await page.waitForTimeout(1800); // wait for 1500ms debounced IndexedDB save
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-testid="souvenir-copy-write-link"]')).toBeVisible({ timeout: 15000 });
+    await expect(page).toHaveURL(/\/souvenir\/write-your-memories$/);
+    const continueDraftBtn = page.getByRole('button', { name: /পূর্বের খসড়া চালিয়ে যান|Continue Previous Draft/ });
+    if (await continueDraftBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
+      await continueDraftBtn.click();
+      await expect(page.locator('form input[type="text"]').nth(2)).toHaveValue('Draft Preservation Title');
+    }
+
+    // 3. Copy Link button works cleanly
+    await page.locator('[data-testid="souvenir-copy-write-link"]').click();
+    await expect(page.locator('[data-testid="souvenir-copy-write-link"]')).toContainText(/লিংক কপি হয়েছে|Link Copied/);
+
+    // 4. Desktop responsiveness + submit flow
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const desktopOverflow = await page.evaluate(() => ({
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+    }));
+    expect(desktopOverflow.scrollW).toBeLessThanOrEqual(desktopOverflow.innerW + 1);
+
+    await page.locator('form input[type="text"]').first().fill('E2E Alumni Contributor');
+    await page.locator('form input[type="tel"]').first().fill('01712345678');
+    await page.locator('form input[type="text"]').nth(2).fill('Dedicated Share URL Memory');
+    const editor = page.locator('[contenteditable="true"]').first();
+    await editor.click();
+    await page.keyboard.type('This is a verified E2E memory written directly from the shareable URL.');
+    await page.locator('form input[inputmode="numeric"]').first().fill('5');
+    await page.locator('form input[type="checkbox"]').first().check();
+    await page.locator('form button[type="submit"]:visible').first().click();
+
+    await expect(page.locator('.souvenir-thankyou-card')).toBeVisible({ timeout: 15000 });
+    expect(capturedSubmitPayload).not.toBeNull();
+
+    // 5. Navigating from Souvenir landing page via Cover CTA & Top Nav CTA updates URL & supports Back/Forward
+    await page.goto('/souvenir', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-open="writer"]')).toBeVisible({ timeout: 15000 });
+    await page.locator('[data-open="writer"]').click();
+    await expect(page).toHaveURL(/\/souvenir\/write-your-memories$/);
+    await expect(page.locator('[data-testid="souvenir-copy-write-link"]')).toBeVisible();
+
+    // Back returns to Souvenir Cover
+    await page.goBack();
+    await expect(page).toHaveURL(/\/souvenir$/);
+    await expect(page.locator('[data-open="reader"].cover-primary')).toBeVisible();
+
+    // Forward returns to Write Your Memories form
+    await page.goForward();
+    await expect(page).toHaveURL(/\/souvenir\/write-your-memories$/);
+    await expect(page.locator('[data-testid="souvenir-copy-write-link"]')).toBeVisible();
+
+    // Top Nav "Submit Souvenir / Write Your Memories" CTA also navigates cleanly
+    await page.locator('[data-nav-read-souvenir="true"]').click();
+    await expect(page).toHaveURL(/\/souvenir$/);
+    await expect(page.locator('[data-sb-id="interior"]')).toBeVisible({ timeout: 15000 });
+    await page.locator('[data-sb-id="immersive-close-x"]').click();
+    await page.locator('[data-nav-write-memories="true"]').click();
+    await expect(page).toHaveURL(/\/souvenir\/write-your-memories$/);
+
+    // 6. Existing Article Deep Link & Staff Login sub-route still work cleanly
+    await page.goto('/souvenir?read=SUV-2027-S1', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-sb-id="entry-dialog"]')).toBeVisible({ timeout: 15000 });
+
+    await page.goto('/souvenir/staff-login', { waitUntil: 'domcontentloaded' });
+    await expect(page).toHaveURL(/\/souvenir\/staff-login$/);
+    await expect(page.locator('input[type="password"]')).toBeVisible({ timeout: 15000 });
+  });
 });

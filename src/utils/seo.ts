@@ -91,6 +91,15 @@ const PUBLIC_ROUTE_METADATA: Record<string, RouteSeoMetadata> = {
     indexable: true,
     breadcrumbLabel: 'Souvenir Book',
   },
+  'souvenir-write': {
+    view: 'souvenir-write',
+    title: 'Write Your Memories | The Grand Souvenir Book – PLSC Reunion',
+    description:
+      'Share your nostalgic campus stories, poems, photographs, and voice memories for the Police Lines School & College, Faridpur 65 Years Grand Souvenir Book.',
+    canonicalPath: '/souvenir/write-your-memories',
+    indexable: true,
+    breadcrumbLabel: 'Write Your Memories',
+  },
   about: {
     view: 'about',
     title: 'About & Contact | Police Lines School & College Faridpur Reunion',
@@ -147,6 +156,12 @@ const PRIVATE_ROUTE_METADATA: Record<string, RouteSeoMetadata> = {
     view: 'scanner',
     title: 'Verification Station | Police Lines 65 Years Reunion',
     description: 'Restricted gate and distribution verification station.',
+    indexable: false,
+  },
+  'souvenir-staff': {
+    view: 'souvenir-staff',
+    title: 'Souvenir Editorial Portal | Police Lines 65 Years Reunion',
+    description: 'Restricted souvenir editorial workspace.',
     indexable: false,
   },
   '404': {

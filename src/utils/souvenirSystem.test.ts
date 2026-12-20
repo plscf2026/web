@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { PORTAL_ROLE_CONFIGS } from '../types';
-import { resolveRouteFromLocation } from './navigation';
+import { getUrlForView, resolveRouteFromLocation, SOUVENIR_WRITE_MEMORIES_PATH } from './navigation';
+import { getSeoMetadataForView } from './seo';
 import {
   extractPlainTextFromHtml,
   formatBytes,
@@ -228,6 +229,17 @@ test('9. Souvenir Staff Child Routes (/souvenir/staff-login & /souvenir/staff) r
 
     mockLocation('/souvenir/staff');
     assert.deepEqual(resolveRouteFromLocation(), { view: 'souvenir', tab: 'staff' });
+
+    mockLocation('/souvenir/write-your-memories');
+    assert.deepEqual(resolveRouteFromLocation(), { view: 'souvenir', tab: 'write-your-memories' });
+
+    mockLocation('/souvenir/write-your-memories/', '?fbclid=test123');
+    assert.deepEqual(resolveRouteFromLocation(), { view: 'souvenir', tab: 'write-your-memories' });
+
+    assert.equal(SOUVENIR_WRITE_MEMORIES_PATH, '/souvenir/write-your-memories');
+    assert.equal(getUrlForView('souvenir', { tab: 'write-your-memories' }), '/souvenir/write-your-memories');
+    assert.equal(getUrlForView('souvenir', { tab: 'staff-login' }), '/souvenir/staff-login');
+    assert.equal(getUrlForView('souvenir', { tab: 'staff' }), '/souvenir/staff');
   } finally {
     (globalThis as any).window = prevWin;
   }
@@ -773,4 +785,39 @@ test('22. Souvenir English/Bangla language toggles synchronize App, SouvenirPage
     (globalThis as any).AbortController = prevAbortController;
     (globalThis as any).HTMLElement = prevHTMLElement;
   }
+});
+
+test('23. Dedicated Shareable URL /souvenir/write-your-memories wires routing, SEO, Copy Link button, and SPA fallbacks', () => {
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
+  const submitSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirSubmitAndTrack.tsx'), 'utf8');
+  const initSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  const vercelJson = fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8');
+  const netlifyToml = fs.readFileSync(path.join(ROOT, 'netlify.toml'), 'utf8');
+  const redirects = fs.readFileSync(path.join(ROOT, 'public/_redirects'), 'utf8');
+
+  // Direct route detection & history sync
+  assert.ok(pageSrc.includes('detectSouvenirLocationState'));
+  assert.ok(pageSrc.includes("endsWith('/souvenir/write-your-memories')"));
+  assert.ok(pageSrc.includes('navigatePublicSection'));
+  assert.ok(pageSrc.includes("onRequestSubmitMode: () => navigatePublicSection('submit')"));
+  assert.ok(appSrc.includes("nextParams.read = readParam"));
+
+  // Copy Link button inside SouvenirSubmitAndTrack
+  assert.ok(submitSrc.includes('souvenir-copy-write-link'));
+  assert.ok(submitSrc.includes('/souvenir/write-your-memories'));
+  assert.ok(submitSrc.includes('handleCopyWriteMemoriesLink'));
+
+  // Writer transition cleans immersive overlay before switching route
+  assert.ok(initSrc.includes('callbacks.onRequestSubmitMode()'));
+
+  // SEO metadata for write-your-memories
+  const seoMeta = getSeoMetadataForView('souvenir-write');
+  assert.equal(seoMeta.indexable, true);
+  assert.equal(seoMeta.canonicalPath, '/souvenir/write-your-memories');
+
+  // SPA fallback configs exist cleanly for Vercel, Netlify & _redirects
+  assert.ok(vercelJson.includes('"destination": "/index.html"'));
+  assert.ok(netlifyToml.includes('to = "/index.html"'));
+  assert.ok(redirects.includes('/*              /index.html          200'));
 });
