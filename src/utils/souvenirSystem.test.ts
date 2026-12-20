@@ -317,6 +317,7 @@ test('13. Math spam challenge removed from open submission form while keeping co
   assert.equal(pageSrc.includes('2 + 3 = ?'), false, 'SouvenirPage must never fall back to fake 2 + 3 = ?');
   assert.equal(serviceSrc.includes('2 + 3 = ?'), false, 'SouvenirService must never return fake 2 + 3 = ?');
   assert.equal(submitSrc.includes('স্প্যাম সুরক্ষা যাচাই'), false, 'Math spam challenge UI must be removed');
+  assert.equal(submitSrc.includes('type="email"'), false, 'Email Address input must be removed from Souvenir page');
   assert.ok(submitSrc.includes('আমি সম্মতি দিচ্ছি'), 'Publication consent checkbox must remain intact');
   assert.ok(typesSrc.includes('require_captcha_challenge: false'), 'Default feature flags must disable math challenge');
   assert.ok(disableCapMig.includes("'require_captcha_challenge', false"), 'Migration must disable require_captcha_challenge');

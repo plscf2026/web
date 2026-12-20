@@ -1973,18 +1973,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               />
             </label>
 
-            <label className="block space-y-1 text-xs font-bold text-[#352116]">
-              <span>{isBn ? 'ইমেইল ঠিকানা (ঐচ্ছিক)' : 'Email Address (Optional)'}</span>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                className="w-full px-3 py-2.5 rounded-xl border border-[#b89b77] bg-white text-sm font-medium"
-              />
-            </label>
-
-            <label className="block space-y-1 text-xs font-bold text-[#352116]">
+            <label className="block space-y-1 text-xs font-bold text-[#352116] sm:col-span-2 lg:col-span-2">
               <span>{isBn ? 'বিভাগ (Category) *' : 'Category *'}</span>
               <select
                 value={categoryId}
@@ -2599,16 +2588,7 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
                 />
               </label>
-              <label className="text-xs font-bold space-y-1">
-                <span>{isBn ? 'ইমেইল' : 'Email'}</span>
-                <input
-                  type="email"
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                />
-              </label>
-              <label className="text-xs font-bold space-y-1">
+              <label className="text-xs font-bold space-y-1 sm:col-span-2">
                 <span>{isBn ? 'বিভাগ' : 'Category'}</span>
                 <select
                   value={editCat}
