@@ -549,4 +549,137 @@ test.describe('PLSC Reunion 65 — Immersive Flipbook Reader QA Suite', () => {
     await expect(page).toHaveURL(/\/souvenir\/staff-login$/);
     await expect(page.locator('input[type="password"]')).toBeVisible({ timeout: 15000 });
   });
+
+  test('6. Audio Memory & Photos Bengali instructions render cleanly across viewports and upload/record controls work', async ({
+    page,
+  }) => {
+    await mockSouvenirBackend(page, { itemCount: 4 });
+    await page.addInitScript(() => {
+      // Mock MediaDevices & MediaRecorder so Record Voice can be exercised cleanly in headless browser
+      class FakeMediaRecorder {
+        state = 'inactive';
+        mimeType = 'audio/webm';
+        ondataavailable: ((e: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        static isTypeSupported() {
+          return true;
+        }
+        start() {
+          this.state = 'recording';
+        }
+        stop() {
+          this.state = 'inactive';
+          this.ondataavailable?.({
+            data: new Blob(
+              [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81])],
+              { type: 'audio/webm' }
+            ),
+          });
+          this.onstop?.();
+        }
+      }
+      (window as any).MediaRecorder = FakeMediaRecorder;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ stop: () => undefined }],
+          }),
+        },
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/souvenir/write-your-memories', { waitUntil: 'domcontentloaded' });
+
+    const photosCard = page.locator('[data-testid="souvenir-photos-card"]');
+    const audioCard = page.locator('[data-testid="souvenir-audio-card"]');
+    await expect(photosCard).toBeVisible({ timeout: 15000 });
+    await expect(audioCard).toBeVisible({ timeout: 15000 });
+
+    // Verify Bengali copy renders accurately
+    await expect(photosCard).toContainText('ছবিতে ফিরে দেখা প্রিয় স্মৃতি');
+    await expect(photosCard).toContainText('লেখক হিসেবে আপনার নিজের একটি ছবি যুক্ত করুন।');
+    await expect(photosCard).toContainText('আপনার লেখা বা স্মৃতির সঙ্গে সম্পর্কিত সর্বোচ্চ ৫টি ছবি যুক্ত করতে পারেন।');
+    await expect(photosCard).toContainText('একটি ছবিই ফিরিয়ে আনতে পারে হাজারো স্মৃতি।');
+
+    await expect(audioCard).toContainText('আপনার কণ্ঠে, আপনার স্মৃতি');
+    await expect(audioCard).toContainText('এখানে চাপ দিয়ে সরাসরি আপনার কণ্ঠে স্মৃতি রেকর্ড করুন।');
+    await expect(audioCard).toContainText('আপনার মোবাইল বা কম্পিউটারে আগে থেকে রেকর্ড করা অডিও ফাইল এখানে যুক্ত করুন।');
+    await expect(audioCard).toContainText('আপনার কণ্ঠে বেঁচে থাকুক প্রিয় বিদ্যালয়ের স্মৃতি।');
+
+    // Desktop side-by-side balanced cards, Tablet & Mobile stacked vertically cleanly
+    const desktopBoxes = {
+      photos: await photosCard.boundingBox(),
+      audio: await audioCard.boundingBox(),
+    };
+    expect(desktopBoxes.photos!.y).toBe(desktopBoxes.audio!.y);
+    expect(Math.abs(desktopBoxes.photos!.height - desktopBoxes.audio!.height)).toBeLessThanOrEqual(4);
+
+    for (const vp of [
+      { width: 768, height: 1024 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+      }));
+      expect(overflow.scrollW).toBeLessThanOrEqual(overflow.innerW + 1);
+      const pBox = await photosCard.boundingBox();
+      const aBox = await audioCard.boundingBox();
+      expect(aBox!.y).toBeGreaterThan(pBox!.y + pBox!.height - 2);
+    }
+
+    // Exercise Author Photo + Supporting Photo uploads (real 1x1 PNG)
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    await photosCard.locator('input[type="file"]').nth(0).setInputFiles({
+      name: 'author.png',
+      mimeType: 'image/png',
+      buffer: tinyPng,
+    });
+    await expect(photosCard).toContainText('WebP', { timeout: 10000 });
+
+    await photosCard.locator('input[type="file"]').nth(1).setInputFiles({
+      name: 'campus-memory.png',
+      mimeType: 'image/png',
+      buffer: tinyPng,
+    });
+    await expect(photosCard).toContainText('(1/5)', { timeout: 10000 });
+
+    // Exercise Audio File upload (valid minimal PCM WAV file)
+    const sampleRate = 8000;
+    const numSamples = 800; // 0.1s silence
+    const wavBuf = Buffer.alloc(44 + numSamples * 2);
+    wavBuf.write('RIFF', 0);
+    wavBuf.writeUInt32LE(36 + numSamples * 2, 4);
+    wavBuf.write('WAVEfmt ', 8);
+    wavBuf.writeUInt32LE(16, 16); // PCM chunk size
+    wavBuf.writeUInt16LE(1, 20);  // PCM format
+    wavBuf.writeUInt16LE(1, 22);  // Mono
+    wavBuf.writeUInt32LE(sampleRate, 24);
+    wavBuf.writeUInt32LE(sampleRate * 2, 28);
+    wavBuf.writeUInt16LE(2, 32);
+    wavBuf.writeUInt16LE(16, 34);
+    wavBuf.write('data', 36);
+    wavBuf.writeUInt32LE(numSamples * 2, 40);
+
+    await audioCard.locator('input[type="file"]').setInputFiles({
+      name: 'memory-voice.wav',
+      mimeType: 'audio/wav',
+      buffer: wavBuf,
+    });
+    await expect(audioCard).toContainText('memory-voice.wav', { timeout: 10000 });
+    await audioCard.locator('button').last().click(); // clear before testing record
+
+    // Exercise Record Voice -> Stop Recording button
+    await audioCard.getByRole('button', { name: /ভয়েস রেকর্ড করুন|Record Voice/ }).click();
+    const stopBtn = audioCard.getByRole('button', { name: /রেকর্ডিং থামান|Stop Recording/ });
+    await expect(stopBtn).toBeVisible({ timeout: 5000 });
+    await stopBtn.click();
+    await expect(audioCard.locator('audio')).toBeVisible({ timeout: 10000 });
+  });
 });

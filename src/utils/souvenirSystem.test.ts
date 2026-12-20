@@ -821,3 +821,33 @@ test('23. Dedicated Shareable URL /souvenir/write-your-memories wires routing, S
   assert.ok(netlifyToml.includes('to = "/index.html"'));
   assert.ok(redirects.includes('/*              /index.html          200'));
 });
+
+test('24. Open Contribution Audio Memory & Photos sections include full Bengali instructions, labels, and closing lines', () => {
+  const submitSrc = fs.readFileSync(
+    path.join(ROOT, 'src/components/souvenir/SouvenirSubmitAndTrack.tsx'),
+    'utf8'
+  );
+
+  // Audio Memory Bengali copy
+  for (const snippet of [
+    'আপনার কণ্ঠে, আপনার স্মৃতি',
+    'প্রিয় বিদ্যালয়ের ৬৫ বছর পূর্তি উপলক্ষে আপনার স্কুলজীবনের স্মৃতি, প্রিয় শিক্ষক, বন্ধুদের সঙ্গে কাটানো মুহূর্ত, মজার ঘটনা কিংবা বিদ্যালয়কে ঘিরে আপনার অনুভূতি ও শুভেচ্ছা নিজের কণ্ঠে রেকর্ড করে শেয়ার করুন।',
+    'আপনার কণ্ঠে বলা এই স্মৃতিগুলো ডিজিটাল স্মরণিকায় সংরক্ষণের মাধ্যমে আগামী প্রজন্মের কাছে পৌঁছে দেওয়াই আমাদের উদ্দেশ্য।',
+    'এখানে চাপ দিয়ে সরাসরি আপনার কণ্ঠে স্মৃতি রেকর্ড করুন।',
+    'আপনার মোবাইল বা কম্পিউটারে আগে থেকে রেকর্ড করা অডিও ফাইল এখানে যুক্ত করুন।',
+    'আপনার কণ্ঠে বেঁচে থাকুক প্রিয় বিদ্যালয়ের স্মৃতি।',
+  ]) {
+    assert.ok(submitSrc.includes(snippet), `Missing Audio Bengali guidance: ${snippet}`);
+  }
+
+  // Photos Bengali copy
+  for (const snippet of [
+    'ছবিতে ফিরে দেখা প্রিয় স্মৃতি',
+    'প্রিয় বিদ্যালয়ের সঙ্গে জড়িয়ে থাকা আপনার স্মরণীয় মুহূর্তগুলো ছবির মাধ্যমে আমাদের সঙ্গে শেয়ার করুন। স্কুলজীবনের পুরোনো ছবি, সহপাঠীদের সঙ্গে কাটানো মুহূর্ত, শিক্ষকদের সঙ্গে তোলা ছবি, সাংস্কৃতিক অনুষ্ঠান, শিক্ষাসফর কিংবা বিদ্যালয়ের ঐতিহাসিক কোনো মুহূর্তের ছবি যুক্ত করতে পারেন।',
+    'লেখক হিসেবে আপনার নিজের একটি ছবি যুক্ত করুন।',
+    'আপনার লেখা বা স্মৃতির সঙ্গে সম্পর্কিত সর্বোচ্চ ৫টি ছবি যুক্ত করতে পারেন।',
+    'একটি ছবিই ফিরিয়ে আনতে পারে হাজারো স্মৃতি।',
+  ]) {
+    assert.ok(submitSrc.includes(snippet), `Missing Photos Bengali guidance: ${snippet}`);
+  }
+});
