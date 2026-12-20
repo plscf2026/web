@@ -711,43 +711,41 @@ export const HomePage: React.FC<HomePageProps> = ({
           />
 
           {/* Mobile/Small Tablet Top Campus Strip */}
-          <div className="relative h-40 sm:h-48 w-full md:hidden overflow-hidden">
+          <div
+            className="relative h-44 sm:h-52 w-full md:hidden overflow-hidden pointer-events-none select-none"
+            style={{
+              WebkitMaskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 55%, rgba(0,0,0,0.28) 84%, transparent 100%)',
+              maskImage: 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 55%, rgba(0,0,0,0.28) 84%, transparent 100%)',
+            }}
+          >
             <img
               src="/assets/homepage/souvenir_campus.jpg"
               alt={language === 'bn' ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ ক্যাম্পাস' : 'Police Lines School & College Campus'}
-              className="w-full h-full object-cover object-[65%_42%]"
+              className="w-full h-full object-cover object-[64%_54%]"
               loading="lazy"
               decoding="async"
-            />
-            <div
-              className="absolute inset-0 pointer-events-none"
-              style={{
-                background: 'linear-gradient(to top, #053b8b 4%, rgba(5,59,139,0.55) 45%, rgba(2,31,78,0.15) 100%)',
-              }}
             />
           </div>
 
-          {/* Desktop/Tablet Right Campus Photography with Seamless Blend */}
-          <div className="hidden md:block absolute inset-y-0 right-0 w-[48%] lg:w-[43%] xl:w-[41%] pointer-events-none select-none overflow-hidden">
+          {/* Desktop/Tablet Right Campus Photography with Seamless Alpha-Mask Blend */}
+          <div
+            className="hidden md:block absolute inset-y-0 right-0 w-[52%] lg:w-[47%] xl:w-[45%] pointer-events-none select-none overflow-hidden"
+            style={{
+              WebkitMaskImage: 'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.28) 18%, rgba(0,0,0,0.82) 38%, rgba(0,0,0,1) 56%, rgba(0,0,0,1) 100%)',
+              maskImage: 'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.28) 18%, rgba(0,0,0,0.82) 38%, rgba(0,0,0,1) 56%, rgba(0,0,0,1) 100%)',
+            }}
+          >
             <img
               src="/assets/homepage/souvenir_campus.jpg"
               alt={language === 'bn' ? 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ ক্যাম্পাস' : 'Police Lines School & College Campus'}
-              className="w-full h-full object-cover object-[72%_44%]"
+              className="w-full h-full object-cover object-[64%_55%]"
               loading="lazy"
               decoding="async"
             />
-            {/* Multi-stop gradient mask blending smoothly into royal blue gradient */}
             <div
               className="absolute inset-0"
               style={{
-                background:
-                  'linear-gradient(90deg, #064193 0%, rgba(6,65,147,0.92) 14%, rgba(7,70,156,0.55) 34%, rgba(7,70,156,0.14) 60%, rgba(4,38,94,0.06) 100%)',
-              }}
-            />
-            <div
-              className="absolute inset-0"
-              style={{
-                background: 'linear-gradient(180deg, rgba(2,31,78,0.18) 0%, transparent 25%, transparent 78%, rgba(2,31,78,0.28) 100%)',
+                background: 'linear-gradient(180deg, rgba(2,31,78,0.14) 0%, transparent 24%, transparent 78%, rgba(2,31,78,0.24) 100%)',
               }}
             />
           </div>
@@ -895,7 +893,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('souvenir', false, { tab: 'write-your-memories' })}
-                  className="px-6 py-2.5 sm:px-7 sm:py-3 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] hover:from-[#38bdf8] hover:to-[#0ea5e9] text-white font-extrabold text-xs sm:text-sm shadow-[0_0_24px_rgba(14,165,233,0.55)] ring-1 ring-sky-300/60 transition-all transform hover:scale-[1.03] active:scale-100 cursor-pointer inline-flex items-center gap-2 shrink-0"
+                  className="px-6 py-2.5 sm:px-7 sm:py-3 rounded-full bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] hover:from-[#38bdf8] hover:to-[#0ea5e9] text-white font-extrabold text-xs sm:text-sm shadow-[0_0_24px_rgba(14,165,233,0.55)] ring-1 ring-sky-300/60 transition-all transform hover:scale-[1.03] active:scale-100 cursor-pointer inline-flex items-center gap-2 shrink-0 whitespace-nowrap"
                 >
                   <PenLine className="w-4 h-4 text-white" />
                   <span>{language === 'bn' ? 'লেখা জমা দিন' : 'Submit Writing'}</span>
@@ -905,7 +903,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('souvenir')}
-                  className="px-6 py-2.5 sm:px-7 sm:py-3 rounded-full bg-[#03265a]/75 hover:bg-[#05357b]/90 backdrop-blur-xs text-white border-[1.5px] border-white/85 hover:border-white font-bold text-xs sm:text-sm shadow-md transition-all transform hover:scale-[1.03] active:scale-100 cursor-pointer inline-flex items-center gap-2 shrink-0"
+                  className="px-6 py-2.5 sm:px-7 sm:py-3 rounded-full bg-[#03265a]/75 hover:bg-[#05357b]/90 backdrop-blur-xs text-white border-[1.5px] border-white/85 hover:border-white font-bold text-xs sm:text-sm shadow-md transition-all transform hover:scale-[1.03] active:scale-100 cursor-pointer inline-flex items-center gap-2 shrink-0 whitespace-nowrap"
                 >
                   <BookOpen className="w-4 h-4 text-white" />
                   <span>{language === 'bn' ? 'বই খুলুন' : 'Open Book'}</span>

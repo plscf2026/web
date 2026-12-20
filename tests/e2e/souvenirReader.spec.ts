@@ -737,8 +737,9 @@ test.describe('PLSC Reunion 65 — Immersive Flipbook Reader QA Suite', () => {
     await expect(page).toHaveURL(/\/souvenir\/write-your-memories$/);
     await expect(page.locator('[data-testid="souvenir-copy-write-link"]')).toBeVisible({ timeout: 15000 });
 
-    // Secondary CTA routes directly to /souvenir landing / book view
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    // Secondary CTA routes directly to /souvenir landing / book view after returning Home
+    await page.getByRole('button', { name: 'হোম', exact: true }).click();
+    await expect(desktopBanner).toBeVisible({ timeout: 15000 });
     await desktopBanner.scrollIntoViewIfNeeded();
     await desktopBanner.getByRole('button', { name: /বই খুলুন/ }).click();
     await expect(page).toHaveURL(/\/souvenir$/);
