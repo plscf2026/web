@@ -304,6 +304,7 @@ test('13. Math spam challenge, email input, and consent box removed from open su
   const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
   const serviceSrc = fs.readFileSync(path.join(ROOT, 'src/services/souvenirService.ts'), 'utf8');
   const submitSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirSubmitAndTrack.tsx'), 'utf8');
+  const editorSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirRichEditor.tsx'), 'utf8');
   const typesSrc = fs.readFileSync(path.join(ROOT, 'src/types/souvenir.ts'), 'utf8');
   const migSrc = fs.readFileSync(
     path.join(ROOT, 'supabase/migrations/20270509030000_souvenir_access_control_autofill_idempotency.sql'),
@@ -320,6 +321,8 @@ test('13. Math spam challenge, email input, and consent box removed from open su
   assert.equal(submitSrc.includes('type="email"'), false, 'Email Address input must be removed from Souvenir page');
   assert.equal(submitSrc.includes('আমি সম্মতি দিচ্ছি'), false, 'Publication consent checkbox UI must be removed');
   assert.equal(submitSrc.includes('type="checkbox"'), false, 'Form must not render publication consent checkbox');
+  assert.equal(editorSrc.includes('লেখার মাঝে ছবি যোগ করুন'), false, 'Rich editor toolbar must not offer inline image insert button');
+  assert.equal(submitSrc.includes('ছবি যুক্ত করতে পারবেন'), false, 'Rich editor placeholder must not mention removed inline image button');
   assert.ok(submitSrc.includes('publicationConsent: true'), 'Submission payload must preserve backend publicationConsent requirement');
   assert.ok(typesSrc.includes('require_captcha_challenge: false'), 'Default feature flags must disable math challenge');
   assert.ok(disableCapMig.includes("'require_captcha_challenge', false"), 'Migration must disable require_captcha_challenge');

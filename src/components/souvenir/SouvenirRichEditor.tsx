@@ -7,7 +7,6 @@ import {
   Eye,
   Heading2,
   Heading3,
-  ImagePlus,
   Italic,
   List,
   ListOrdered,
@@ -19,9 +18,8 @@ import {
 import {
   extractPlainTextFromHtml,
   sanitizeSouvenirHtml,
-  validateAndCompressImage,
 } from '../../utils/souvenirMedia';
-import { DEFAULT_SOUVENIR_MEDIA_POLICY, SouvenirMediaPolicy } from '../../types/souvenir';
+import type { SouvenirMediaPolicy } from '../../types/souvenir';
 
 interface SouvenirRichEditorProps {
   value: string;
@@ -30,7 +28,6 @@ interface SouvenirRichEditorProps {
   placeholder?: string;
   minHeight?: number;
   mediaPolicy?: SouvenirMediaPolicy;
-  onInlineImageInsert?: (file: File) => Promise<string | null>;
 }
 
 export const SouvenirRichEditor: React.FC<SouvenirRichEditorProps> = ({
@@ -39,18 +36,13 @@ export const SouvenirRichEditor: React.FC<SouvenirRichEditorProps> = ({
   language,
   placeholder,
   minHeight = 220,
-  mediaPolicy = DEFAULT_SOUVENIR_MEDIA_POLICY,
-  onInlineImageInsert,
 }) => {
   const isBn = language === 'bn';
   const editorRef = useRef<HTMLDivElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const lastCommittedRef = useRef<string>(value || '');
-  const [busyImage, setBusyImage] = useState(false);
-  const [imageError, setImageError] = useState<string | null>(null);
 
   useEffect(() => {
     const el = editorRef.current;
@@ -105,35 +97,6 @@ export const SouvenirRichEditor: React.FC<SouvenirRichEditorProps> = ({
     lastCommittedRef.current = next;
     if (editorRef.current) editorRef.current.innerHTML = next;
     onChange(next, extractPlainTextFromHtml(next));
-  };
-
-  const handleInlineImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setImageError(null);
-    setBusyImage(true);
-    try {
-      let srcUrl: string | null = null;
-      if (onInlineImageInsert) {
-        srcUrl = await onInlineImageInsert(file);
-      } else {
-        const compressed = await validateAndCompressImage(file, mediaPolicy);
-        srcUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('Could not read compressed image'));
-          reader.readAsDataURL(compressed.primaryBlob);
-        });
-      }
-      if (srcUrl) {
-        applyCommand('insertImage', srcUrl);
-      }
-    } catch (err: any) {
-      setImageError(err?.message || (isBn ? 'ছবি যোগ করা যায়নি।' : 'Could not insert image.'));
-    } finally {
-      setBusyImage(false);
-    }
   };
 
   const wordCount = extractPlainTextFromHtml(value).split(/\s+/).filter(Boolean).length;
@@ -245,26 +208,6 @@ export const SouvenirRichEditor: React.FC<SouvenirRichEditorProps> = ({
 
           <button
             type="button"
-            onClick={() => imageInputRef.current?.click()}
-            disabled={busyImage}
-            title={isBn ? 'লেখার মাঝে ছবি যোগ করুন' : 'Insert image inside text'}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-amber-200/60 text-xs font-semibold text-amber-950 disabled:opacity-50"
-          >
-            <ImagePlus className="w-3.5 h-3.5" />
-            <span>{busyImage ? (isBn ? 'প্রস্তুত হচ্ছে...' : 'Processing...') : isBn ? 'ছবি' : 'Image'}</span>
-          </button>
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={handleInlineImageFile}
-            className="hidden"
-          />
-
-          <span className="w-px h-5 bg-amber-900/20 mx-0.5" />
-
-          <button
-            type="button"
             onClick={handleUndo}
             disabled={undoStack.length === 0}
             title={isBn ? 'পূর্বাবস্থায় ফিরুন (Undo)' : 'Undo'}
@@ -296,12 +239,6 @@ export const SouvenirRichEditor: React.FC<SouvenirRichEditorProps> = ({
           {previewMode ? (isBn ? 'সম্পাদনায় ফিরুন' : 'Back to Edit') : isBn ? 'প্রিভিউ দেখুন' : 'Preview'}
         </button>
       </div>
-
-      {imageError && (
-        <div className="px-3 py-1.5 bg-red-50 text-red-700 text-xs font-medium border-b border-red-200">
-          {imageError}
-        </div>
-      )}
 
       {previewMode ? (
         <div

@@ -512,6 +512,7 @@ test.describe('PLSC Reunion 65 — Immersive Flipbook Reader QA Suite', () => {
     await expect(page.locator('form input[type="email"]')).toHaveCount(0);
     await expect(page.locator('form input[inputmode="numeric"]')).toHaveCount(0);
     await expect(page.locator('form input[type="checkbox"]')).toHaveCount(0);
+    await expect(page.locator('[role="toolbar"] button:has-text("ছবি"), [role="toolbar"] button:has-text("Image")')).toHaveCount(0);
     await page.locator('form button[type="submit"]:visible').first().click();
 
     await expect(page.locator('.souvenir-thankyou-card')).toBeVisible({ timeout: 15000 });

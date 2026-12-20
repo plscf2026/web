@@ -2007,8 +2007,8 @@ export const SouvenirSubmitAndTrack: React.FC<SouvenirSubmitAndTrackProps> = ({
               mediaPolicy={mediaPolicy}
               placeholder={
                 isBn
-                  ? 'এখানে বাংলা বা ইংরেজিতে আপনার লেখা শুরু করুন। উপরের বাটন দিয়ে গাঢ়, বাঁকা, শিরোনাম বা ছবি যুক্ত করতে পারবেন...'
-                  : 'Write your story or poem here using bold, headings, alignment, or inline images...'
+                  ? 'এখানে বাংলা বা ইংরেজিতে আপনার লেখা শুরু করুন। উপরের বাটন দিয়ে গাঢ়, বাঁকা, শিরোনাম বা তালিকা যুক্ত করতে পারবেন...'
+                  : 'Write your story or poem here using bold, italics, headings, alignment, or lists...'
               }
             />
           </div>
