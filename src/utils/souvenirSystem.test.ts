@@ -607,6 +607,11 @@ test('22. Souvenir English/Bangla language toggles synchronize App, SouvenirPage
     'App.tsx must pass onLanguageChange to SouvenirPage'
   );
   assert.ok(
+    appSrc.includes("if (resolveRouteFromLocation().view === 'souvenir') {\n        return 'bn';\n      }") &&
+      appSrc.includes("if (view === 'souvenir' && activeView !== 'souvenir') {\n      setLanguage('bn');\n    }"),
+    'App.tsx must default Souvenir view to Bangla on initial load and navigation'
+  );
+  assert.ok(
     pageSrc.includes('onLanguageChange?: (lang: Language) => void'),
     'SouvenirPage must accept onLanguageChange callback'
   );

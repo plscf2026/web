@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
@@ -60,9 +60,12 @@ const PageLoadingFallback = () => (
 );
 
 export default function App() {
-  // Language preference with localStorage persistence
+  // Language preference with localStorage persistence (Souvenir always defaults to Bangla)
   const [language, setLanguage] = useState<Language>(() => {
     try {
+      if (resolveRouteFromLocation().view === 'souvenir') {
+        return 'bn';
+      }
       const saved = localStorage.getItem('plscf_lang');
       return saved === 'en' ? 'en' : 'bn';
     } catch {
@@ -126,10 +129,21 @@ export default function App() {
     if (view === 'scanner') {
       setScannerModule(extraParams?.tab);
     }
+    if (view === 'souvenir' && activeView !== 'souvenir') {
+      setLanguage('bn');
+    }
     setActiveView(view);
     syncRouteHistory(view, replace, extraParams);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const prevActiveViewRef = useRef<string>(activeView);
+  useEffect(() => {
+    if (activeView === 'souvenir' && prevActiveViewRef.current !== 'souvenir') {
+      setLanguage('bn');
+    }
+    prevActiveViewRef.current = activeView;
+  }, [activeView]);
 
   // Synchronize non-visual <head> SEO metadata per route & active language
   useEffect(() => {

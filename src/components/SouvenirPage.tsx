@@ -42,9 +42,13 @@ interface SouvenirPageProps {
 }
 
 export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) {
-  const [localLanguage, setLocalLanguage] = useState<Language>(language);
+  const [localLanguage, setLocalLanguage] = useState<Language>('bn');
+  const prevLanguagePropRef = useRef<Language>(language);
   useEffect(() => {
-    setLocalLanguage(language);
+    if (prevLanguagePropRef.current !== language) {
+      prevLanguagePropRef.current = language;
+      setLocalLanguage(language);
+    }
   }, [language]);
 
   const activeLang: Language = onLanguageChange ? language : localLanguage;
@@ -513,7 +517,11 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
                     {isBn ? '৬৫ বছর' : '65 Years'}
                   </span>
                   <span className="anniversary-years-sub">
-                    — ({bookConfig?.reunionYear || '1962 — 2027'}) —
+                    — (
+                    {isBn
+                      ? (bookConfig?.reunionYear || '1962 — 2027').replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)])
+                      : bookConfig?.reunionYear || '1962 — 2027'}
+                    ) —
                   </span>
                 </div>
                 <span className="laurel-wing flipped" aria-hidden="true">🌿</span>
