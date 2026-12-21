@@ -27,7 +27,10 @@ import {
   computeContinuationSlices,
   generateSmartAutoLayoutPlan,
   HERITAGE_VISUAL_THEMES,
+  regenerateChapterLayout,
+  regenerateSinglePageLayout,
   SOUVENIR_TEMPLATES,
+  splitHtmlIntoBlocks,
 } from './souvenirEditorialEngine';
 import {
   clampZoomScale,
@@ -895,4 +898,210 @@ test('25. Souvenir Book keeps all content inside the flipbook (no duplicate arch
   assert.ok(initSrc.includes('document.fonts?.ready'), 'Book must reflow after web fonts finish loading');
   assert.equal(initSrc.includes('bodyText.slice(0, 260)'), false, 'Quote text must not be sliced');
   assert.equal(initSrc.includes('entry.memory.trim().slice(0, 420)'), false, 'Poetry text must not be sliced');
+});
+
+test('26. Editorial analysis detects portrait, landscape, square photos, captions, and preserves full BN/EN paragraphs across continuations', () => {
+  const mkSub = (over: Partial<any> = {}): any => ({
+    id: 's1',
+    trackingId: 'PLSCF-T1',
+    contributorName: 'Test Author',
+    contributorType: 'alumni',
+    sscBatch: 'SSC 2005',
+    title: 'Memory Title',
+    categoryId: 'memories',
+    contentHtml: '<p>First paragraph of the story.</p><p>Second paragraph continues nicely.</p>',
+    contentPlain: 'First paragraph of the story.\n\nSecond paragraph continues nicely.',
+    excerpt: '',
+    language: 'en',
+    publicationConsent: true,
+    moderationStatus: 'approved',
+    publicationStatus: 'published',
+    currentRevisionNumber: 1,
+    displayPosition: 1,
+    isFeatured: false,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+    attachments: [],
+    ...over,
+  });
+
+  const portraitProf = analyzeSubmissionForEditorial(
+    mkSub({
+      attachments: [
+        { id: 'a1', attachmentRole: 'supporting_image', width: 800, height: 1200, caption: 'Campus Gate' },
+      ],
+    })
+  );
+  assert.equal(portraitProf.hasPortrait, true);
+  assert.equal(portraitProf.hasLandscape, false);
+  assert.equal(portraitProf.hasSquare, false);
+  assert.equal(portraitProf.hasCaptions, true);
+  assert.equal(portraitProf.primaryOrientation, 'portrait');
+  assert.equal(portraitProf.recommendedImagePlacement, 'right');
+
+  const squareProf = analyzeSubmissionForEditorial(
+    mkSub({
+      attachments: [
+        { id: 'a2', attachmentRole: 'supporting_image', width: 1000, height: 1020 },
+      ],
+    })
+  );
+  assert.equal(squareProf.hasSquare, true);
+  assert.equal(squareProf.primaryOrientation, 'square');
+
+  const multiProf = analyzeSubmissionForEditorial(
+    mkSub({
+      attachments: [
+        { id: 'a1', attachmentRole: 'supporting_image', width: 1200, height: 800 },
+        { id: 'a2', attachmentRole: 'supporting_image', width: 800, height: 1200 },
+        { id: 'a3', attachmentRole: 'supporting_image', width: 900, height: 900 },
+      ],
+    })
+  );
+  assert.equal(multiProf.primaryOrientation, 'mixed');
+  assert.equal(multiProf.recommendedImagePlacement, 'essay_grid');
+  assert.equal(multiProf.recommendedTemplate, 'photo_collage');
+
+  // HTML block splitting preserves headings, paragraphs, blockquotes intact
+  const blocks = splitHtmlIntoBlocks('<h3>Heading</h3><p>One.</p><blockquote>Quote.</blockquote><p>Two.</p>');
+  assert.equal(blocks.length, 4);
+  assert.ok(blocks[0].startsWith('<h3>'));
+  assert.ok(blocks[2].startsWith('<blockquote>'));
+
+  // Long Bangla text continuation preserves 100% of characters with zero truncation
+  const longBn = Array.from({ length: 12 }, (_, i) => `অনুচ্ছেদ ${i + 1}: ফরিদপুর পুলিশ লাইনস স্কুল অ্যান্ড কলেজের মাঠে আমাদের সোনালী দিনগুলোর স্মৃতি চিরদিন অম্লান হয়ে থাকবে।`).join('\n\n');
+  const slices = computeContinuationSlices(longBn, 420);
+  assert.ok(slices.length >= 2, 'Long Bangla article must split across multiple pages');
+  const reconstructed = slices.map((s) => longBn.slice(s.start, s.end)).join('');
+  assert.equal(reconstructed, longBn, 'Zero characters may be lost across continuation slices');
+});
+
+test('27. Locked pages are strictly preserved during Smart Auto Layout and selective page/chapter regeneration', () => {
+  const chapters = [
+    { id: 'c-1', editionId: 'e1', slug: 'teachers', titleBn: 'শিক্ষক', titleEn: 'Teachers', subtitleBn: '', subtitleEn: '', introTextBn: '', introTextEn: '', coverImageUrl: '', visualTheme: 'archival_sepia' as const, displayOrder: 1, isVisible: true },
+    { id: 'c-2', editionId: 'e1', slug: 'alumni', titleBn: 'প্রাক্তন', titleEn: 'Alumni', subtitleBn: '', subtitleEn: '', introTextBn: '', introTextEn: '', coverImageUrl: '', visualTheme: 'heritage_ivory' as const, displayOrder: 2, isVisible: true },
+  ];
+  const mkSub = (id: string, type: 'current_teacher' | 'alumni', text: string, imgCount = 0): any => ({
+    id,
+    trackingId: id,
+    contributorName: `Author ${id}`,
+    contributorType: type,
+    sscBatch: '2000',
+    title: `Title ${id}`,
+    categoryId: type === 'current_teacher' ? 'teachers' : 'memories',
+    contentHtml: `<p>${text}</p>`,
+    contentPlain: text,
+    excerpt: '',
+    language: 'en',
+    publicationConsent: true,
+    moderationStatus: 'approved',
+    publicationStatus: 'published',
+    currentRevisionNumber: 1,
+    displayPosition: 1,
+    isFeatured: false,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+    attachments: Array.from({ length: imgCount }, (_, i) => ({
+      id: `${id}-img-${i}`,
+      attachmentRole: 'supporting_image',
+      width: 1200,
+      height: 800,
+      caption: `Photo ${i + 1}`,
+    })),
+  });
+
+  const subs = [
+    mkSub('t1', 'current_teacher', 'Teacher message one with warm words and memories.', 1),
+    mkSub('a1', 'alumni', 'Alumni short memory number one from the playground.', 0),
+    mkSub('a2', 'alumni', 'Alumni photo story with multiple historical pictures from 1998.', 3),
+  ];
+
+  const lockedPage: any = {
+    id: 'p-locked',
+    editionId: 'e1',
+    pageNumber: 1,
+    titleBn: 'হাতে সাজানো পাতা',
+    titleEn: 'Handcrafted Locked Page',
+    subtitleBn: '',
+    subtitleEn: '',
+    layoutTemplate: 'double_page_spread',
+    chapterId: 'c-1',
+    visualTheme: 'burnished_gold',
+    pageKind: 'editorial',
+    layoutMetadata: { isLocked: true, imagePlacement: 'left', spacing: 'airy' },
+    isVisible: true,
+    isPublished: false,
+    displayRank: 1000,
+  };
+  const unlockedChapterPage: any = {
+    ...lockedPage,
+    id: 'p-open',
+    pageNumber: 2,
+    titleEn: 'Unlocked Page',
+    chapterId: 'c-2',
+    layoutTemplate: 'classic_multi_story',
+    layoutMetadata: { isLocked: false },
+    displayRank: 2000,
+  };
+  const assigns: any[] = [
+    { pageId: 'p-locked', submissionId: 't1', positionRank: 1000, partIndex: 1, partTotal: 1, charOffsetStart: 0, charOffsetEnd: null, isFeaturedOnPage: true },
+    { pageId: 'p-open', submissionId: 'a1', positionRank: 1000, partIndex: 1, partTotal: 1, charOffsetStart: 0, charOffsetEnd: null, isFeaturedOnPage: false },
+    { pageId: 'p-open', submissionId: 'a2', positionRank: 2000, partIndex: 1, partTotal: 1, charOffsetStart: 0, charOffsetEnd: null, isFeaturedOnPage: false },
+  ];
+
+  const fullPlan = generateSmartAutoLayoutPlan(subs, chapters, {
+    lockedPages: [lockedPage],
+    lockedAssignments: assigns,
+  });
+  assert.equal(fullPlan.stats.lockedPagesPreserved, 1);
+  const kept = fullPlan.pages.find((p) => p.existingPageId === 'p-locked');
+  assert.ok(kept, 'Locked page must remain present with its existing ID');
+  assert.equal(kept!.layoutTemplate, 'double_page_spread');
+  assert.equal(kept!.layoutMetadata.imagePlacement, 'left');
+  assert.equal(fullPlan.assignments.filter((a) => a.submissionId === 't1').length, 1, 'Locked submission must not be duplicated');
+
+  // Single page regen refuses locked page, updates unlocked page cleanly
+  assert.equal(regenerateSinglePageLayout(lockedPage, [subs[0]]), null);
+  const singlePatch = regenerateSinglePageLayout(unlockedChapterPage, [subs[2]]);
+  assert.ok(singlePatch);
+  assert.equal(singlePatch!.layoutTemplate, 'photo_collage');
+  assert.equal(singlePatch!.layoutMetadata?.showCaptions, true);
+
+  // Selective chapter regen keeps other chapter pages intact
+  const chRegen = regenerateChapterLayout('c-2', subs, chapters, [lockedPage, unlockedChapterPage], assigns);
+  assert.ok(chRegen.pages.some((p) => p.existingPageId === 'p-locked'), 'Other chapter locked page must stay untouched');
+  assert.ok(chRegen.affectedCount >= 1);
+});
+
+test('28. Public flipbook and Super Admin preview share the exact magazine CSS, inline multi-photo captions, and rich HTML rendering', () => {
+  const initSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+  const previewSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirMagazinePagePreview.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
+
+  // Both use sanitizeSouvenirHtml + magazine classes + bounded contain frames
+  assert.ok(initSrc.includes('renderEditorialPhotos('), 'Public book must render all approved photos inline');
+  assert.ok(initSrc.includes('sanitizeSouvenirHtml(entry.contentHtml)'), 'Public book must render sanitized rich HTML paragraphs');
+  assert.ok(initSrc.includes('mag-photo-caption'), 'Public book must render photo captions');
+  assert.ok(previewSrc.includes('sanitizeSouvenirHtml(sub.contentHtml)'), 'Admin preview must render sanitized rich HTML paragraphs');
+  assert.ok(previewSrc.includes('souvenirBook.css'), 'Admin preview must import the exact same stylesheet as public flipbook');
+  assert.ok(previewSrc.includes('mag-photo-caption'), 'Admin preview must render photo captions');
+  assert.ok(cssSrc.includes('.souvenir-book-shell .mag-figure .card-photo'), 'CSS must contain magazine photo rules');
+  assert.ok(cssSrc.includes('.souvenir-book-shell .mag-cols-2 .mag-body'), 'CSS must support double-column magazine articles');
+  assert.ok(cssSrc.includes('.souvenir-book-shell.is-admin-editorial-preview'), 'Preview styles must stay scoped under .souvenir-book-shell');
+});
+
+test('29. Super Admin Page & Layout and Preview expose lock, selective regen, dedicated photo page, manual break, and unified responsive preview', () => {
+  const mgrSrc = fs.readFileSync(path.join(ROOT, 'src/components/admin/souvenir/SouvenirLayoutManager.tsx'), 'utf8');
+  const portalSrc = fs.readFileSync(path.join(ROOT, 'src/components/admin/souvenir/SouvenirManagementPortal.tsx'), 'utf8');
+
+  assert.ok(mgrSrc.includes('handleTogglePageLock'), 'Layout manager must allow locking/unlocking pages');
+  assert.ok(mgrSrc.includes('handleRegenerateSinglePage'), 'Layout manager must allow regenerating a single page');
+  assert.ok(mgrSrc.includes('handleRegenerateChapter'), 'Layout manager must allow regenerating a single chapter');
+  assert.ok(mgrSrc.includes('handleAddDedicatedPhotoPage'), 'Layout manager must allow adding dedicated photo pages');
+  assert.ok(mgrSrc.includes('manualPageBreakAfter'), 'Layout manager must support manual page breaks');
+  assert.ok(mgrSrc.includes('SouvenirMagazinePagePreview'), 'Layout studio must embed the unified magazine preview');
+  assert.ok(portalSrc.includes('SouvenirMagazinePagePreview'), 'Portal Preview tab must use the unified magazine preview');
+  assert.ok(portalSrc.includes("setPreviewDevice('tablet')"), 'Portal Preview must include Tablet viewport toggle');
+  assert.ok(portalSrc.includes('previewSpreadMode'), 'Portal Preview must support Single Page vs Double-Page Spread');
+  assert.ok(portalSrc.includes('previewLang'), 'Portal Preview must support Bangla/English toggle');
 });

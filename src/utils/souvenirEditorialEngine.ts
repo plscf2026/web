@@ -1,6 +1,9 @@
 import {
   SouvenirChapterModel,
+  SouvenirImagePlacement,
   SouvenirPageAssignmentMeta,
+  SouvenirPageLayoutMetadata,
+  SouvenirPageModel,
   SouvenirPageTemplate,
   SouvenirSubmission,
   SouvenirVisualTheme,
@@ -368,9 +371,14 @@ export function getTemplateMeta(template: SouvenirPageTemplate | string): Souven
 export interface SubmissionContentProfile {
   wordCount: number;
   charCount: number;
+  paragraphCount: number;
   imageCount: number;
   hasPortrait: boolean;
   hasLandscape: boolean;
+  hasSquare: boolean;
+  hasCaptions: boolean;
+  primaryOrientation: 'portrait' | 'landscape' | 'square' | 'mixed' | 'none';
+  recommendedImagePlacement: SouvenirImagePlacement;
   isPoetry: boolean;
   isQuote: boolean;
   isInterview: boolean;
@@ -385,13 +393,52 @@ export function analyzeSubmissionForEditorial(sub: SouvenirSubmission): Submissi
   const html = sub.contentHtml || '';
   const words = plain ? plain.split(/\s+/).filter(Boolean).length : 0;
   const charCount = plain.length;
+  const htmlParagraphs = (html.match(/<\/(p|h[1-6]|li|blockquote)>/gi) || []).length;
+  const plainParagraphs = plain ? plain.split(/\n{2,}/).filter((p) => p.trim()).length : 0;
+  const paragraphCount = Math.max(1, htmlParagraphs || plainParagraphs || 1);
+
   const atts = Array.isArray(sub.attachments) ? sub.attachments : [];
   const imgs = atts.filter((a) =>
     ['author_photo', 'supporting_image', 'inline_image'].includes(a.attachmentRole)
   );
   const imageCount = imgs.length + (sub.attachmentStats?.hasImage && imgs.length === 0 ? 1 : 0);
-  const hasPortrait = imgs.some((i) => (i.height || 0) > (i.width || 0));
-  const hasLandscape = imgs.some((i) => (i.width || 0) > (i.height || 0));
+  const hasCaptions = imgs.some((i) => Boolean((i.caption || '').trim()));
+
+  let portraitCount = 0;
+  let landscapeCount = 0;
+  let squareCount = 0;
+  for (const img of imgs) {
+    const w = Number(img.width || 0);
+    const h = Number(img.height || 0);
+    if (w > 0 && h > 0) {
+      const ratio = w / h;
+      if (ratio >= 0.88 && ratio <= 1.12) squareCount += 1;
+      else if (ratio > 1.12) landscapeCount += 1;
+      else portraitCount += 1;
+    }
+  }
+  const hasPortrait = portraitCount > 0;
+  const hasLandscape = landscapeCount > 0;
+  const hasSquare = squareCount > 0;
+
+  let primaryOrientation: SubmissionContentProfile['primaryOrientation'] = 'none';
+  if (imageCount > 0) {
+    const kinds = Number(hasPortrait) + Number(hasLandscape) + Number(hasSquare);
+    if (kinds > 1) primaryOrientation = 'mixed';
+    else if (hasPortrait) primaryOrientation = 'portrait';
+    else if (hasLandscape) primaryOrientation = 'landscape';
+    else if (hasSquare) primaryOrientation = 'square';
+    else primaryOrientation = 'landscape';
+  }
+
+  let recommendedImagePlacement: SouvenirImagePlacement = 'auto';
+  if (imageCount >= 2) {
+    recommendedImagePlacement = 'essay_grid';
+  } else if (imageCount === 1) {
+    if (charCount <= 420 && hasLandscape) recommendedImagePlacement = 'full_width';
+    else if (hasPortrait || hasSquare) recommendedImagePlacement = 'right';
+    else recommendedImagePlacement = 'top';
+  }
 
   const catLower = (sub.categoryId || '').toLowerCase();
   const titleLower = (sub.title || '').toLowerCase();
@@ -435,8 +482,10 @@ export function analyzeSubmissionForEditorial(sub: SouvenirSubmission): Submissi
     recommendedTemplate = 'school_heritage';
   } else if (imageCount >= 3) {
     recommendedTemplate = 'photo_collage';
+  } else if (imageCount === 2 && charCount <= 600) {
+    recommendedTemplate = 'then_and_now';
   } else if (imageCount >= 1 && charCount <= 420) {
-    recommendedTemplate = hasLandscape ? 'full_page_photography' : 'then_and_now';
+    recommendedTemplate = hasLandscape ? 'full_page_photography' : 'photo_showcase';
   } else if (sub.isFeatured && charCount >= 700) {
     recommendedTemplate = 'double_page_spread';
   } else if (charCount >= 1100 || (sub.isFeatured && imageCount >= 1)) {
@@ -450,9 +499,14 @@ export function analyzeSubmissionForEditorial(sub: SouvenirSubmission): Submissi
   return {
     wordCount: words,
     charCount,
+    paragraphCount,
     imageCount,
     hasPortrait,
     hasLandscape,
+    hasSquare,
+    hasCaptions,
+    primaryOrientation,
+    recommendedImagePlacement,
     isPoetry,
     isQuote,
     isInterview,
@@ -464,8 +518,8 @@ export function analyzeSubmissionForEditorial(sub: SouvenirSubmission): Submissi
 }
 
 /**
- * Slices plain text cleanly into multi-page chunks without splitting mid-word
- * or mid-Unicode grapheme cluster so long submissions continue seamlessly across pages.
+ * Slices plain text cleanly into multi-page chunks without splitting mid-word,
+ * mid-paragraph, or mid-Unicode grapheme cluster so long submissions continue seamlessly.
  */
 export function computeContinuationSlices(
   plainText: string,
@@ -483,20 +537,51 @@ export function computeContinuationSlices(
       break;
     }
     let splitAt = cursor + maxCharsPerPage;
-    // Prefer sentence end or whitespace near split boundary
-    const windowStart = Math.max(cursor + Math.floor(maxCharsPerPage * 0.72), cursor + 120);
-    const segment = clean.slice(windowStart, splitAt + 40);
-    const sentenceMatch = segment.search(/[।.!?]\s+[^\s]*$/);
-    if (sentenceMatch >= 0) {
-      splitAt = windowStart + sentenceMatch + 1;
+    // Prefer paragraph boundary first, then sentence end (including Bangla dari '।'), then whitespace
+    const windowStart = Math.max(cursor + Math.floor(maxCharsPerPage * 0.65), cursor + 120);
+    const paraBreak = clean.lastIndexOf('\n\n', splitAt + 40);
+    if (paraBreak >= windowStart && paraBreak > cursor + 80) {
+      splitAt = paraBreak + 2;
     } else {
-      const spaceIdx = clean.lastIndexOf(' ', splitAt);
-      if (spaceIdx > windowStart) splitAt = spaceIdx + 1;
+      const segment = clean.slice(windowStart, splitAt + 40);
+      const sentenceMatch = segment.search(/[।.!?]\s+[^\s]*$/);
+      if (sentenceMatch >= 0) {
+        splitAt = windowStart + sentenceMatch + 1;
+      } else {
+        const newlineIdx = clean.lastIndexOf('\n', splitAt);
+        if (newlineIdx > windowStart) {
+          splitAt = newlineIdx + 1;
+        } else {
+          const spaceIdx = clean.lastIndexOf(' ', splitAt);
+          if (spaceIdx > windowStart) splitAt = spaceIdx + 1;
+        }
+      }
     }
     slices.push({ start: cursor, end: splitAt });
     cursor = splitAt;
   }
   return slices;
+}
+
+/**
+ * Splits structured HTML into top-level block elements (p, h1-h6, blockquote, ul, ol)
+ * so editorial pages can preserve headings, paragraphs, bold/italic formatting, and lists
+ * across multi-page continuations without breaking tags.
+ */
+export function splitHtmlIntoBlocks(html: string): string[] {
+  const clean = (html || '').trim();
+  if (!clean) return [];
+  const blockRegex = /<(p|h[1-6]|blockquote|ul|ol|pre)\b[^>]*>[\s\S]*?<\/\1>/gi;
+  const blocks = clean.match(blockRegex);
+  if (blocks && blocks.length > 0) {
+    return blocks.map((b) => b.trim()).filter(Boolean);
+  }
+  // Fallback for plain/br-separated HTML
+  return clean
+    .split(/(?:<br\s*\/?>\s*){2,}|\n{2,}/i)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `<p>${p}</p>`);
 }
 
 export function extractTextSlice(rawText: string, start = 0, end?: number | null): string {
@@ -507,6 +592,7 @@ export function extractTextSlice(rawText: string, start = 0, end?: number | null
 
 export interface AutoGeneratedPageDraft {
   tempId: string;
+  existingPageId?: string;
   pageNumber: number;
   titleBn: string;
   titleEn: string;
@@ -517,10 +603,11 @@ export interface AutoGeneratedPageDraft {
   spreadGroupId: string | null;
   visualTheme: SouvenirVisualTheme;
   pageKind: 'opening' | 'divider' | 'editorial' | 'closing';
-  layoutMetadata: Record<string, any>;
+  layoutMetadata: SouvenirPageLayoutMetadata;
   isVisible: boolean;
   isAutoGenerated: boolean;
   displayRank: number;
+  isLocked?: boolean;
 }
 
 export interface AutoGeneratedAssignmentDraft {
@@ -534,12 +621,22 @@ export interface AutoGeneratedAssignmentDraft {
   isFeaturedOnPage: boolean;
 }
 
+export interface SmartAutoLayoutOptions {
+  includeChapterDividers?: boolean;
+  startPageNumber?: number;
+  lockedPages?: SouvenirPageModel[];
+  lockedAssignments?: SouvenirPageAssignmentMeta[];
+  defaultFontScale?: number;
+  defaultSpacing?: 'compact' | 'balanced' | 'airy';
+}
+
 export interface SmartAutoLayoutPlan {
   pages: AutoGeneratedPageDraft[];
   assignments: AutoGeneratedAssignmentDraft[];
   stats: {
     totalSubmissions: number;
     totalPages: number;
+    lockedPagesPreserved: number;
     templateVarietyCount: number;
     consecutiveRepeatViolationsFixed: number;
     continuationSplits: number;
@@ -570,26 +667,84 @@ function resolveChapterForSubmission(
 
 /**
  * Generates an editorial book arrangement tailored to 10-5,000+ submissions:
- * - Groups into Heritage Chapters with Chapter Dividers
- * - Assigns 20+ specialized editorial templates based on content profile
- * - Splits over-long stories into natural Part 1 / Part 2 continuations
+ * - Preserves manually locked pages and their assignments untouched
+ * - Groups unlocked entries into Heritage Chapters with Chapter Dividers
+ * - Assigns 20+ specialized editorial templates based on content, orientation & typography
+ * - Splits over-long stories at paragraph/sentence boundaries (zero truncation!)
  * - Enforces Visual Rhythm (never >2 identical consecutive templates)
  * - Outputs a pure DRAFT plan for Super Admin review & optional manual tweaking
  */
 export function generateSmartAutoLayoutPlan(
   submissions: SouvenirSubmission[],
   chapters: SouvenirChapterModel[],
-  options: { includeChapterDividers?: boolean; startPageNumber?: number } = {}
+  options: SmartAutoLayoutOptions = {}
 ): SmartAutoLayoutPlan {
   const includeDividers = options.includeChapterDividers !== false;
   let pageCursor = Math.max(1, options.startPageNumber || 1);
-  const eligible = submissions.filter((s) => !s.isDeleted && (s.moderationStatus === 'approved' || s.publicationStatus === 'published'));
+  const lockedPages = (options.lockedPages || []).filter((p) => Boolean(p.layoutMetadata?.isLocked));
+  const lockedPageIds = new Set(lockedPages.map((p) => p.id));
+  const lockedAssignments = (options.lockedAssignments || []).filter((a) => lockedPageIds.has(a.pageId));
+  const lockedSubmissionIds = new Set(lockedAssignments.map((a) => a.submissionId));
+
+  // Adjust ideal character budget gently based on reading scale & spacing (never shrink font!)
+  const fontScale = Math.max(0.9, Math.min(1.2, options.defaultFontScale || 1));
+  const spacingFactor =
+    options.defaultSpacing === 'airy' ? 0.85 : options.defaultSpacing === 'compact' ? 1.12 : 1;
+  const capacityFactor = (1 / (fontScale * fontScale)) * spacingFactor;
+
+  const eligible = submissions.filter(
+    (s) =>
+      !s.isDeleted &&
+      !lockedSubmissionIds.has(s.id) &&
+      (s.moderationStatus === 'approved' || s.publicationStatus === 'published')
+  );
 
   const pages: AutoGeneratedPageDraft[] = [];
   const assignments: AutoGeneratedAssignmentDraft[] = [];
   let continuationSplits = 0;
 
-  // Group submissions cleanly into ordered chapters
+  // Keep locked pages intact at the front or in their chapter sequence order
+  const orderedLocked = [...lockedPages].sort((a, b) => a.displayRank - b.displayRank || a.pageNumber - b.pageNumber);
+  for (const lp of orderedLocked) {
+    const tempId = `locked-${lp.id}`;
+    pages.push({
+      tempId,
+      existingPageId: lp.id,
+      pageNumber: pageCursor,
+      titleBn: lp.titleBn,
+      titleEn: lp.titleEn,
+      subtitleBn: lp.subtitleBn,
+      subtitleEn: lp.subtitleEn,
+      layoutTemplate: lp.layoutTemplate,
+      chapterId: lp.chapterId || null,
+      spreadGroupId: lp.spreadGroupId || null,
+      visualTheme: lp.visualTheme || 'heritage_ivory',
+      pageKind: lp.pageKind || 'editorial',
+      layoutMetadata: { ...(lp.layoutMetadata || {}), isLocked: true },
+      isVisible: lp.isVisible,
+      isAutoGenerated: false,
+      displayRank: pageCursor * 1000,
+      isLocked: true,
+    });
+    const lpAssigns = lockedAssignments
+      .filter((a) => a.pageId === lp.id)
+      .sort((a, b) => a.positionRank - b.positionRank || a.partIndex - b.partIndex);
+    for (const a of lpAssigns) {
+      assignments.push({
+        pageTempId: tempId,
+        submissionId: a.submissionId,
+        positionRank: a.positionRank,
+        partIndex: a.partIndex,
+        partTotal: a.partTotal,
+        charOffsetStart: a.charOffsetStart,
+        charOffsetEnd: a.charOffsetEnd ?? null,
+        isFeaturedOnPage: a.isFeaturedOnPage,
+      });
+    }
+    pageCursor += 1;
+  }
+
+  // Group remaining eligible submissions cleanly into ordered chapters
   const chapterMap = new Map<string, { chapter: SouvenirChapterModel | null; items: Array<{ sub: SouvenirSubmission; prof: SubmissionContentProfile }> }>();
   const orderedChapters = [...chapters].sort((a, b) => a.displayOrder - b.displayOrder);
   for (const ch of orderedChapters) {
@@ -618,7 +773,6 @@ export function generateSmartAutoLayoutPlan(
         return alt;
       }
     }
-    // Also prevent exact repeat more than twice even for divider vs story balance
     if (len >= 1 && pages[len - 1].layoutTemplate === preferred && (preferred === 'featured_story' || preferred === 'minimalist_story')) {
       const alt = getTemplateMeta(preferred).alternateIds[0];
       if (alt) {
@@ -668,7 +822,6 @@ export function generateSmartAutoLayoutPlan(
       return b.prof.charCount - a.prof.charCount;
     });
 
-    // Separate short packable items (< 680 chars) from showcase/feature single items
     const queue = [...sorted];
     while (queue.length > 0) {
       const current = queue.shift()!;
@@ -680,13 +833,14 @@ export function generateSmartAutoLayoutPlan(
           current.prof.imageCount >= 2 ? 'photo_collage' : current.prof.isTeacher ? 'teachers_message' : 'classic_multi_story'
         );
         const tplCapacity = getTemplateMeta(chosenTpl);
+        const scaledCharBudget = Math.max(400, Math.round(tplCapacity.idealCharsPerPage * capacityFactor));
         const bucket: Array<{ sub: SouvenirSubmission; prof: SubmissionContentProfile }> = [current];
         let totalChars = current.prof.charCount;
 
         while (
           bucket.length < tplCapacity.maxItems &&
           queue.length > 0 &&
-          totalChars + queue[0].prof.charCount <= tplCapacity.idealCharsPerPage + 250 &&
+          totalChars + queue[0].prof.charCount <= scaledCharBudget + 250 &&
           queue[0].prof.charCount <= 850
         ) {
           const next = queue.shift()!;
@@ -707,7 +861,15 @@ export function generateSmartAutoLayoutPlan(
           spreadGroupId: tplCapacity.isDoubleSpread ? `spread-${pageCursor}` : null,
           visualTheme: pageCursor % 2 === 0 ? 'warm_parchment' : baseTheme,
           pageKind: 'editorial',
-          layoutMetadata: {},
+          layoutMetadata: {
+            imagePlacement: current.prof.recommendedImagePlacement,
+            showCaptions: bucket.some((b) => b.prof.hasCaptions),
+            spacing: options.defaultSpacing || 'balanced',
+            typography: {
+              fontScale,
+              columns: chosenTpl === 'classic_multi_story' && bucket.length === 1 ? 2 : 1,
+            },
+          },
           isVisible: true,
           isAutoGenerated: true,
           displayRank: pageCursor * 1000,
@@ -732,7 +894,8 @@ export function generateSmartAutoLayoutPlan(
       // Single hero or multi-page continuation for longer stories (zero truncation!)
       const finalTemplate = pickAlternateIfMonotonous(current.prof.recommendedTemplate);
       const finalMeta = getTemplateMeta(finalTemplate);
-      const slices = computeContinuationSlices(current.sub.contentPlain || '', finalMeta.idealCharsPerPage);
+      const scaledPageChars = Math.max(450, Math.round(finalMeta.idealCharsPerPage * capacityFactor));
+      const slices = computeContinuationSlices(current.sub.contentPlain || '', scaledPageChars);
       if (slices.length > 1) continuationSplits += 1;
 
       const spreadId = finalMeta.isDoubleSpread ? `spread-${pageCursor}` : null;
@@ -760,6 +923,17 @@ export function generateSmartAutoLayoutPlan(
           layoutMetadata: {
             continuationPart: sIdx + 1,
             continuationTotal: slices.length,
+            imagePlacement: sIdx === 0 ? current.prof.recommendedImagePlacement : 'auto',
+            showCaptions: current.prof.hasCaptions,
+            isDedicatedPhotoPage: finalTemplate === 'full_page_photography' || finalTemplate === 'photo_showcase',
+            spacing: options.defaultSpacing || 'balanced',
+            typography: {
+              fontScale,
+              columns:
+                sliceTpl === 'minimalist_story' && slice.end - slice.start > 900
+                  ? 2
+                  : 1,
+            },
           },
           isVisible: true,
           isAutoGenerated: true,
@@ -806,13 +980,149 @@ export function generateSmartAutoLayoutPlan(
     pages,
     assignments,
     stats: {
-      totalSubmissions: eligible.length,
+      totalSubmissions: eligible.length + lockedSubmissionIds.size,
       totalPages: pages.length,
+      lockedPagesPreserved: orderedLocked.length,
       templateVarietyCount: uniqueTemplates.size,
       consecutiveRepeatViolationsFixed: repeatFixes,
       continuationSplits,
       chaptersCovered,
     },
+  };
+}
+
+/**
+ * Selectively regenerates ONLY the unlocked pages belonging to one chapter,
+ * leaving locked pages and all other chapters completely untouched.
+ */
+export function regenerateChapterLayout(
+  chapterId: string,
+  allSubmissions: SouvenirSubmission[],
+  chapters: SouvenirChapterModel[],
+  existingPages: SouvenirPageModel[],
+  existingAssignments: SouvenirPageAssignmentMeta[],
+  options: { includeChapterDividers?: boolean } = {}
+): {
+  pages: AutoGeneratedPageDraft[];
+  assignments: AutoGeneratedAssignmentDraft[];
+  affectedCount: number;
+  skippedLockedCount: number;
+} {
+  const targetChapter = chapters.find((c) => c.id === chapterId);
+  if (!targetChapter) {
+    throw new Error('Chapter not found');
+  }
+
+  const chapterPages = existingPages.filter((p) => p.chapterId === chapterId);
+  const lockedInChapter = chapterPages.filter((p) => Boolean(p.layoutMetadata?.isLocked));
+  const unlockedInChapter = chapterPages.filter((p) => !p.layoutMetadata?.isLocked);
+  const unlockedIds = new Set(unlockedInChapter.map((p) => p.id));
+
+  const otherPages = existingPages.filter((p) => p.chapterId !== chapterId);
+  const lockedIds = new Set(lockedInChapter.map((p) => p.id));
+  const unlockedSubIds = new Set(
+    existingAssignments.filter((a) => unlockedIds.has(a.pageId)).map((a) => a.submissionId)
+  );
+  const chapterSubs = allSubmissions.filter((s) => unlockedSubIds.has(s.id));
+
+  const subPlan = generateSmartAutoLayoutPlan(chapterSubs, [targetChapter], {
+    includeChapterDividers: options.includeChapterDividers ?? false,
+    startPageNumber: 1,
+    lockedPages: lockedInChapter,
+    lockedAssignments: existingAssignments.filter((a) => lockedIds.has(a.pageId)),
+  });
+
+  // Remove trailing auto closing tribute when regenerating an interior chapter
+  const regenPages = subPlan.pages.filter((p) => p.layoutTemplate !== 'closing_tribute');
+  const regenTempIds = new Set(regenPages.map((p) => p.tempId));
+  const regenAssigns = subPlan.assignments.filter((a) => regenTempIds.has(a.pageTempId));
+
+  // Merge back cleanly keeping other chapters in order
+  const preservedDrafts: AutoGeneratedPageDraft[] = otherPages.map((p, idx) => ({
+    tempId: `keep-${p.id}`,
+    existingPageId: p.id,
+    pageNumber: idx + 1,
+    titleBn: p.titleBn,
+    titleEn: p.titleEn,
+    subtitleBn: p.subtitleBn,
+    subtitleEn: p.subtitleEn,
+    layoutTemplate: p.layoutTemplate,
+    chapterId: p.chapterId || null,
+    spreadGroupId: p.spreadGroupId || null,
+    visualTheme: p.visualTheme || 'heritage_ivory',
+    pageKind: p.pageKind || 'editorial',
+    layoutMetadata: p.layoutMetadata || {},
+    isVisible: p.isVisible,
+    isAutoGenerated: Boolean(p.isAutoGenerated),
+    displayRank: p.displayRank,
+    isLocked: Boolean(p.layoutMetadata?.isLocked),
+  }));
+
+  const preservedAssigns: AutoGeneratedAssignmentDraft[] = existingAssignments
+    .filter((a) => otherPages.some((p) => p.id === a.pageId))
+    .map((a) => ({
+      pageTempId: `keep-${a.pageId}`,
+      submissionId: a.submissionId,
+      positionRank: a.positionRank,
+      partIndex: a.partIndex,
+      partTotal: a.partTotal,
+      charOffsetStart: a.charOffsetStart,
+      charOffsetEnd: a.charOffsetEnd ?? null,
+      isFeaturedOnPage: a.isFeaturedOnPage,
+    }));
+
+  const combinedPages = [...preservedDrafts, ...regenPages].map((p, i) => ({
+    ...p,
+    pageNumber: i + 1,
+    displayRank: (i + 1) * 1000,
+  }));
+
+  return {
+    pages: combinedPages,
+    assignments: [...preservedAssigns, ...regenAssigns],
+    affectedCount: regenPages.filter((p) => !p.isLocked).length,
+    skippedLockedCount: lockedInChapter.length,
+  };
+}
+
+/**
+ * Re-optimizes a single unlocked page's editorial template, image placement,
+ * caption toggle, and typography balance without altering any other page.
+ */
+export function regenerateSinglePageLayout(
+  page: SouvenirPageModel,
+  pageSubmissions: SouvenirSubmission[]
+): Partial<SouvenirPageModel> | null {
+  if (page.layoutMetadata?.isLocked) return null;
+  if (pageSubmissions.length === 0) return null;
+
+  const profiles = pageSubmissions.map((s) => ({ sub: s, prof: analyzeSubmissionForEditorial(s) }));
+  const primary = profiles[0].prof;
+  let nextTemplate: SouvenirPageTemplate = primary.recommendedTemplate;
+  if (pageSubmissions.length >= 2) {
+    nextTemplate = profiles.some((p) => p.prof.imageCount >= 2)
+      ? 'photo_collage'
+      : profiles.every((p) => p.prof.isTeacher)
+        ? 'teachers_message'
+        : 'classic_multi_story';
+  }
+  const hasCaptions = profiles.some((p) => p.prof.hasCaptions);
+  const nextMeta: SouvenirPageLayoutMetadata = {
+    ...(page.layoutMetadata || {}),
+    imagePlacement: primary.recommendedImagePlacement,
+    showCaptions: hasCaptions,
+    isDedicatedPhotoPage: nextTemplate === 'full_page_photography' || nextTemplate === 'photo_showcase',
+    typography: {
+      ...(page.layoutMetadata?.typography || {}),
+      columns:
+        pageSubmissions.length === 1 && primary.charCount >= 900 && !primary.isPoetry
+          ? 2
+          : 1,
+    },
+  };
+  return {
+    layoutTemplate: nextTemplate,
+    layoutMetadata: nextMeta,
   };
 }
 

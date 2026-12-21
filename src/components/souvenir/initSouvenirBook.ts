@@ -5,6 +5,7 @@ import {
   SouvenirCategory,
   SouvenirChapterModel,
   SouvenirPageAssignmentMeta,
+  SouvenirPageLayoutMetadata,
   SouvenirPageModel,
   SouvenirPageTemplate,
   SouvenirReaderSettings,
@@ -51,6 +52,8 @@ export interface SouvenirEntry {
   seal?: string;
   photos: string[];
   thumbnails?: string[];
+  photoCaptions?: string[];
+  photoOrientations?: Array<'portrait' | 'landscape' | 'square' | 'unknown'>;
   voice?: SouvenirVoice;
   documents?: SouvenirDocumentLink[];
   isFeatured?: boolean;
@@ -68,6 +71,7 @@ interface PageModel {
   pageKind?: 'opening' | 'divider' | 'editorial' | 'closing';
   chapterId?: string | null;
   introText?: string;
+  layoutMetadata?: SouvenirPageLayoutMetadata;
   assignmentMap?: Map<string, SouvenirPageAssignmentMeta>;
 }
 
@@ -673,6 +677,15 @@ export function initSouvenirBook(
       category: sub.categoryId,
       photos: imageAtts.map((a) => a.signedUrl || a.signedThumbnailUrl || '').filter(Boolean),
       thumbnails: imageAtts.map((a) => a.signedThumbnailUrl || a.signedUrl || '').filter(Boolean),
+      photoCaptions: imageAtts.map((a) => (a.caption || '').trim()),
+      photoOrientations: imageAtts.map((a) => {
+        const w = Number(a.width || 0);
+        const h = Number(a.height || 0);
+        if (w <= 0 || h <= 0) return 'unknown' as const;
+        const ratio = w / h;
+        if (ratio >= 0.88 && ratio <= 1.12) return 'square' as const;
+        return ratio > 1.12 ? ('landscape' as const) : ('portrait' as const);
+      }),
       voice:
         audioAtt && audioAtt.signedUrl
           ? { src: audioAtt.signedUrl, duration: Number(audioAtt.audioDurationSeconds || 30) }
@@ -2228,53 +2241,133 @@ export function initSouvenirBook(
   }
 
   function resolveDisplayedBodyText(entry: SouvenirEntry, meta?: SouvenirPageAssignmentMeta): string {
-    const raw = (entry.memory || '').replace(/\s+/gu, ' ').trim();
+    const raw = (entry.memory || '').replace(/[ \t]+/gu, ' ').trim();
     if (!meta || (meta.partTotal <= 1 && (meta.charOffsetStart || 0) === 0 && !meta.charOffsetEnd)) {
       return raw;
     }
     return extractTextSlice(raw, meta.charOffsetStart || 0, meta.charOffsetEnd ?? undefined);
   }
 
+  function renderEditorialPhotos(
+    entry: SouvenirEntry,
+    template: SouvenirPageTemplate,
+    pageMeta?: SouvenirPageLayoutMetadata
+  ): HTMLElement | null {
+    if (!entry.photos.length) return null;
+    const showCaptions = pageMeta?.showCaptions !== false;
+    const placement = pageMeta?.imagePlacement || 'auto';
+    const size = pageMeta?.imageSize || 'medium';
+
+    // Show ALL approved photos inline as a true magazine gallery (no hidden photo tabs needed!)
+    const isMulti = entry.photos.length > 1;
+    const wrapper = element(
+      'div',
+      `mag-photo-block ${isMulti ? `mag-photo-grid count-${Math.min(entry.photos.length, 4)}` : 'mag-photo-single'} place-${placement} size-${size}`
+    );
+
+    if (template === 'then_and_now' && entry.photos.length >= 2) {
+      const splitWrap = element('div', 'tpl-then-now-photos');
+      entry.photos.slice(0, 2).forEach((photoUrl, idx) => {
+        const fig = element('figure', idx === 0 ? 'tpl-frame-then' : 'tpl-frame-now');
+        const btn = createButton('card-photo-button mag-tn-btn', '');
+        const img = element('img', 'tpl-tn-img card-photo');
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.src = entry.thumbnails?.[idx] || photoUrl;
+        img.alt = entry.photoCaptions?.[idx] || entry.title;
+        btn.setAttribute('aria-label', t('enlargePhoto', { n: num(idx + 1) }));
+        btn.addEventListener('click', () => openEntry(entry, idx));
+        btn.append(img);
+        const capText =
+          (showCaptions && entry.photoCaptions?.[idx]) ||
+          (idx === 0
+            ? language === 'bn'
+              ? 'তখন • অতীত স্মৃতি'
+              : 'THEN • ARCHIVE'
+            : language === 'bn'
+              ? 'এখন • বর্তমান'
+              : 'NOW • REUNION');
+        fig.append(btn, element('figcaption', 'mag-photo-caption', capText));
+        splitWrap.append(fig);
+      });
+      if (entry.photos.length > 2) {
+        const extraGrid = element('div', 'mag-photo-grid count-2');
+        entry.photos.slice(2).forEach((photoUrl, extraIdx) => {
+          const idx = extraIdx + 2;
+          const orient = entry.photoOrientations?.[idx] || 'unknown';
+          const fig = element('figure', `mag-figure orient-${orient}`);
+          const btn = createButton('card-photo-button', '');
+          const img = element('img', 'card-photo');
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.src = entry.thumbnails?.[idx] || photoUrl;
+          img.alt = entry.photoCaptions?.[idx] || t('photoLabel', { n: num(idx + 1) });
+          btn.addEventListener('click', () => openEntry(entry, idx));
+          btn.append(img);
+          fig.append(btn);
+          const cap = pageMeta?.imageCaptions?.[photoUrl] || entry.photoCaptions?.[idx];
+          if (showCaptions && cap) {
+            fig.append(element('figcaption', 'mag-photo-caption', cap));
+          }
+          extraGrid.append(fig);
+        });
+        wrapper.append(splitWrap, extraGrid);
+        return wrapper;
+      }
+      wrapper.append(splitWrap);
+      return wrapper;
+    }
+
+    entry.photos.forEach((photoUrl, idx) => {
+      const orient = entry.photoOrientations?.[idx] || 'unknown';
+      const fig = element('figure', `mag-figure orient-${orient}`);
+      const btn = createButton('card-photo-button', '');
+      btn.setAttribute('aria-haspopup', 'dialog');
+      btn.setAttribute('aria-label', t('enlargePhoto', { n: num(idx + 1) }));
+      const img = element('img', 'card-photo');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.src = entry.thumbnails?.[idx] || photoUrl;
+      img.alt = entry.photoCaptions?.[idx] || t('photoLabel', { n: num(idx + 1) });
+      btn.addEventListener('click', () => openEntry(entry, idx));
+      btn.append(img);
+      fig.append(btn);
+      const cap = pageMeta?.imageCaptions?.[photoUrl] || entry.photoCaptions?.[idx];
+      if (showCaptions && cap) {
+        fig.append(element('figcaption', 'mag-photo-caption', cap));
+      }
+      wrapper.append(fig);
+    });
+    return wrapper;
+  }
+
   function renderEditorialEntryCard(
     entry: SouvenirEntry,
     position: number,
     template: SouvenirPageTemplate,
-    meta?: SouvenirPageAssignmentMeta
+    meta?: SouvenirPageAssignmentMeta,
+    pageMeta?: SouvenirPageLayoutMetadata
   ): HTMLElement {
     const isSlice = Boolean(meta && meta.partTotal > 1);
+    const isFirstSlice = !isSlice || (meta?.partIndex || 1) === 1;
     const bodyText = resolveDisplayedBodyText(entry, meta);
+    const placement = pageMeta?.imagePlacement || 'auto';
+    const hasPhotos = isFirstSlice && entry.photos.length > 0;
     const card = element(
       'article',
-      `memory-card tpl-card tpl-card-${template}${position % 2 ? ' reverse' : ''}${meta?.isFeaturedOnPage || entry.isFeatured ? ' is-hero-item' : ''}`
+      `memory-card mag-article tpl-card tpl-card-${template}${position % 2 ? ' reverse' : ''}${meta?.isFeaturedOnPage || entry.isFeatured ? ' is-hero-item' : ''}${hasPhotos ? ` has-photos img-place-${placement}` : ' no-photos'}`
     );
 
-    if (template === 'then_and_now') {
-      const splitWrap = element('div', 'tpl-then-now-photos');
-      if (entry.photos.length >= 2) {
-        const leftFig = element('figure', 'tpl-frame-then');
-        const img1 = element('img', 'tpl-tn-img');
-        img1.loading = 'lazy';
-        img1.decoding = 'async';
-        img1.src = entry.thumbnails?.[0] || entry.photos[0];
-        img1.alt = entry.title;
-        leftFig.append(img1, element('figcaption', '', language === 'bn' ? 'তখন • অতীত স্মৃতি' : 'THEN • ARCHIVE'));
-        const rightFig = element('figure', 'tpl-frame-now');
-        const img2 = element('img', 'tpl-tn-img');
-        img2.loading = 'lazy';
-        img2.decoding = 'async';
-        img2.src = entry.thumbnails?.[1] || entry.photos[1];
-        img2.alt = entry.title;
-        rightFig.append(img2, element('figcaption', '', language === 'bn' ? 'এখন • বর্তমান' : 'NOW • REUNION'));
-        splitWrap.append(leftFig, rightFig);
-      } else {
-        splitWrap.append(gallery(entry));
-      }
-      card.append(splitWrap);
-    } else if (template !== 'quote_page' && template !== 'poetry_layout' && template !== 'minimalist_story') {
-      card.append(gallery(entry));
-    }
+    const photosBlock =
+      isFirstSlice &&
+      template !== 'quote_page' &&
+      template !== 'poetry_layout' &&
+      template !== 'poem_columns' &&
+      !(template === 'minimalist_story' && entry.photos.length === 0)
+        ? renderEditorialPhotos(entry, template, pageMeta)
+        : null;
 
-    const info = element('div', 'card-info');
+    const info = element('div', 'card-info mag-article-body');
     if (template === 'quote_page') {
       const qMark = element('span', 'tpl-quote-glyph', '“');
       const quoteText = element('blockquote', 'tpl-quote-text', bodyText);
@@ -2284,36 +2377,89 @@ export function initSouvenirBook(
       return card;
     }
 
-    const title = element('h3', 'memory-title', entry.title);
+    const title = element('h3', 'memory-title mag-title', entry.title);
+    const bylineEl = element('p', 'memory-byline mag-byline', byline(entry));
+    info.append(title, bylineEl);
 
-    const excerptEl = element(
-      'p',
-      `memory-excerpt${position === 0 && (template === 'featured_story' || template === 'double_page_spread' || template === 'featured_spread' || template === 'minimalist_story') ? ' has-dropcap' : ''}${template === 'poetry_layout' || template === 'poem_columns' ? ' is-verse' : ''}`,
-      template === 'poetry_layout' || template === 'poem_columns'
-        ? entry.memory.trim()
-        : bodyText
-    );
-
-    info.append(title, element('p', 'memory-byline', byline(entry)));
     if (isSlice && meta) {
       const partLabel =
         language === 'bn'
-          ? `পর্ব ${num(meta.partIndex)} / ${num(meta.partTotal)}${meta.partIndex < meta.partTotal ? ' (চলবে →)' : ' (সমাপ্ত)'}`
-          : `Part ${meta.partIndex} of ${meta.partTotal}${meta.partIndex < meta.partTotal ? ' (Continued →)' : ' (Concluded)'}`;
+          ? `পর্ব ${num(meta.partIndex)} / ${num(meta.partTotal)}${meta.partIndex < meta.partTotal ? ' — পরবর্তী পৃষ্ঠায় চলবে →' : ' — সমাপ্ত'}`
+          : `Part ${meta.partIndex} of ${meta.partTotal}${meta.partIndex < meta.partTotal ? ' — Continued →' : ' — Concluded'}`;
       info.append(element('span', 'tpl-continuation-pill', partLabel));
     }
-    info.append(excerptEl);
-    card.append(info);
+
+    const isVerse = template === 'poetry_layout' || template === 'poem_columns';
+    const useDropcap =
+      position === 0 &&
+      isFirstSlice &&
+      !isVerse &&
+      (template === 'featured_story' ||
+        template === 'double_page_spread' ||
+        template === 'featured_spread' ||
+        template === 'minimalist_story' ||
+        template === 'school_heritage');
+
+    // Preserve full formatted HTML paragraphs, headings, bold/italic & lists when not a partial slice
+    if (entry.contentHtml && !isSlice && !isVerse) {
+      const richBody = element(
+        'div',
+        `memory-excerpt souvenir-rich-html mag-body${useDropcap ? ' has-dropcap' : ''}`
+      );
+      richBody.innerHTML = sanitizeSouvenirHtml(entry.contentHtml);
+      info.append(richBody);
+    } else {
+      const excerptEl = element(
+        'p',
+        `memory-excerpt mag-body${useDropcap ? ' has-dropcap' : ''}${isVerse ? ' is-verse' : ''}`,
+        isVerse ? entry.memory.trim() : bodyText
+      );
+      info.append(excerptEl);
+    }
+
+    // Place photos cleanly according to editorial layout preference without overlapping text
+    if (photosBlock) {
+      if (placement === 'right') {
+        card.append(info, photosBlock);
+      } else {
+        card.append(photosBlock, info);
+      }
+    } else {
+      card.append(info);
+    }
+
+    // If article includes audio or attached documents, note subtly inline for full print transparency
+    if (isFirstSlice && entry.voice?.src) {
+      const voiceBtn = createButton(
+        'mag-inline-media-note',
+        language === 'bn' ? '♪ কণ্ঠস্বর শুনতে ক্লিক করুন' : '♪ Listen to voice recording'
+      );
+      voiceBtn.addEventListener('click', () => openEntry(entry));
+      info.append(voiceBtn);
+    }
     return card;
   }
 
   function renderPage(model: PageModel, index: number): HTMLElement {
     const tpl: SouvenirPageTemplate = model.layoutTemplate || 'classic_multi_story';
     const theme: SouvenirVisualTheme = model.visualTheme || 'heritage_ivory';
+    const pm = model.layoutMetadata || {};
+    const spacingClass = pm.spacing ? ` spacing-${pm.spacing}` : '';
+    const colsClass = pm.typography?.columns === 2 ? ' mag-cols-2' : '';
+    const alignClass = pm.typography?.alignment ? ` mag-align-${pm.typography.alignment}` : '';
+    const photoPageClass = pm.isDedicatedPhotoPage ? ' is-photo-page' : '';
     const page = element(
       'section',
-      `folio-page parchment tpl-page-${tpl} theme-${theme} kind-${model.pageKind || 'editorial'}`
+      `folio-page parchment tpl-page-${tpl} theme-${theme} kind-${model.pageKind || 'editorial'}${spacingClass}${colsClass}${alignClass}${photoPageClass}`
     );
+    if (pm.typography?.fontScale) {
+      const clamped = Math.max(0.9, Math.min(1.2, Number(pm.typography.fontScale)));
+      page.style.setProperty('--mag-font-scale', String(clamped));
+    }
+    if (pm.typography?.lineHeight) {
+      const clampedLh = Math.max(1.45, Math.min(1.9, Number(pm.typography.lineHeight)));
+      page.style.setProperty('--mag-line-height', String(clampedLh));
+    }
     const { inner, content } = pageInner(model.type, index + 1, model.sampleHeading);
     if (model.sampleHeading) {
       page.classList.add('sample-page');
@@ -2394,7 +2540,7 @@ export function initSouvenirBook(
         content.append(indexRow(entry));
       } else {
         const assignMeta = model.assignmentMap?.get(entry.id);
-        content.append(renderEditorialEntryCard(entry, position, tpl, assignMeta));
+        content.append(renderEditorialEntryCard(entry, position, tpl, assignMeta, model.layoutMetadata));
       }
     }
 
@@ -2545,6 +2691,7 @@ export function initSouvenirBook(
             introText:
               (language === 'bn' ? pg.layoutMetadata?.introTextBn || ch?.introTextBn : pg.layoutMetadata?.introTextEn || ch?.introTextEn) ||
               undefined,
+            layoutMetadata: pg.layoutMetadata || {},
             assignmentMap: aMap,
           });
         }
@@ -2630,13 +2777,27 @@ export function initSouvenirBook(
 
       // Measure cleanly per viewport so no sample memory or photo is ever clipped or overlaps text
       const measured = measurePages('memories', width, height, chapterEntries, chapterHeading);
-      measured.forEach((group) => {
+      const sampleTemplates: SouvenirPageTemplate[] = [
+        'featured_story',
+        'classic_multi_story',
+        'alumni_memory',
+        'mixed_editorial_grid',
+      ];
+      measured.forEach((group, gIdx) => {
+        const useTpl =
+          group.items.length === 1
+            ? 'featured_story'
+            : sampleTemplates[(cIdx + gIdx) % sampleTemplates.length];
         out.push({
           type: 'memories',
           sampleHeading: chapterHeading,
-          layoutTemplate: 'classic_multi_story',
+          layoutTemplate: useTpl,
           visualTheme: cIdx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment',
           pageKind: 'editorial',
+          layoutMetadata: {
+            imagePlacement: group.items.length === 1 ? 'right' : 'auto',
+            showCaptions: true,
+          },
           items: group.items,
           assignmentMap: group.assignmentMap,
         });

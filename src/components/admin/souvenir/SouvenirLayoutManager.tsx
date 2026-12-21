@@ -12,17 +12,22 @@ import {
   GripVertical,
   History,
   Layers,
+  Lock,
   Monitor,
   Palette,
   Plus,
   Redo2,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
+  Scissors,
   Smartphone,
   Sparkles,
+  Tablet,
   Trash2,
   Undo2,
+  Unlock,
   Upload,
   Image as ImageIcon,
   Wand2,
@@ -32,12 +37,17 @@ import {
   SouvenirChapterModel,
   SouvenirCoverSnapshot,
   SouvenirEdition,
+  SouvenirImagePlacement,
+  SouvenirImageSize,
   SouvenirLayoutRevision,
   SouvenirPageAssignmentMeta,
+  SouvenirPageLayoutMetadata,
   SouvenirPageModel,
+  SouvenirPageSpacing,
   SouvenirPageTemplate,
   SouvenirPublicationVersion,
   SouvenirSubmission,
+  SouvenirTextAlignment,
   SouvenirVisualTheme,
 } from '../../../types/souvenir';
 import { SouvenirService } from '../../../services/souvenirService';
@@ -46,10 +56,13 @@ import {
   generateSmartAutoLayoutPlan,
   getTemplateMeta,
   HERITAGE_VISUAL_THEMES,
+  regenerateChapterLayout,
+  regenerateSinglePageLayout,
   SmartAutoLayoutPlan,
   SOUVENIR_TEMPLATES,
 } from '../../../utils/souvenirEditorialEngine';
 import { SouvenirTemplateThumbnail } from './SouvenirTemplateThumbnail';
+import { SouvenirMagazinePagePreview } from '../../souvenir/SouvenirMagazinePagePreview';
 
 interface LayoutItem {
   id: string;
@@ -131,7 +144,7 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
   const [studioMode, setStudioMode] = useState<StudioMode>('hybrid');
   const [studioTab, setStudioTab] = useState<StudioPanelTab>('composer');
   const [selectedPageId, setSelectedPageId] = useState<string>('');
-  const [previewViewport, setPreviewViewport] = useState<'spread' | 'mobile'>('spread');
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
 
   // Auto Layout Draft Preview state (never auto-publishes!)
   const [autoPlan, setAutoPlan] = useState<SmartAutoLayoutPlan | null>(null);
@@ -313,25 +326,210 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
   };
 
   const handleGenerateSmartAutoPlan = () => {
+    const lockedPages = pages.filter((p) => Boolean(p.layoutMetadata?.isLocked));
+    const lockedIds = new Set(lockedPages.map((p) => p.id));
+    const lockedAssignments: SouvenirPageAssignmentMeta[] = items
+      .filter((it) => lockedIds.has(it.pageId))
+      .map((it) => ({
+        pageId: it.pageId,
+        submissionId: it.submissionId,
+        positionRank: it.positionRank,
+        partIndex: it.partIndex,
+        partTotal: it.partTotal,
+        charOffsetStart: it.charOffsetStart,
+        charOffsetEnd: it.charOffsetEnd ?? null,
+        isFeaturedOnPage: it.isFeaturedOnPage,
+      }));
     const plan = generateSmartAutoLayoutPlan(allApprovedPool, chapters, {
       includeChapterDividers,
       startPageNumber: 1,
+      lockedPages,
+      lockedAssignments,
     });
     setAutoPlan(plan);
     setBanner({
       type: 'ok',
       msg: isBn
-        ? `SMART AUTO LAYOUT সম্পন্ন: ${plan.stats.totalSubmissions}টি লেখা → ${plan.stats.totalPages}টি পৃষ্ঠা (${plan.stats.templateVarietyCount}টি ভিন্ন টেমপ্লেট, ${plan.stats.continuationSplits}টি দীর্ঘ রচনা বিভাজন)। নিচে প্রিভিউ দেখে "Draft হিসেবে সংরক্ষণ করুন" ক্লিক করুন।`
-        : `SMART AUTO LAYOUT ready: ${plan.stats.totalSubmissions} submissions arranged into ${plan.stats.totalPages} pages using ${plan.stats.templateVarietyCount} distinct templates (${plan.stats.continuationSplits} multi-page splits). Review and Save as Draft.`,
+        ? `SMART AUTO LAYOUT সম্পন্ন: ${plan.stats.totalSubmissions}টি লেখা → ${plan.stats.totalPages}টি পৃষ্ঠা (${plan.stats.lockedPagesPreserved}টি লকড পাতা অক্ষত, ${plan.stats.templateVarietyCount}টি ভিন্ন টেমপ্লেট, ${plan.stats.continuationSplits}টি দীর্ঘ রচনা বিভাজন)। নিচে প্রিভিউ দেখে "Draft হিসেবে সংরক্ষণ করুন" ক্লিক করুন।`
+        : `SMART AUTO LAYOUT ready: ${plan.stats.totalSubmissions} submissions → ${plan.stats.totalPages} pages (${plan.stats.lockedPagesPreserved} locked preserved, ${plan.stats.templateVarietyCount} templates, ${plan.stats.continuationSplits} splits). Review and Save as Draft.`,
     });
+  };
+
+  const handleTogglePageLock = async (pg: SouvenirPageModel) => {
+    setBusy(true);
+    try {
+      const nextLocked = !pg.layoutMetadata?.isLocked;
+      await SouvenirService.adminUpdatePage(pg.id, {
+        layoutMetadata: { ...(pg.layoutMetadata || {}), isLocked: nextLocked },
+      });
+      await loadWorkspace();
+      setBanner({
+        type: 'ok',
+        msg: isBn
+          ? nextLocked
+            ? `পৃষ্ঠা ${pg.pageNumber} লক করা হয়েছে — Smart Auto Layout এটি পরিবর্তন করবে না।`
+            : `পৃষ্ঠা ${pg.pageNumber} আনলক করা হয়েছে।`
+          : nextLocked
+            ? `Page ${pg.pageNumber} locked — protected from Smart Auto Layout regeneration.`
+            : `Page ${pg.pageNumber} unlocked.`,
+      });
+    } catch (err: any) {
+      setBanner({ type: 'err', msg: err?.message || 'Failed to update lock status' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdatePageMetadata = async (
+    pg: SouvenirPageModel,
+    patch: Partial<SouvenirPageLayoutMetadata>
+  ) => {
+    const nextMeta: SouvenirPageLayoutMetadata = {
+      ...(pg.layoutMetadata || {}),
+      ...patch,
+      typography: {
+        ...(pg.layoutMetadata?.typography || {}),
+        ...(patch.typography || {}),
+      },
+    };
+    setPages((prev) => prev.map((x) => (x.id === pg.id ? { ...x, layoutMetadata: nextMeta } : x)));
+    try {
+      await SouvenirService.adminUpdatePage(pg.id, { layoutMetadata: nextMeta });
+    } catch (err: any) {
+      setBanner({ type: 'err', msg: err?.message || 'Failed to save page style' });
+      await loadWorkspace();
+    }
+  };
+
+  const handleRegenerateSinglePage = async (pg: SouvenirPageModel) => {
+    if (pg.layoutMetadata?.isLocked) {
+      setBanner({
+        type: 'err',
+        msg: isBn ? 'এই পৃষ্ঠাটি লক করা। প্রথমে আনলক করুন।' : 'This page is locked. Unlock it first to regenerate.',
+      });
+      return;
+    }
+    const pageSubs = items.filter((it) => it.pageId === pg.id).map((it) => it.submission);
+    const updated = regenerateSinglePageLayout(pg, pageSubs);
+    if (!updated) {
+      setBanner({
+        type: 'err',
+        msg: isBn ? 'পুনর্বিন্যাসের জন্য এই পৃষ্ঠায় কোনো লেখা নেই।' : 'No entries on this page to regenerate.',
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      await SouvenirService.adminUpdatePage(pg.id, {
+        layoutTemplate: updated.layoutTemplate,
+        layoutMetadata: updated.layoutMetadata,
+      });
+      await loadWorkspace();
+      setBanner({
+        type: 'ok',
+        msg: isBn
+          ? `পৃষ্ঠা ${pg.pageNumber} স্মার্টভাবে পুনর্বিন্যস্ত হয়েছে (${updated.layoutTemplate})।`
+          : `Regenerated Page ${pg.pageNumber} layout (${updated.layoutTemplate}).`,
+      });
+    } catch (err: any) {
+      setBanner({ type: 'err', msg: err?.message || 'Page regeneration failed' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegenerateChapter = async (chapterId: string) => {
+    if (!edition) return;
+    setBusy(true);
+    try {
+      const assignMetas: SouvenirPageAssignmentMeta[] = items.map((it) => ({
+        pageId: it.pageId,
+        submissionId: it.submissionId,
+        positionRank: it.positionRank,
+        partIndex: it.partIndex,
+        partTotal: it.partTotal,
+        charOffsetStart: it.charOffsetStart,
+        charOffsetEnd: it.charOffsetEnd ?? null,
+        isFeaturedOnPage: it.isFeaturedOnPage,
+      }));
+      const plan = regenerateChapterLayout(
+        chapterId,
+        allApprovedPool,
+        chapters,
+        pages,
+        assignMetas,
+        { includeChapterDividers: false }
+      );
+      setAutoPlan({
+        pages: plan.pages,
+        assignments: plan.assignments,
+        stats: {
+          totalSubmissions: allApprovedPool.length,
+          totalPages: plan.pages.length,
+          lockedPagesPreserved: plan.skippedLockedCount,
+          templateVarietyCount: new Set(plan.pages.map((p) => p.layoutTemplate)).size,
+          consecutiveRepeatViolationsFixed: 0,
+          continuationSplits: 0,
+          chaptersCovered: 1,
+        },
+      });
+      setBanner({
+        type: 'ok',
+        msg: isBn
+          ? `অধ্যায়ের ${plan.affectedCount}টি আনলকড পাতা পুনর্বিন্যস্ত হয়েছে (${plan.skippedLockedCount}টি লকড পাতা অক্ষত)। Draft সংরক্ষণ করতে Apply করুন।`
+          : `Regenerated ${plan.affectedCount} unlocked chapter page(s) (${plan.skippedLockedCount} locked skipped). Review & Save as Draft.`,
+      });
+    } catch (err: any) {
+      setBanner({ type: 'err', msg: err?.message || 'Chapter regeneration failed' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddDedicatedPhotoPage = async (afterPage?: SouvenirPageModel) => {
+    if (!edition) return;
+    setBusy(true);
+    try {
+      const nextNum = pages.reduce((m, x) => Math.max(m, x.pageNumber), 0) + 1;
+      const newId = await SouvenirService.adminCreatePage(
+        edition.id,
+        {
+          pageNumber: nextNum,
+          titleBn: 'আলোকচিত্র গ্যালারি',
+          titleEn: 'Dedicated Photography Page',
+          subtitleBn: '',
+          subtitleEn: '',
+          layoutTemplate: 'full_page_photography',
+          chapterId: afterPage?.chapterId || chapters[0]?.id || null,
+          visualTheme: 'archival_sepia',
+          pageKind: 'editorial',
+          layoutMetadata: {
+            isDedicatedPhotoPage: true,
+            imagePlacement: 'full_width',
+            imageSize: 'large',
+            showCaptions: true,
+          },
+          isVisible: true,
+        },
+        adminName
+      );
+      await loadWorkspace();
+      setSelectedPageId(newId);
+      setBanner({
+        type: 'ok',
+        msg: isBn ? `নতুন আলোকচিত্র পৃষ্ঠা (${nextNum}) যুক্ত হয়েছে।` : `Added dedicated photography page (${nextNum}).`,
+      });
+    } catch (err: any) {
+      setBanner({ type: 'err', msg: err?.message || 'Could not add photo page' });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleApplyAutoPlanAsDraft = async () => {
     if (!edition || !autoPlan) return;
     setBusy(true);
     try {
-      // First save pages incrementally via apply plan (RPC resolves real UUIDs cleanly in one batch if we create pages or pass tempIds!)
-      // Map each tempId cleanly by ensuring existing pages are reused or new pages inserted, then apply assignments atomically:
       const existingNonAutoPages = pages.filter((p) => !p.isAutoGenerated);
       const createdIdMap = new Map<string, string>();
       const baseNum = existingNonAutoPages.reduce((m, p) => Math.max(m, p.pageNumber), 0) + 1;
@@ -339,22 +537,25 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
       const resolvedPagesPayload: Array<Record<string, any>> = [];
       for (let idx = 0; idx < autoPlan.pages.length; idx++) {
         const ap = autoPlan.pages[idx];
-        const targetId = await SouvenirService.adminCreatePage(
-          edition.id,
-          {
-            pageNumber: baseNum + idx + 10000, // safe temp offset before atomic renumber
-            titleBn: ap.titleBn,
-            titleEn: ap.titleEn,
-            subtitleBn: ap.subtitleBn,
-            subtitleEn: ap.subtitleEn,
-            layoutTemplate: ap.layoutTemplate,
-            chapterId: ap.chapterId,
-            visualTheme: ap.visualTheme,
-            pageKind: ap.pageKind,
-            isVisible: true,
-          },
-          adminName
-        );
+        const targetId = ap.existingPageId
+          ? ap.existingPageId
+          : await SouvenirService.adminCreatePage(
+              edition.id,
+              {
+                pageNumber: baseNum + idx + 10000, // safe temp offset before atomic renumber
+                titleBn: ap.titleBn,
+                titleEn: ap.titleEn,
+                subtitleBn: ap.subtitleBn,
+                subtitleEn: ap.subtitleEn,
+                layoutTemplate: ap.layoutTemplate,
+                chapterId: ap.chapterId,
+                visualTheme: ap.visualTheme,
+                pageKind: ap.pageKind,
+                layoutMetadata: ap.layoutMetadata,
+                isVisible: true,
+              },
+              adminName
+            );
         createdIdMap.set(ap.tempId, targetId);
         resolvedPagesPayload.push({
           id: targetId,
@@ -370,7 +571,7 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
           pageKind: ap.pageKind,
           layoutMetadata: ap.layoutMetadata,
           isVisible: true,
-          isAutoGenerated: true,
+          isAutoGenerated: ap.isAutoGenerated,
           displayRank: (idx + 1) * 1000,
         });
       }
@@ -892,6 +1093,22 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
                           </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          {pg.layoutMetadata?.isLocked && (
+                            <span
+                              className="p-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300"
+                              title={isBn ? 'লকড পাতা (Auto Layout সুরক্ষিত)' : 'Locked page'}
+                            >
+                              <Lock className="w-3 h-3" />
+                            </span>
+                          )}
+                          {pg.layoutMetadata?.manualPageBreakAfter && (
+                            <span
+                              className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black"
+                              title={isBn ? 'ম্যানুয়াল পেজ ব্রেক' : 'Manual page break after'}
+                            >
+                              BRK
+                            </span>
+                          )}
                           {prevSame && (
                             <span className="px-1 py-0.5 rounded bg-amber-200 text-amber-900 text-[9px] font-black" title="3 identical templates in a row">
                               RHYTHM
@@ -1015,20 +1232,103 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
                     <button
                       type="button"
                       disabled={busy}
+                      onClick={() => handleTogglePageLock(selectedPage)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                        selectedPage.layoutMetadata?.isLocked
+                          ? 'border-amber-600 bg-amber-100 text-amber-900'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {selectedPage.layoutMetadata?.isLocked ? (
+                        <Lock className="w-3.5 h-3.5" />
+                      ) : (
+                        <Unlock className="w-3.5 h-3.5" />
+                      )}
+                      {selectedPage.layoutMetadata?.isLocked
+                        ? isBn
+                          ? 'লক করা (আনলক)'
+                          : 'Locked'
+                        : isBn
+                          ? 'পৃষ্ঠা লক করুন'
+                          : 'Lock Page'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(selectedPage.layoutMetadata?.isLocked)}
+                      onClick={() => handleRegenerateSinglePage(selectedPage)}
+                      title={isBn ? 'শুধু এই পৃষ্ঠার লেআউট স্মার্টভাবে সাজান' : 'Regenerate only this unlocked page'}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 disabled:opacity-40 text-xs font-bold cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      {isBn ? 'পাতা পুনর্বিন্যাস' : 'Regen Page'}
+                    </button>
+                    {selectedPage.chapterId && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRegenerateChapter(selectedPage.chapterId!)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-purple-200 bg-purple-50 text-purple-900 hover:bg-purple-100 text-xs font-bold cursor-pointer"
+                      >
+                        <Wand2 className="w-3.5 h-3.5" />
+                        {isBn ? 'অধ্যায় পুনর্বিন্যাস' : 'Regen Chapter'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleAddDedicatedPhotoPage(selectedPage)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-bold cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      {isBn ? '+ ফটো পাতা' : '+ Photo Page'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        handleUpdatePageMetadata(selectedPage, {
+                          manualPageBreakAfter: !selectedPage.layoutMetadata?.manualPageBreakAfter,
+                        })
+                      }
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer ${
+                        selectedPage.layoutMetadata?.manualPageBreakAfter
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      {isBn ? 'পেজ ব্রেক' : 'Page Break'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
                       onClick={() => handleDuplicatePage(selectedPage)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      {isBn ? 'ডুপ্লিকেট' : 'Duplicate Design'}
+                      {isBn ? 'ডুপ্লিকেট' : 'Duplicate'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewViewport((v) => (v === 'spread' ? 'mobile' : 'spread'))}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold cursor-pointer"
-                    >
-                      {previewViewport === 'spread' ? <Monitor className="w-3.5 h-3.5" /> : <Smartphone className="w-3.5 h-3.5" />}
-                      {previewViewport === 'spread' ? (isBn ? 'স্প্রেড প্রিভিউ' : 'Double-Page') : (isBn ? 'মোবাইল প্রিভিউ' : 'Mobile View')}
-                    </button>
+                    <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white">
+                      {(['desktop', 'tablet', 'mobile'] as const).map((vp) => (
+                        <button
+                          key={vp}
+                          type="button"
+                          onClick={() => setPreviewViewport(vp)}
+                          className={`px-2 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                            previewViewport === vp ? 'bg-[#732824] text-white' : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                          title={vp}
+                        >
+                          {vp === 'desktop' ? (
+                            <Monitor className="w-3.5 h-3.5" />
+                          ) : vp === 'tablet' ? (
+                            <Tablet className="w-3.5 h-3.5" />
+                          ) : (
+                            <Smartphone className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -1115,41 +1415,120 @@ export const SouvenirLayoutManager: React.FC<SouvenirLayoutManagerProps> = ({
                   </label>
                 </div>
 
-                {/* Live Interactive Page Visual Mockup inside Studio */}
-                <div
-                  className={`rounded-xl border-2 border-[#D9C8AA] p-4 transition-all ${
-                    previewViewport === 'mobile' ? 'max-w-sm mx-auto' : 'w-full'
-                  }`}
-                  style={{
-                    backgroundColor:
-                      HERITAGE_VISUAL_THEMES.find((x) => x.id === selectedPage.visualTheme)?.paperHex || '#F4EBDD',
-                    color: selectedPage.visualTheme === 'midnight_ink' ? '#F4EBDD' : '#30251E',
-                  }}
-                >
-                  <div className="flex items-center justify-between text-[10px] uppercase tracking-widest opacity-80 border-b border-[#B69A69]/40 pb-1.5 mb-3">
-                    <span>{getTemplateMeta(selectedPage.layoutTemplate).nameEn}</span>
-                    <span>FOLIO {selectedPage.pageNumber}</span>
-                  </div>
-                  {pageItems.length === 0 ? (
-                    <div className="p-6 text-center text-xs opacity-75">
-                      {isBn
-                        ? 'এই পৃষ্ঠায় এখনো কোনো লেখা যুক্ত হয়নি (ড্র্যাগ করে বা "+ যোগ" দিয়ে যুক্ত করুন)।'
-                        : 'No stories assigned to this page yet. Drag or click +Add from left pool.'}
-                    </div>
-                  ) : (
-                    <div className={`grid gap-3 ${previewViewport === 'spread' && pageItems.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
-                      {pageItems.map((it, idx) => (
-                        <div key={it.id} className="p-3 rounded-lg border border-[#B69A69]/40 bg-black/5">
-                          <p className="text-[10px] font-bold uppercase opacity-75">
-                            #{idx + 1} {it.partTotal > 1 ? `• Part ${it.partIndex}/${it.partTotal}` : ''} {it.submission.sscBatch}
-                          </p>
-                          <p className="font-black text-sm mt-0.5 truncate">{it.submission.title}</p>
-                          <p className="text-xs opacity-80 truncate">{it.submission.contributorName}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                {/* Typography, Spacing, Alignment, Columns & Image Placement Controls */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs bg-slate-50/80 p-3 rounded-xl border border-slate-200">
+                  <label className="space-y-1 font-bold text-slate-700">
+                    <span>{isBn ? 'ছবির অবস্থান' : 'Image Place'}</span>
+                    <select
+                      value={selectedPage.layoutMetadata?.imagePlacement || 'auto'}
+                      onChange={(e) =>
+                        void handleUpdatePageMetadata(selectedPage, {
+                          imagePlacement: e.target.value as SouvenirImagePlacement,
+                        })
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="auto">{isBn ? 'স্বয়ংক্রিয়' : 'Auto'}</option>
+                      <option value="top">{isBn ? 'উপরে' : 'Top'}</option>
+                      <option value="left">{isBn ? 'বামে' : 'Left Side'}</option>
+                      <option value="right">{isBn ? 'ডানে' : 'Right Side'}</option>
+                      <option value="full_width">{isBn ? 'পূর্ণ প্রস্থ' : 'Full Width'}</option>
+                      <option value="essay_grid">{isBn ? 'ফটো গ্রিড' : 'Essay Grid'}</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 font-bold text-slate-700">
+                    <span>{isBn ? 'ছবির আকার' : 'Image Size'}</span>
+                    <select
+                      value={selectedPage.layoutMetadata?.imageSize || 'medium'}
+                      onChange={(e) =>
+                        void handleUpdatePageMetadata(selectedPage, {
+                          imageSize: e.target.value as SouvenirImageSize,
+                        })
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="compact">{isBn ? 'ছোট' : 'Compact'}</option>
+                      <option value="medium">{isBn ? 'মাঝারি' : 'Medium'}</option>
+                      <option value="large">{isBn ? 'বড়' : 'Large'}</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 font-bold text-slate-700">
+                    <span>{isBn ? 'কলাম সংখ্যা' : 'Columns'}</span>
+                    <select
+                      value={String(selectedPage.layoutMetadata?.typography?.columns || 1)}
+                      onChange={(e) =>
+                        void handleUpdatePageMetadata(selectedPage, {
+                          typography: { columns: Number(e.target.value) === 2 ? 2 : 1 },
+                        })
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="1">{isBn ? '১ কলাম' : '1 Column'}</option>
+                      <option value="2">{isBn ? '২ কলাম' : '2 Columns'}</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 font-bold text-slate-700">
+                    <span>{isBn ? 'অ্যালাইনমেন্ট' : 'Alignment'}</span>
+                    <select
+                      value={selectedPage.layoutMetadata?.typography?.alignment || 'left'}
+                      onChange={(e) =>
+                        void handleUpdatePageMetadata(selectedPage, {
+                          typography: { alignment: e.target.value as SouvenirTextAlignment },
+                        })
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="left">{isBn ? 'বাম' : 'Left'}</option>
+                      <option value="justify">{isBn ? 'জাস্টিফাই' : 'Justify'}</option>
+                      <option value="center">{isBn ? 'মাঝখানে' : 'Center'}</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 font-bold text-slate-700">
+                    <span>{isBn ? 'ফাঁকা জায়গা' : 'Spacing'}</span>
+                    <select
+                      value={selectedPage.layoutMetadata?.spacing || 'balanced'}
+                      onChange={(e) =>
+                        void handleUpdatePageMetadata(selectedPage, {
+                          spacing: e.target.value as SouvenirPageSpacing,
+                        })
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="compact">{isBn ? 'কমপ্যাক্ট' : 'Compact'}</option>
+                      <option value="balanced">{isBn ? 'ভারসাম্যপূর্ণ' : 'Balanced'}</option>
+                      <option value="airy">{isBn ? 'প্রশস্ত' : 'Airy'}</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 pt-5 font-bold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedPage.layoutMetadata?.showCaptions !== false}
+                      onChange={(e) =>
+                        void handleUpdatePageMetadata(selectedPage, { showCaptions: e.target.checked })
+                      }
+                      className="rounded border-slate-300"
+                    />
+                    <span>{isBn ? 'ক্যাপশন' : 'Captions'}</span>
+                  </label>
                 </div>
+
+                {/* Real Shared Magazine Page Live Preview (Matches Public Flipbook Renderer & CSS!) */}
+                <SouvenirMagazinePagePreview
+                  page={selectedPage}
+                  entries={pageItems.map((it) => ({
+                    submission: it.submission,
+                    assignment: {
+                      partIndex: it.partIndex,
+                      partTotal: it.partTotal,
+                      charOffsetStart: it.charOffsetStart,
+                      charOffsetEnd: it.charOffsetEnd,
+                      isFeaturedOnPage: it.isFeaturedOnPage,
+                    },
+                  }))}
+                  chapter={chapters.find((c) => c.id === selectedPage.chapterId) || null}
+                  language={uiLang}
+                  viewport={previewViewport}
+                />
 
                 {/* Exact Item Reordering Controls (Drag & Drop + Up/Down/Position/Move) */}
                 {pageItems.length > 0 && (

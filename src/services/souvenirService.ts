@@ -1220,6 +1220,7 @@ export const SouvenirService = {
       chapterId?: string | null;
       visualTheme?: SouvenirVisualTheme;
       pageKind?: 'opening' | 'divider' | 'editorial' | 'closing';
+      layoutMetadata?: Record<string, any>;
       isVisible?: boolean;
     },
     adminName: string
@@ -1237,6 +1238,7 @@ export const SouvenirService = {
         chapter_id: page.chapterId || null,
         visual_theme: page.visualTheme || 'heritage_ivory',
         page_kind: page.pageKind || 'editorial',
+        layout_metadata: page.layoutMetadata || {},
         is_visible: page.isVisible ?? true,
         is_published: false,
         display_rank: page.pageNumber * 1000,

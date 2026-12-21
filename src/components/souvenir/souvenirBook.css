@@ -2029,6 +2029,297 @@
   padding: 0.65rem;
 }
 
+/* ============================================================================
+   PRINT-QUALITY MAGAZINE EDITORIAL SYSTEM (SCOPED TO .souvenir-book-shell)
+   Removes repetitive card boxes/badges; preserves aspect ratios with zero overlap
+   ============================================================================ */
+
+.souvenir-book-shell .folio-page.parchment {
+  --mag-font-scale: 1;
+  --mag-line-height: 1.62;
+}
+
+.souvenir-book-shell .mag-article,
+.souvenir-book-shell .sample-page .mag-article {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0.35rem 0 0.65rem;
+  border-bottom: 1px solid rgba(73, 55, 41, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+  overflow: visible;
+  grid-template-columns: none;
+}
+
+.souvenir-book-shell .mag-article:last-child,
+.souvenir-book-shell .sample-page .mag-article:last-child {
+  border-bottom: none;
+  padding-bottom: 0.2rem;
+}
+
+.souvenir-book-shell .mag-article.has-photos.img-place-left,
+.souvenir-book-shell .mag-article.has-photos.img-place-right,
+.souvenir-book-shell .sample-page .mag-article.has-photos.img-place-left,
+.souvenir-book-shell .sample-page .mag-article.has-photos.img-place-right {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 0.65rem;
+  align-items: start;
+}
+
+.souvenir-book-shell .mag-article.has-photos.img-place-right,
+.souvenir-book-shell .sample-page .mag-article.has-photos.img-place-right {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+
+.souvenir-book-shell .mag-article.has-photos.img-place-full_width,
+.souvenir-book-shell .mag-article.has-photos.img-place-top,
+.souvenir-book-shell .mag-article.has-photos.img-place-essay_grid,
+.souvenir-book-shell .sample-page .mag-article.has-photos.img-place-full_width,
+.souvenir-book-shell .sample-page .mag-article.has-photos.img-place-top,
+.souvenir-book-shell .sample-page .mag-article.has-photos.img-place-essay_grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.souvenir-book-shell .mag-article-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.souvenir-book-shell .mag-title {
+  font-family: 'Playfair Display', 'Noto Serif Bengali', 'Kohinoor Bangla', Georgia, serif;
+  font-size: calc(clamp(0.95rem, 1.35vw, 1.18rem) * var(--mag-font-scale, 1));
+  font-weight: 800;
+  line-height: 1.28;
+  color: var(--page-ink, #30251E);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.souvenir-book-shell .mag-byline {
+  font-size: calc(0.69rem * var(--mag-font-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #6b533b;
+  margin: 0;
+  padding-bottom: 0.22rem;
+  border-bottom: 1px solid rgba(182, 154, 105, 0.35);
+}
+
+.souvenir-book-shell .mag-body {
+  font-size: calc(clamp(0.76rem, 1vw, 0.88rem) * var(--mag-font-scale, 1));
+  line-height: var(--mag-line-height, 1.62);
+  color: var(--page-ink, #30251E);
+  margin: 0.15rem 0 0;
+  text-align: left;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.souvenir-book-shell .mag-body p {
+  margin: 0 0 0.5em;
+}
+
+.souvenir-book-shell .mag-body p:last-child {
+  margin-bottom: 0;
+}
+
+.souvenir-book-shell .mag-body h1,
+.souvenir-book-shell .mag-body h2,
+.souvenir-book-shell .mag-body h3,
+.souvenir-book-shell .mag-body h4 {
+  font-weight: 800;
+  margin: 0.5em 0 0.25em;
+  color: #493729;
+  line-height: 1.3;
+}
+
+.souvenir-book-shell .mag-body blockquote {
+  margin: 0.45em 0;
+  padding: 0.25em 0.65em;
+  border-left: 2.5px solid #B69A69;
+  font-style: italic;
+  color: #48423B;
+  background: rgba(182, 154, 105, 0.08);
+}
+
+.souvenir-book-shell .mag-body ul,
+.souvenir-book-shell .mag-body ol {
+  margin: 0.35em 0 0.5em 1.2em;
+  padding: 0;
+}
+
+.souvenir-book-shell .mag-align-justify .mag-body {
+  text-align: justify;
+  hyphens: auto;
+}
+
+.souvenir-book-shell .mag-align-center .mag-body,
+.souvenir-book-shell .mag-align-center .mag-title,
+.souvenir-book-shell .mag-align-center .mag-byline {
+  text-align: center;
+}
+
+.souvenir-book-shell .mag-cols-2 .mag-body {
+  column-count: 2;
+  column-gap: 0.9rem;
+  column-rule: 1px solid rgba(182, 154, 105, 0.28);
+}
+
+.souvenir-book-shell .spacing-compact .mag-article {
+  padding: 0.2rem 0 0.4rem;
+  gap: 0.28rem;
+}
+
+.souvenir-book-shell .spacing-airy .mag-article {
+  padding: 0.55rem 0 0.9rem;
+  gap: 0.65rem;
+}
+
+/* Editorial photo containers — strictly bounded, aspect ratio preserved (contain) */
+.souvenir-book-shell .mag-photo-block {
+  min-width: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.souvenir-book-shell .mag-photo-grid.count-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.souvenir-book-shell .mag-photo-grid.count-3 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.souvenir-book-shell .mag-photo-grid.count-3 .mag-figure:first-child {
+  grid-column: 1 / -1;
+}
+
+.souvenir-book-shell .mag-photo-grid.count-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.souvenir-book-shell .mag-figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.souvenir-book-shell .mag-figure .card-photo-button {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  padding: 0.2rem;
+  border: 1px solid rgba(182, 154, 105, 0.48);
+  border-radius: 2px;
+  background: rgba(255, 250, 240, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  max-height: clamp(95px, 22vmin, 190px);
+}
+
+.souvenir-book-shell .mag-figure.orient-portrait .card-photo-button {
+  aspect-ratio: 3 / 4;
+  max-height: clamp(115px, 26vmin, 220px);
+}
+
+.souvenir-book-shell .mag-figure.orient-square .card-photo-button {
+  aspect-ratio: 1 / 1;
+  max-height: clamp(100px, 22vmin, 185px);
+}
+
+.souvenir-book-shell .mag-photo-block.size-compact .card-photo-button {
+  max-height: clamp(78px, 16vmin, 130px);
+}
+
+.souvenir-book-shell .mag-photo-block.size-large .card-photo-button,
+.souvenir-book-shell .is-photo-page .mag-figure .card-photo-button {
+  max-height: clamp(160px, 34vmin, 300px);
+}
+
+.souvenir-book-shell .mag-figure .card-photo {
+  position: static;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center;
+  display: block;
+}
+
+.souvenir-book-shell .mag-photo-caption {
+  font-size: 0.64rem;
+  font-style: italic;
+  line-height: 1.32;
+  color: #5c4b39;
+  text-align: center;
+  padding: 0 0.15rem;
+}
+
+.souvenir-book-shell .mag-inline-media-note {
+  width: fit-content;
+  margin-top: 0.25rem;
+  padding: 0.16rem 0.45rem;
+  border: 1px solid rgba(182, 154, 105, 0.5);
+  border-radius: 2px;
+  background: rgba(182, 154, 105, 0.12);
+  color: #493729;
+  font-size: 0.64rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .souvenir-book-shell .mag-article.has-photos.img-place-left,
+  .souvenir-book-shell .mag-article.has-photos.img-place-right,
+  .souvenir-book-shell .sample-page .mag-article.has-photos.img-place-left,
+  .souvenir-book-shell .sample-page .mag-article.has-photos.img-place-right {
+    grid-template-columns: 1fr;
+  }
+
+  .souvenir-book-shell .mag-cols-2 .mag-body {
+    column-count: 1;
+  }
+}
+
+/* Preview container helper scoped strictly under .souvenir-book-shell */
+.souvenir-book-shell.is-admin-editorial-preview {
+  background: transparent;
+  min-height: 0;
+  padding: 0;
+}
+
+.souvenir-book-shell.is-admin-editorial-preview .folio-page.parchment {
+  position: relative;
+  width: 100%;
+  height: auto;
+  min-height: 460px;
+  border: 1.5px solid #B69A69;
+  border-radius: 4px;
+  box-shadow: 0 10px 28px rgba(48, 37, 30, 0.16);
+  overflow: hidden;
+}
+
+.souvenir-book-shell.is-admin-editorial-preview .page-inner {
+  position: relative;
+  inset: auto;
+  min-height: 460px;
+  padding: clamp(14px, 2.5vw, 24px);
+}
+
 .souvenir-book-shell .tpl-page-minimalist_story .memory-card,
 .souvenir-book-shell .tpl-page-single_article .memory-card {
   padding: 0.6rem 0.9rem;

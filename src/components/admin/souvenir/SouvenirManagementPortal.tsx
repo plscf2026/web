@@ -29,6 +29,7 @@ import {
   Search,
   Settings,
   Smartphone,
+  Tablet,
   Trash2,
   UserCheck,
   Users,
@@ -42,6 +43,7 @@ import {
   DEFAULT_SOUVENIR_READER_SETTINGS,
   SouvenirAuditLog,
   SouvenirCategory,
+  SouvenirChapterModel,
   SouvenirDashboardStats,
   SouvenirEdition,
   SouvenirFeatureFlags,
@@ -55,10 +57,11 @@ import {
   SouvenirWaitingQueueItem,
 } from '../../../types/souvenir';
 import { AdminListFilters, SouvenirService } from '../../../services/souvenirService';
-import { formatBytes, formatDhakaDateTime, sanitizeSouvenirHtml } from '../../../utils/souvenirMedia';
+import { formatBytes, formatDhakaDateTime } from '../../../utils/souvenirMedia';
 import { SouvenirSubmissionModal } from './SouvenirSubmissionModal';
 import { SouvenirLayoutManager } from './SouvenirLayoutManager';
 import { SouvenirStaffManagementPanel } from './SouvenirStaffManagementPanel';
+import { SouvenirMagazinePagePreview } from '../../souvenir/SouvenirMagazinePagePreview';
 import {
   buildExcelSpreadsheetBlob,
   buildStorageReportCsv,
@@ -144,9 +147,13 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
   const [activeSubId, setActiveSubId] = useState<string | null>(null);
   const [storageAudit, setStorageAudit] = useState<SouvenirStorageAudit | null>(null);
   const [auditLogs, setAuditLogs] = useState<SouvenirAuditLog[]>([]);
-  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [previewSpreadMode, setPreviewSpreadMode] = useState<'single' | 'spread'>('spread');
+  const [previewLang, setPreviewLang] = useState<'bn' | 'en'>(uiLang);
   const [previewPageFilter, setPreviewPageFilter] = useState<string>('all');
+  const [previewChapters, setPreviewChapters] = useState<SouvenirChapterModel[]>([]);
   const [previewItemsByPage, setPreviewItemsByPage] = useState<Map<string, SouvenirSubmission[]>>(new Map());
+  const [previewAssignByPage, setPreviewAssignByPage] = useState<Map<string, Array<{ submission: SouvenirSubmission; assignment: any }>>>(new Map());
   const [busyExport, setBusyExport] = useState<string | null>(null);
   const [savingAccessToggle, setSavingAccessToggle] = useState(false);
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
@@ -180,12 +187,18 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
       setUnreadCount(Number((notifRes as any).unreadCount || 0));
 
       const map = new Map<string, SouvenirSubmission[]>();
+      const assignMap = new Map<string, Array<{ submission: SouvenirSubmission; assignment: any }>>();
       for (const item of layoutWs.items) {
         const list = map.get(item.pageId) || [];
         list.push(item.submission);
         map.set(item.pageId, list);
+        const aList = assignMap.get(item.pageId) || [];
+        aList.push({ submission: item.submission, assignment: item });
+        assignMap.set(item.pageId, aList);
       }
+      setPreviewChapters(layoutWs.chapters || []);
       setPreviewItemsByPage(map);
+      setPreviewAssignByPage(assignMap);
     } catch (err: any) {
       setBanner({ type: 'err', msg: err?.message || 'Could not load souvenir overview' });
     }
@@ -1431,7 +1444,7 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
         />
       )}
 
-      {/* ── SECTION 9: MOBILE / DESKTOP DRAFT & PUBLISHED PREVIEW ───────────── */}
+      {/* ── SECTION 9: UNIFIED LIVE MAGAZINE PREVIEW (SYNCED WITH PUBLIC FLIPBOOK) ── */}
       {section === 'preview' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1439,23 +1452,51 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
               <button
                 type="button"
                 onClick={() => setPreviewDevice('desktop')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
                   previewDevice === 'desktop' ? 'bg-[#732824] text-white' : 'bg-slate-100 text-slate-700'
                 }`}
               >
                 <Monitor className="w-3.5 h-3.5" />
-                {isBn ? 'কম্পিউটার প্রিভিউ' : 'Desktop Preview'}
+                {isBn ? 'ডেস্কটপ' : 'Desktop'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewDevice('tablet')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                  previewDevice === 'tablet' ? 'bg-[#732824] text-white' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                <Tablet className="w-3.5 h-3.5" />
+                {isBn ? 'ট্যাবলেট' : 'Tablet'}
               </button>
               <button
                 type="button"
                 onClick={() => setPreviewDevice('mobile')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
                   previewDevice === 'mobile' ? 'bg-[#732824] text-white' : 'bg-slate-100 text-slate-700'
                 }`}
               >
                 <Smartphone className="w-3.5 h-3.5" />
-                {isBn ? 'মোবাইল প্রিভিউ' : 'Mobile Preview'}
+                {isBn ? 'মোবাইল' : 'Mobile'}
               </button>
+              {previewDevice === 'desktop' && (
+                <select
+                  value={previewSpreadMode}
+                  onChange={(e) => setPreviewSpreadMode(e.target.value as 'single' | 'spread')}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+                >
+                  <option value="spread">{isBn ? 'ডাবল-পেজ স্প্রেড' : 'Double-Page Spread'}</option>
+                  <option value="single">{isBn ? 'একক পাতা' : 'Single Page'}</option>
+                </select>
+              )}
+              <select
+                value={previewLang}
+                onChange={(e) => setPreviewLang(e.target.value as 'bn' | 'en')}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+              >
+                <option value="bn">বাংলা</option>
+                <option value="en">English</option>
+              </select>
               <select
                 value={previewPageFilter}
                 onChange={(e) => setPreviewPageFilter(e.target.value)}
@@ -1473,7 +1514,7 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
               type="button"
               disabled={busyExport === 'pdf_book'}
               onClick={() => handleExport('pdf_book')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer"
             >
               <Download className="w-4 h-4" />
               {busyExport === 'pdf_book'
@@ -1487,57 +1528,34 @@ export const SouvenirManagementPortal: React.FC<SouvenirManagementPortalProps> =
           </div>
 
           <div
-            className={`mx-auto bg-[#f6ead3] border-4 border-[#835537] rounded-2xl p-5 sm:p-8 shadow-xl space-y-8 transition-all ${
-              previewDevice === 'mobile' ? 'max-w-[390px]' : 'max-w-4xl'
+            className={`mx-auto transition-all grid gap-5 ${
+              previewDevice === 'desktop' && previewSpreadMode === 'spread' && previewTargetPages.length > 1
+                ? 'grid-cols-1 xl:grid-cols-2 max-w-[1280px]'
+                : previewDevice === 'mobile'
+                  ? 'grid-cols-1 max-w-[390px]'
+                  : previewDevice === 'tablet'
+                    ? 'grid-cols-1 max-w-[740px]'
+                    : 'grid-cols-1 max-w-3xl'
             }`}
           >
-            <div className="text-center border-b border-amber-900/20 pb-4">
-              <p className="text-xs font-bold uppercase tracking-widest text-[#732824]">
-                {edition?.subtitleBn || 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর'}
-              </p>
-              <h3 className="text-2xl font-black text-[#352116] mt-1">
-                {edition?.titleBn || '৬৫ বছর পূর্তি স্মরণিকা গ্রন্থ'}
-              </h3>
-            </div>
-
-            {previewTargetPages.map((pg) => {
-              const list = previewItemsByPage.get(pg.id) || [];
-              return (
-                <div key={pg.id} className="space-y-4 border-b border-amber-900/15 pb-6 last:border-b-0">
-                  <div className="flex items-baseline justify-between border-b border-amber-900/20 pb-2">
-                    <h4 className="text-lg font-black text-[#732824]">
-                      {isBn ? `পৃষ্ঠা ${pg.pageNumber}: ${pg.titleBn}` : `Page ${pg.pageNumber}: ${pg.titleEn}`}
-                    </h4>
-                    <span className="text-xs font-semibold text-amber-900/70">{pg.layoutTemplate}</span>
-                  </div>
-                  {list.length === 0 ? (
-                    <p className="text-xs text-amber-900/60 italic">
-                      {isBn ? 'এই পৃষ্ঠায় এখনো কোনো লেখা যুক্ত হয়নি।' : 'Empty page'}
-                    </p>
-                  ) : (
-                    <div className="space-y-4">
-                      {list.map((it) => (
-                        <article key={it.id} className="bg-[#fff9ec] rounded-xl p-4 border border-amber-900/15 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <h5 className="text-base font-black text-[#352116]">{it.title}</h5>
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                              {it.publicationStatus}
-                            </span>
-                          </div>
-                          <p className="text-xs font-semibold text-amber-900/75">
-                            {it.contributorName} {it.sscBatch ? `• ${it.sscBatch}` : ''}
-                          </p>
-                          <div
-                            className="prose prose-sm max-w-none text-slate-800"
-                            dangerouslySetInnerHTML={{ __html: sanitizeSouvenirHtml(it.contentHtml) }}
-                          />
-                        </article>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {previewTargetPages.length === 0 ? (
+              <div className="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-600">
+                {isBn
+                  ? 'এখনো কোনো পৃষ্ঠা সাজানো হয়নি। "পেজ সাজান" থেকে Smart Auto Layout চালান অথবা নতুন পাতা যুক্ত করুন।'
+                  : 'No pages configured yet. Open Page & Layout to generate a Smart Auto Layout or add a page.'}
+              </div>
+            ) : (
+              previewTargetPages.map((pg) => (
+                <SouvenirMagazinePagePreview
+                  key={pg.id}
+                  page={pg}
+                  entries={previewAssignByPage.get(pg.id) || []}
+                  chapter={previewChapters.find((c) => c.id === pg.chapterId) || null}
+                  language={previewLang}
+                  viewport={previewDevice}
+                />
+              ))
+            )}
           </div>
         </div>
       )}
