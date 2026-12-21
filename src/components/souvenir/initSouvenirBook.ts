@@ -13,7 +13,12 @@ import {
   SouvenirVisualTheme,
 } from '../../types/souvenir';
 import { PublicSouvenirCatalogResponse, SouvenirService } from '../../services/souvenirService';
-import { resolvePlayableAudioUrl, sanitizeSouvenirHtml } from '../../utils/souvenirMedia';
+import {
+  normalizeSouvenirBodyHtml,
+  resolvePlayableAudioUrl,
+  sanitizeSouvenirHtml,
+  splitNormalizedHtmlIntoSafeLines,
+} from '../../utils/souvenirMedia';
 import {
   extractTextSlice,
   getTemplateMeta,
@@ -1711,7 +1716,7 @@ export function initSouvenirBook(
 
     const bodyNode = element('div', 'full-memory souvenir-rich-html');
     if (entry.contentHtml) {
-      bodyNode.innerHTML = sanitizeSouvenirHtml(entry.contentHtml);
+      bodyNode.innerHTML = normalizeSouvenirBodyHtml(entry.contentHtml) || sanitizeSouvenirHtml(entry.contentHtml);
     } else {
       bodyNode.textContent = entry.memory;
     }
@@ -2345,7 +2350,7 @@ export function initSouvenirBook(
     entry: SouvenirEntry,
     position: number,
     template: SouvenirPageTemplate,
-    meta?: SouvenirPageAssignmentMeta,
+    meta?: SouvenirPageAssignmentMeta & { isPreSlicedHtml?: boolean },
     pageMeta?: SouvenirPageLayoutMetadata
   ): HTMLElement {
     const isSlice = Boolean(meta && meta.partTotal > 1);
@@ -2400,13 +2405,15 @@ export function initSouvenirBook(
         template === 'minimalist_story' ||
         template === 'school_heritage');
 
-    // Preserve full formatted HTML paragraphs, headings, bold/italic & lists when not a partial slice
-    if (entry.contentHtml && !isSlice && !isVerse) {
+    // Preserve full normalized HTML (zero pasted font-size/style leaks; bold changes weight only)
+    const normalizedHtml = entry.contentHtml && !isVerse ? normalizeSouvenirBodyHtml(entry.contentHtml) : '';
+    const isPreSlicedHtml = Boolean((meta as any)?.isPreSlicedHtml);
+    if (normalizedHtml && (!isSlice || isPreSlicedHtml) && !isVerse) {
       const richBody = element(
         'div',
         `memory-excerpt souvenir-rich-html mag-body${useDropcap ? ' has-dropcap' : ''}`
       );
-      richBody.innerHTML = sanitizeSouvenirHtml(entry.contentHtml);
+      richBody.innerHTML = normalizedHtml;
       info.append(richBody);
     } else {
       const excerptEl = element(
@@ -2630,6 +2637,325 @@ export function initSouvenirBook(
     }
   }
 
+  /**
+   * Splits an overflowing live editorial entry at a safe paragraph/line/word boundary
+   * AFTER placing its images so zero words, emojis, bold formatting, or line breaks are clipped.
+   */
+  function splitEditorialEntryToFitMeasured(
+    entry: SouvenirEntry,
+    template: SouvenirPageTemplate,
+    pageMeta: SouvenirPageLayoutMetadata | undefined,
+    content: HTMLElement,
+    available: number,
+    position: number,
+    existingNodes: HTMLElement[]
+  ): Array<{ entry: SouvenirEntry; meta: SouvenirPageAssignmentMeta & { isPreSlicedHtml?: boolean } }> {
+    const isVerse = template === 'poetry_layout' || template === 'poem_columns';
+    const normalizedHtml = entry.contentHtml && !isVerse ? normalizeSouvenirBodyHtml(entry.contentHtml) : '';
+    const htmlBlocks = normalizedHtml ? splitNormalizedHtmlIntoSafeLines(normalizedHtml) : [];
+
+    const makeFitCheck = (candidate: SouvenirEntry, pos: number, partMeta?: SouvenirPageAssignmentMeta & { isPreSlicedHtml?: boolean }) => {
+      content.replaceChildren(...existingNodes, renderEditorialEntryCard(candidate, pos, template, partMeta, pageMeta));
+      return (content.scrollHeight || 0) <= available;
+    };
+
+    // Prefer splitting cleanly at paragraph/line HTML blocks to preserve bold/italic/underline/line-breaks
+    if (htmlBlocks.length >= 2) {
+      const blockChunks: string[] = [];
+      let cursor = 0;
+      let firstCap = available;
+      while (cursor < htmlBlocks.length) {
+        let lo = 1;
+        let hi = htmlBlocks.length - cursor;
+        let best = 0;
+        const nodesForPass = blockChunks.length === 0 ? existingNodes : [];
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          const candidate: SouvenirEntry = {
+            ...entry,
+            photos: blockChunks.length === 0 ? entry.photos : [],
+            contentHtml: htmlBlocks.slice(cursor, cursor + mid).join('\n'),
+          };
+          content.replaceChildren(
+            ...nodesForPass,
+            renderEditorialEntryCard(
+              candidate,
+              blockChunks.length === 0 ? position : 0,
+              template,
+              {
+                pageId: '',
+                submissionId: candidate.id,
+                positionRank: 1,
+                partIndex: blockChunks.length + 1,
+                partTotal: 2,
+                charOffsetStart: 0,
+                charOffsetEnd: null,
+                isFeaturedOnPage: blockChunks.length === 0,
+                isPreSlicedHtml: true,
+              },
+              pageMeta
+            )
+          );
+          if ((content.scrollHeight || 0) <= firstCap) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        // If even 1 block doesn't fit on a non-empty page, bail to move cleanly onto next fresh page
+        if (best === 0 && blockChunks.length === 0 && existingNodes.length > 0) {
+          return [];
+        }
+        const take = Math.max(1, best);
+        blockChunks.push(htmlBlocks.slice(cursor, cursor + take).join('\n'));
+        cursor += take;
+        firstCap = available;
+        if (blockChunks.length >= 20) break;
+      }
+
+      if (blockChunks.length >= 2) {
+        const total = blockChunks.length;
+        return blockChunks.map((chunkHtml, idx) => {
+          const sliceId = idx === 0 ? entry.id : `${entry.id}__part_${idx + 1}`;
+          return {
+            entry: {
+              ...entry,
+              id: sliceId,
+              photos: idx === 0 ? entry.photos : [],
+              contentHtml: chunkHtml,
+            },
+            meta: {
+              pageId: '',
+              submissionId: sliceId,
+              positionRank: idx + 1,
+              partIndex: idx + 1,
+              partTotal: total,
+              charOffsetStart: 0,
+              charOffsetEnd: null,
+              isFeaturedOnPage: idx === 0,
+              isPreSlicedHtml: true,
+            },
+          };
+        });
+      }
+    }
+
+    // Word-level fallback for single long paragraph (preserves all words & emojis safely!)
+    const rawText = (entry.memory || '').trim();
+    const words = rawText.split(/\s+/).filter(Boolean);
+    if (words.length <= 10) {
+      return makeFitCheck(entry, position)
+        ? [
+            {
+              entry,
+              meta: {
+                pageId: '',
+                submissionId: entry.id,
+                positionRank: 1,
+                partIndex: 1,
+                partTotal: 1,
+                charOffsetStart: 0,
+                charOffsetEnd: null,
+                isFeaturedOnPage: false,
+              },
+            },
+          ]
+        : [];
+    }
+
+    const chunks: string[] = [];
+    let start = 0;
+    while (start < words.length) {
+      let lo = 1;
+      let hi = words.length - start;
+      let best = 0;
+      const nodesForPass = chunks.length === 0 ? existingNodes : [];
+      while (lo <= hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const candidate: SouvenirEntry = {
+          ...entry,
+          photos: chunks.length === 0 ? entry.photos : [],
+          contentHtml: undefined,
+          memory: words.slice(start, start + mid).join(' '),
+        };
+        content.replaceChildren(
+          ...nodesForPass,
+          renderEditorialEntryCard(
+            candidate,
+            chunks.length === 0 ? position : 0,
+            template,
+            {
+              pageId: '',
+              submissionId: candidate.id,
+              positionRank: 1,
+              partIndex: chunks.length + 1,
+              partTotal: 2,
+              charOffsetStart: 0,
+              charOffsetEnd: null,
+              isFeaturedOnPage: chunks.length === 0,
+            },
+            pageMeta
+          )
+        );
+        if ((content.scrollHeight || 0) <= available) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (best === 0 && chunks.length === 0 && existingNodes.length > 0) {
+        return [];
+      }
+      const take = Math.max(1, best);
+      chunks.push(words.slice(start, start + take).join(' '));
+      start += take;
+      if (chunks.length >= 20) break;
+    }
+
+    const total = chunks.length;
+    return chunks.map((text, idx) => {
+      const sliceId = idx === 0 ? entry.id : `${entry.id}__part_${idx + 1}`;
+      return {
+        entry: {
+          ...entry,
+          id: sliceId,
+          photos: idx === 0 ? entry.photos : [],
+          contentHtml: undefined,
+          memory: text,
+        },
+        meta: {
+          pageId: '',
+          submissionId: sliceId,
+          positionRank: idx + 1,
+          partIndex: idx + 1,
+          partTotal: total,
+          charOffsetStart: 0,
+          charOffsetEnd: null,
+          isFeaturedOnPage: idx === 0,
+        },
+      };
+    });
+  }
+
+  /**
+   * Paginates a live editorial PageModel using REAL DOM measurement after placing images
+   * and normalizing body typography so NO live text is ever clipped or overlapped at the bottom.
+   */
+  function paginateEditorialPageModel(
+    baseModel: PageModel,
+    width: number,
+    height: number
+  ): PageModel[] {
+    if (!baseModel.items.length || baseModel.pageKind === 'divider' || baseModel.pageKind === 'closing' || baseModel.pageKind === 'opening') {
+      return [baseModel];
+    }
+
+    const tpl: SouvenirPageTemplate = baseModel.layoutTemplate || 'classic_multi_story';
+    const theme: SouvenirVisualTheme = baseModel.visualTheme || 'heritage_ivory';
+    const pm = baseModel.layoutMetadata || {};
+    const spacingClass = pm.spacing ? ` spacing-${pm.spacing}` : '';
+    const colsClass = pm.typography?.columns === 2 ? ' mag-cols-2' : '';
+    const alignClass = pm.typography?.alignment ? ` mag-align-${pm.typography.alignment}` : '';
+    const photoPageClass = pm.isDedicatedPhotoPage ? ' is-photo-page' : '';
+
+    const shell = element(
+      'section',
+      `folio-page parchment tpl-page-${tpl} theme-${theme} kind-${baseModel.pageKind || 'editorial'}${spacingClass}${colsClass}${alignClass}${photoPageClass}`
+    );
+    if (pm.typography?.fontScale) {
+      shell.style.setProperty('--mag-font-scale', String(Math.max(0.9, Math.min(1.2, Number(pm.typography.fontScale)))));
+    }
+    if (pm.typography?.lineHeight) {
+      shell.style.setProperty('--mag-line-height', String(Math.max(1.45, Math.min(1.9, Number(pm.typography.lineHeight)))));
+    }
+    const { inner, content } = pageInner(baseModel.type, 1, baseModel.sampleHeading);
+    shell.append(inner);
+
+    measure.style.width = `${width}px`;
+    measure.style.height = `${height}px`;
+    measure.replaceChildren(shell);
+
+    const available = Math.max(120, (content.clientHeight || height - 115) - 10);
+    const outPages: PageModel[] = [];
+
+    let curItems: SouvenirEntry[] = [];
+    let curMap = new Map<string, SouvenirPageAssignmentMeta>();
+
+    const flush = () => {
+      if (!curItems.length) return;
+      outPages.push({
+        ...baseModel,
+        items: curItems,
+        assignmentMap: curMap,
+      });
+      curItems = [];
+      curMap = new Map();
+    };
+
+    const renderExisting = () =>
+      curItems.map((it, idx) =>
+        renderEditorialEntryCard(it, idx, tpl, curMap.get(it.id), pm)
+      );
+
+    for (const entry of baseModel.items) {
+      const existingAssign = baseModel.assignmentMap?.get(entry.id);
+      const existingNodes = renderExisting();
+
+      // 1) Try placing the whole entry onto the current page
+      content.replaceChildren(
+        ...existingNodes,
+        renderEditorialEntryCard(entry, curItems.length, tpl, existingAssign, pm)
+      );
+      if ((content.scrollHeight || 0) <= available) {
+        curItems.push(entry);
+        if (existingAssign) curMap.set(entry.id, existingAssign);
+        continue;
+      }
+
+      // 2) If current page already has items, prefer keeping this article WHOLE on the next page
+      if (curItems.length > 0) {
+        content.replaceChildren(renderEditorialEntryCard(entry, 0, tpl, existingAssign, pm));
+        if ((content.scrollHeight || 0) <= available) {
+          flush();
+          curItems.push(entry);
+          if (existingAssign) curMap.set(entry.id, existingAssign);
+          continue;
+        }
+        // Entry is taller than a whole page — move to a fresh page first if it can't cleanly start here
+        flush();
+      }
+
+      // 3) Entry alone overflows a page — split cleanly at safe paragraph/line/word boundary
+      const slices = splitEditorialEntryToFitMeasured(
+        entry,
+        tpl,
+        pm,
+        content,
+        available,
+        0,
+        []
+      );
+      if (slices.length === 0) {
+        curItems.push(entry);
+        if (existingAssign) curMap.set(entry.id, existingAssign);
+        flush();
+      } else {
+        for (const sl of slices) {
+          flush();
+          curItems.push(sl.entry);
+          curMap.set(sl.entry.id, sl.meta);
+          flush();
+        }
+      }
+    }
+
+    flush();
+    measure.replaceChildren();
+    return outPages.length > 0 ? outPages : [baseModel];
+  }
+
   function buildLivePages(width: number, height: number): PageModel[] {
     const result: PageModel[] = [];
 
@@ -2680,7 +3006,7 @@ export function initSouvenirBook(
 
         if (itemsOnPage.length > 0 || isDividerKind) {
           const ch = pg.chapterId ? publishedChapters.find((c) => c.id === pg.chapterId) : undefined;
-          result.push({
+          const baseModel: PageModel = {
             type: 'memories',
             sampleHeading: language === 'bn' ? pg.titleBn : pg.titleEn,
             items: itemsOnPage,
@@ -2693,7 +3019,8 @@ export function initSouvenirBook(
               undefined,
             layoutMetadata: pg.layoutMetadata || {},
             assignmentMap: aMap,
-          });
+          };
+          result.push(...paginateEditorialPageModel(baseModel, width, height));
         }
       }
 

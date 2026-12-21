@@ -2036,20 +2036,22 @@
 
 .souvenir-book-shell .folio-page.parchment {
   --mag-font-scale: 1;
-  --mag-line-height: 1.62;
+  --mag-body-size: calc(clamp(0.79rem, 1.02vw, 0.9rem) * var(--mag-font-scale, 1));
+  --mag-line-height: 1.58;
 }
 
+/* Tighten editorial spacing so photo + text sit harmoniously without excessive blank space */
 .souvenir-book-shell .mag-article,
 .souvenir-book-shell .sample-page .mag-article {
   background: transparent;
   border: none;
   border-radius: 0;
   box-shadow: none;
-  padding: 0.35rem 0 0.65rem;
+  padding: 0.28rem 0 0.5rem;
   border-bottom: 1px solid rgba(73, 55, 41, 0.16);
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 0.35rem;
   min-width: 0;
   overflow: visible;
   grid-template-columns: none;
@@ -2115,31 +2117,69 @@
 }
 
 .souvenir-book-shell .mag-body {
-  font-size: calc(clamp(0.76rem, 1vw, 0.88rem) * var(--mag-font-scale, 1));
-  line-height: var(--mag-line-height, 1.62);
+  font-size: var(--mag-body-size);
+  line-height: var(--mag-line-height, 1.58);
   color: var(--page-ink, #30251E);
-  margin: 0.15rem 0 0;
+  margin: 0.12rem 0 0;
   text-align: left;
+  overflow: visible;
   overflow-wrap: break-word;
   word-break: break-word;
 }
 
-.souvenir-book-shell .mag-body p {
-  margin: 0 0 0.5em;
+/* Normalize ALL pasted/inline article body descendants to ONE uniform size & line height.
+   Bold changes font-weight ONLY, never font-size. */
+.souvenir-book-shell .mag-body p,
+.souvenir-book-shell .mag-body div,
+.souvenir-book-shell .mag-body span,
+.souvenir-book-shell .mag-body em,
+.souvenir-book-shell .mag-body i,
+.souvenir-book-shell .mag-body u,
+.souvenir-book-shell .mag-body li,
+.souvenir-book-shell .mag-body blockquote,
+.souvenir-book-shell .mag-body font,
+.souvenir-book-shell .mag-body small,
+.souvenir-book-shell .mag-body big,
+.souvenir-book-shell .mag-body h1,
+.souvenir-book-shell .mag-body h2,
+.souvenir-book-shell .mag-body h3,
+.souvenir-book-shell .mag-body h4,
+.souvenir-book-shell .mag-body h5,
+.souvenir-book-shell .mag-body h6 {
+  font-size: var(--mag-body-size) !important;
+  line-height: var(--mag-line-height, 1.58) !important;
+  font-family: inherit !important;
+  color: inherit !important;
+  letter-spacing: normal !important;
 }
 
-.souvenir-book-shell .mag-body p:last-child {
+.souvenir-book-shell .mag-body strong,
+.souvenir-book-shell .mag-body b {
+  font-weight: 700 !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  font-family: inherit !important;
+  color: inherit !important;
+}
+
+.souvenir-book-shell .mag-body p,
+.souvenir-book-shell .mag-body div {
+  margin: 0 0 0.42em;
+}
+
+.souvenir-book-shell .mag-body p:last-child,
+.souvenir-book-shell .mag-body div:last-child {
   margin-bottom: 0;
 }
 
 .souvenir-book-shell .mag-body h1,
 .souvenir-book-shell .mag-body h2,
 .souvenir-book-shell .mag-body h3,
-.souvenir-book-shell .mag-body h4 {
-  font-weight: 800;
-  margin: 0.5em 0 0.25em;
-  color: #493729;
-  line-height: 1.3;
+.souvenir-book-shell .mag-body h4,
+.souvenir-book-shell .mag-body h5,
+.souvenir-book-shell .mag-body h6 {
+  font-weight: 700 !important;
+  margin: 0.4em 0 0.2em;
 }
 
 .souvenir-book-shell .mag-body blockquote {
@@ -2219,15 +2259,15 @@
   position: relative;
   width: 100%;
   overflow: hidden;
-  padding: 0.2rem;
+  padding: 0.16rem;
   border: 1px solid rgba(182, 154, 105, 0.48);
   border-radius: 2px;
   background: rgba(255, 250, 240, 0.72);
   display: flex;
   align-items: center;
   justify-content: center;
-  aspect-ratio: 4 / 3;
-  max-height: clamp(95px, 22vmin, 190px);
+  aspect-ratio: 16 / 10;
+  max-height: clamp(92px, 21vmin, 178px);
 }
 
 .souvenir-book-shell .mag-figure.orient-portrait .card-photo-button {
@@ -2267,6 +2307,37 @@
   color: #5c4b39;
   text-align: center;
   padding: 0 0.15rem;
+}
+
+/* Ensure dropcap never distorts pasted/Bangla article typography */
+.souvenir-book-shell .mag-body.has-dropcap::first-letter {
+  float: left;
+  font-size: 2.1em;
+  line-height: 0.88;
+  padding-right: 0.12em;
+  font-weight: 800;
+  color: #493729;
+}
+
+/* Also normalize detail modal rich HTML body */
+.souvenir-book-shell .full-memory.souvenir-rich-html p,
+.souvenir-book-shell .full-memory.souvenir-rich-html div,
+.souvenir-book-shell .full-memory.souvenir-rich-html span,
+.souvenir-book-shell .full-memory.souvenir-rich-html li,
+.souvenir-book-shell .full-memory.souvenir-rich-html h1,
+.souvenir-book-shell .full-memory.souvenir-rich-html h2,
+.souvenir-book-shell .full-memory.souvenir-rich-html h3,
+.souvenir-book-shell .full-memory.souvenir-rich-html h4 {
+  font-size: 1rem !important;
+  line-height: 1.65 !important;
+  font-family: inherit !important;
+  color: inherit !important;
+}
+
+.souvenir-book-shell .full-memory.souvenir-rich-html strong,
+.souvenir-book-shell .full-memory.souvenir-rich-html b {
+  font-weight: 700 !important;
+  font-size: inherit !important;
 }
 
 .souvenir-book-shell .mag-inline-media-note {

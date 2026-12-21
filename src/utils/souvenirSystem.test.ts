@@ -10,6 +10,8 @@ import {
   extractPlainTextFromHtml,
   formatBytes,
   formatDhakaDateTime,
+  normalizeSouvenirBodyHtml,
+  splitNormalizedHtmlIntoSafeLines,
   validateAndCompressAudio,
   validateAudioFile,
   validateDocumentFile,
@@ -1078,16 +1080,63 @@ test('28. Public flipbook and Super Admin preview share the exact magazine CSS, 
   const previewSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/SouvenirMagazinePagePreview.tsx'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
 
-  // Both use sanitizeSouvenirHtml + magazine classes + bounded contain frames
+  // Both use normalizeSouvenirBodyHtml + magazine classes + bounded contain frames
   assert.ok(initSrc.includes('renderEditorialPhotos('), 'Public book must render all approved photos inline');
-  assert.ok(initSrc.includes('sanitizeSouvenirHtml(entry.contentHtml)'), 'Public book must render sanitized rich HTML paragraphs');
+  assert.ok(initSrc.includes('normalizeSouvenirBodyHtml(entry.contentHtml)'), 'Public book must normalize sanitized rich HTML paragraphs');
   assert.ok(initSrc.includes('mag-photo-caption'), 'Public book must render photo captions');
-  assert.ok(previewSrc.includes('sanitizeSouvenirHtml(sub.contentHtml)'), 'Admin preview must render sanitized rich HTML paragraphs');
+  assert.ok(previewSrc.includes('normalizeSouvenirBodyHtml(sub.contentHtml)'), 'Admin preview must normalize sanitized rich HTML paragraphs');
   assert.ok(previewSrc.includes('souvenirBook.css'), 'Admin preview must import the exact same stylesheet as public flipbook');
   assert.ok(previewSrc.includes('mag-photo-caption'), 'Admin preview must render photo captions');
   assert.ok(cssSrc.includes('.souvenir-book-shell .mag-figure .card-photo'), 'CSS must contain magazine photo rules');
   assert.ok(cssSrc.includes('.souvenir-book-shell .mag-cols-2 .mag-body'), 'CSS must support double-column magazine articles');
   assert.ok(cssSrc.includes('.souvenir-book-shell.is-admin-editorial-preview'), 'Preview styles must stay scoped under .souvenir-book-shell');
+});
+
+test('30. Article HTML normalization strips pasted font-size/style/class overrides while keeping bold, italics, emojis, paragraphs, and live DOM overflow pagination', async () => {
+  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+  const { default: createDOMPurify } = await import('dompurify');
+  const purifier = createDOMPurify(dom.window as any);
+
+  // Real-world iOS Notes paste (23px font-size + rgb color + class + span)
+  const iosPaste =
+    '<p class="p1" style="font-size: 23px; line-height: normal; color: rgb(0, 0, 0);"><span class="s1" style="font-family: UICTFontTextStyleBody;">দিন টি ছিলো অক্টোবর এর ৯ তারিখ সাল ২০২৪ । আমাদের এসএসসি ব্যাচ ২৫ এর শেষ ক্লাস ।</span></p>';
+  const normIos = normalizeSouvenirBodyHtml(iosPaste, purifier);
+  assert.equal(normIos.includes('font-size'), false, 'Pasted font-size: 23px must be stripped');
+  assert.equal(normIos.includes('style='), false, 'Inline style attributes must be stripped');
+  assert.equal(normIos.includes('class='), false, 'Pasted classes must be stripped');
+  assert.equal(normIos.includes('UICTFontTextStyleBody'), false, 'Pasted font-family must be stripped');
+  assert.ok(normIos.includes('দিন টি ছিলো অক্টোবর এর ৯ তারিখ সাল ২০২৪ । আমাদের এসএসসি ব্যাচ ২৫ এর শেষ ক্লাস ।'));
+
+  // Real-world Safari paste with bold, italic, emojis & trailing empty spacer div
+  const safariPaste =
+    '<span style="font-family: Helvetica Neue; font-size: 13px;">প্রথম লাইন! 🏆</span><br><div><p style="font-size: 13px;"><b>সত্যিই, জীবনের সেরা দিন!</b> 🥹❤️</p><p style="font-size: 13px;"><i>Those were the days!</i> ⚽</p></div><div><span><br></span></div>';
+  const normSafari = normalizeSouvenirBodyHtml(safariPaste, purifier);
+  assert.equal(normSafari.includes('font-size'), false);
+  assert.equal(normSafari.includes('Helvetica Neue'), false);
+  assert.ok(normSafari.includes('<b>সত্যিই, জীবনের সেরা দিন!</b>'), 'Bold tag must be preserved');
+  assert.ok(normSafari.includes('<i>Those were the days!</i>'), 'Italic tag must be preserved');
+  assert.ok(normSafari.includes('🏆') && normSafari.includes('🥹❤️') && normSafari.includes('⚽'), 'Emojis must be preserved');
+
+  // Heading tags pasted into body must normalize to bold paragraphs without blowing up size
+  const headingPaste = '<h1>Big Title</h1><p>Body line</p>';
+  const normHeading = normalizeSouvenirBodyHtml(headingPaste, purifier);
+  assert.equal(normHeading.includes('<h1'), false, 'Body headings must not render oversized h1');
+  assert.ok(normHeading.includes('<strong>Big Title</strong>'));
+
+  // Safe block splitting preserves every line/paragraph across continuation pages
+  const safeLines = splitNormalizedHtmlIntoSafeLines(normSafari);
+  assert.ok(safeLines.length >= 2, 'Paragraphs/lines must split into safe continuation blocks');
+  const joinedText = safeLines.join(' ');
+  assert.ok(joinedText.includes('প্রথম লাইন!') && joinedText.includes('সত্যিই, জীবনের সেরা দিন!') && joinedText.includes('Those were the days!'));
+
+  // CSS enforces uniform body size & bold-weight-only; initSouvenirBook runs DOM-measured pagination on live pages
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
+  const initSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
+  assert.ok(cssSrc.includes('--mag-body-size'), 'CSS must define a single uniform --mag-body-size variable');
+  assert.ok(cssSrc.includes('font-size: var(--mag-body-size) !important;'), 'All body descendants must lock to uniform font size');
+  assert.ok(cssSrc.includes('font-weight: 700 !important;') && cssSrc.includes('font-size: inherit !important;'), 'Bold must change weight only, never size');
+  assert.ok(initSrc.includes('function paginateEditorialPageModel('), 'Live pages must run DOM-measured overflow pagination');
+  assert.ok(initSrc.includes('splitEditorialEntryToFitMeasured('), 'Overflowing live articles must continue safely at paragraph/line/word boundaries');
 });
 
 test('29. Super Admin Page & Layout and Preview expose lock, selective regen, dedicated photo page, manual break, and unified responsive preview', () => {

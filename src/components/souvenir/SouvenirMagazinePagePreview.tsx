@@ -6,7 +6,7 @@ import {
   SouvenirPageModel,
   SouvenirSubmission,
 } from '../../types/souvenir';
-import { sanitizeSouvenirHtml } from '../../utils/souvenirMedia';
+import { normalizeSouvenirBodyHtml } from '../../utils/souvenirMedia';
 import { extractTextSlice } from '../../utils/souvenirEditorialEngine';
 import './souvenirBook.css';
 
@@ -217,7 +217,7 @@ export const SouvenirMagazinePagePreview: React.FC<SouvenirMagazinePagePreviewPr
                       {sub.contentHtml && !isSlice && !isVerse ? (
                         <div
                           className={`memory-excerpt souvenir-rich-html mag-body${useDropcap ? ' has-dropcap' : ''}`}
-                          dangerouslySetInnerHTML={{ __html: sanitizeSouvenirHtml(sub.contentHtml) }}
+                          dangerouslySetInnerHTML={{ __html: normalizeSouvenirBodyHtml(sub.contentHtml) }}
                         />
                       ) : (
                         <p className={`memory-excerpt mag-body${useDropcap ? ' has-dropcap' : ''}${isVerse ? ' is-verse' : ''}`}>

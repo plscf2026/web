@@ -490,6 +490,120 @@ export function sanitizeSouvenirHtml(dirtyHtml: string): string {
   });
 }
 
+/**
+ * Normalizes submitted/pasted article body HTML for print-magazine rendering:
+ * - Strips ALL pasted inline style, class, font-family, color, and font-size overrides
+ * - Strips legacy <font> tags and normalizes h1-h6 inside body text to bold paragraphs
+ * - Preserves 100% of words, emojis, paragraphs, line breaks (<br>), bold (<b>/<strong>),
+ *   italic (<i>/<em>), underline (<u>), lists (<ul>/<ol>/<li>), and blockquotes
+ * - Removes trailing/duplicate empty spacer blocks so pages have no excessive blank space
+ */
+export function normalizeSouvenirBodyHtml(
+  dirtyHtml: string,
+  purifier?: { sanitize: (dirty: string, cfg: any) => string }
+): string {
+  const activePurifier =
+    purifier || (typeof (DOMPurify as any)?.sanitize === 'function' ? DOMPurify : null);
+  const cleaned = activePurifier
+    ? activePurifier.sanitize(dirtyHtml || '', {
+        ALLOWED_TAGS: [
+          'p',
+          'br',
+          'b',
+          'strong',
+          'i',
+          'em',
+          'u',
+          'h1',
+          'h2',
+          'h3',
+          'h4',
+          'h5',
+          'h6',
+          'ul',
+          'ol',
+          'li',
+          'blockquote',
+          'div',
+          'span',
+          'font',
+        ],
+        ALLOWED_ATTR: [],
+        ALLOW_DATA_ATTR: false,
+        FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'form', 'input', 'img'],
+      })
+    : String(dirtyHtml || '')
+        .replace(/<(script|style|iframe|object|embed|svg|form|input|img)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+        .replace(/<(script|style|iframe|object|embed|svg|form|input|img)\b[^>]*\/?>/gi, '');
+
+  // Normalize pasted headings to bold paragraph text (never alter font size)
+  const out = String(cleaned)
+    .replace(/<\/?font\b[^>]*>/gi, '')
+    .replace(/<\/?span\b[^>]*>/gi, '')
+    .replace(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/gi, '<p><strong>$1</strong></p>')
+    // Convert plain spacer divs containing only <br>/whitespace into empty marker removed below
+    .replace(/<div>\s*(?:<br\s*\/?>\s*)+<\/div>/gi, '')
+    .replace(/<p>\s*(?:&nbsp;|\u00a0|\s|<br\s*\/?>)*<\/p>/gi, '')
+    // Collapse 3+ consecutive <br> into max 2
+    .replace(/(?:<br\s*\/?>\s*){3,}/gi, '<br><br>')
+    // Trim leading/trailing <br> and whitespace
+    .replace(/^(?:\s|<br\s*\/?>)+/gi, '')
+    .replace(/(?:\s|<br\s*\/?>)+$/gi, '')
+    .trim();
+
+  // Keep empty-check safe
+  return out;
+}
+
+/**
+ * Splits normalized article HTML into safe top-level blocks (paragraphs, divs,
+ * lists, blockquotes, or <br>-separated lines) so pagination can continue overflow
+ * onto the next page at a clean paragraph/line boundary without breaking HTML tags.
+ */
+export function splitNormalizedHtmlIntoSafeLines(normalizedHtml: string): string[] {
+  const html = (normalizedHtml || '').trim();
+  if (!html) return [];
+
+  const blocks: string[] = [];
+  const blockPattern = /<(p|div|blockquote|ul|ol)\b[^>]*>[\s\S]*?<\/\1>/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = blockPattern.exec(html)) !== null) {
+    const before = html.slice(lastIndex, match.index).replace(/^(?:\s|<br\s*\/?>)+|(?:\s|<br\s*\/?>)+$/gi, '').trim();
+    if (before) {
+      before
+        .split(/<br\s*\/?>/i)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((line) => blocks.push(`<p>${line}</p>`));
+    }
+    const rawBlock = match[0].trim();
+    // If a block is a <div> wrapping nested <p> tags, split inner <p> blocks cleanly
+    if (/^<div\b/i.test(rawBlock) && /<p\b/i.test(rawBlock)) {
+      const inner = rawBlock.replace(/^<div\b[^>]*>|<\/div>$/gi, '');
+      blocks.push(...splitNormalizedHtmlIntoSafeLines(inner));
+    } else if (/^<div\b/i.test(rawBlock)) {
+      const inner = rawBlock.replace(/^<div\b[^>]*>|<\/div>$/gi, '').trim();
+      if (inner) blocks.push(`<p>${inner}</p>`);
+    } else {
+      blocks.push(rawBlock);
+    }
+    lastIndex = match.index + match[0].length;
+  }
+
+  const tail = html.slice(lastIndex).replace(/^(?:\s|<br\s*\/?>)+|(?:\s|<br\s*\/?>)+$/gi, '').trim();
+  if (tail) {
+    tail
+      .split(/<br\s*\/?>/i)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((line) => blocks.push(`<p>${line}</p>`));
+  }
+
+  return blocks.filter((b) => b.replace(/<[^>]+>|&nbsp;|\s/gi, '').length > 0);
+}
+
 export function extractPlainTextFromHtml(html: string): string {
   if (!html) return '';
   if (typeof DOMParser === 'function') {
