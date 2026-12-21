@@ -105,6 +105,10 @@ import {
 import { ReunionStatsService } from '../services/reunionStatsService';
 import { calculateFinancialSummary } from '../utils/rules';
 import {
+  buildLinkedDonationByRegId,
+  isPaidRegistrationWithDonation,
+} from '../utils/eventRules';
+import {
   SupabaseService,
   SUPABASE_PROJECT_ID,
   getRegistrationsTableName,
@@ -496,7 +500,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Search & Column Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'former' | 'current'>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'pending' | 'refunded'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'paid_with_donation' | 'pending' | 'refunded'>('all');
   const [gateFilter, setGateFilter] = useState<'all' | 'entry' | 'back' | 'not_entered' | 'in' | 'out'>('all');
   const [foodFilter, setFoodFilter] = useState<string>('all');
   const [tshirtFilter, setTshirtFilter] = useState<'all' | 'given' | 'pending'>('all');
@@ -564,6 +568,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           schedulePendingCountRefresh(1500);
           if (active) {
             void fetchSupabaseRegistrationsForYear(selectedYear, true);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'donations' },
+        () => {
+          if (active) {
+            void SupabaseService.fetchDonations(selectedYear)
+              .then((res) => {
+                if (active && res.data) {
+                  setDonations(res.data);
+                  AppStore.saveDonations(res.data);
+                }
+              })
+              .catch(() => {});
           }
         }
       )
@@ -1124,6 +1144,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const guardiansByStudent = groupGuardiansByStudent(guardians, selectedYear);
   const confirmedGuardianCount = countConfirmedGuardianBookings(guardians, selectedYear);
+  const linkedDonationByRegId = buildLinkedDonationByRegId(donations);
 
   // Filtered registrations for selected year with comprehensive column filters
   const filteredRegistrationsUnsorted = registrationsForYear.filter((r) => {
@@ -1131,7 +1152,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const matchSearch = matchesStudentOrGuardianSearch(r, linkedGuardians, searchTerm);
 
     const matchCategory = categoryFilter === 'all' || r.category === categoryFilter;
-    const matchStatus = statusFilter === 'all' || r.paymentStatus === statusFilter;
+    const matchStatus =
+      statusFilter === 'all' ||
+      (statusFilter === 'paid_with_donation'
+        ? isPaidRegistrationWithDonation(r, linkedDonationByRegId)
+        : r.paymentStatus === statusFilter);
 
     // Gate Attendance Filter (ENTRY / BACK / NOT_ENTERED)
     const gStatus = getStudentGateStatus(r);
@@ -3120,6 +3145,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   >
                     <option value="all">All Payment Statuses (সকল পেমেন্ট স্ট্যাটাস)</option>
                     <option value="paid">PAID & VERIFIED (পরিশোধিত)</option>
+                    <option value="paid_with_donation">Paid with Donation (ডোনেশনসহ পেমেন্ট)</option>
                     <option value="pending">PENDING (অপেক্ষমান)</option>
                     <option value="refunded">REFUNDED / CANCELLED (বাতিল)</option>
                   </select>

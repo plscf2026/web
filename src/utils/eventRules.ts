@@ -656,3 +656,79 @@ export function aggregatePaymentAnalytics(
     paymentByYear,
   };
 }
+
+export interface LinkedDonationStatusEntry {
+  id: string;
+  paymentStatus?: string | null;
+  amount: number;
+}
+
+/**
+ * Indexes registration-linked donation records keyed by uppercase registration ID
+ * for records whose ID follows the canonical `DON-<registrationId>` pattern.
+ */
+export function buildLinkedDonationByRegId(
+  donations: Array<LinkedDonationStatusEntry> = []
+): Map<string, LinkedDonationStatusEntry> {
+  const map = new Map<string, LinkedDonationStatusEntry>();
+  if (!Array.isArray(donations)) return map;
+  for (const d of donations) {
+    const rawId = String(d?.id || '').trim().toUpperCase();
+    if (!rawId.startsWith('DON-')) continue;
+    const regId = rawId.slice(4);
+    if (regId) {
+      map.set(regId, d);
+    }
+  }
+  return map;
+}
+
+/**
+ * Authoritative read-only predicate for the "Paid with Donation (ডোনেশনসহ পেমেন্ট)"
+ * payment status filter in All Student Bookings & Registrations.
+ *
+ * Includes ONLY successfully paid production registrations with an additional
+ * verified donation strictly > BDT 0, excluding registration-only, pending,
+ * failed, refunded, sandbox, unapproved manual entries, and rows whose linked
+ * `DON-<regId>` donation record is refunded/failed/pending or <= 0.
+ */
+export function isPaidRegistrationWithDonation(
+  reg: Pick<
+    RegistrationRecord,
+    'id' | 'paymentStatus' | 'donationAmount' | 'isManualRegistration' | 'financialApprovalStatus'
+  > & { gatewayEnvironment?: string | null },
+  linkedDonationByRegId?: Map<string, LinkedDonationStatusEntry>
+): boolean {
+  const payStatus = String(reg.paymentStatus || '').trim().toLowerCase();
+  if (payStatus !== 'paid') return false;
+
+  if (
+    reg.gatewayEnvironment &&
+    String(reg.gatewayEnvironment).trim().toLowerCase() === 'sandbox'
+  ) {
+    return false;
+  }
+
+  if (
+    reg.isManualRegistration &&
+    reg.financialApprovalStatus &&
+    String(reg.financialApprovalStatus).trim().toLowerCase() !== 'approved'
+  ) {
+    return false;
+  }
+
+  const donationAmount = Number(reg.donationAmount || 0);
+  if (!Number.isFinite(donationAmount) || donationAmount <= 0) return false;
+
+  if (linkedDonationByRegId && reg.id) {
+    const linked = linkedDonationByRegId.get(String(reg.id).trim().toUpperCase());
+    if (linked) {
+      const linkedStatus = String(linked.paymentStatus || '').trim().toLowerCase();
+      if (linkedStatus !== 'paid' || Number(linked.amount || 0) <= 0) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
