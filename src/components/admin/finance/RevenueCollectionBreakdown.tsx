@@ -604,11 +604,11 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
           </p>
         </div>
 
-        <div className="rounded-2xl p-4 bg-sky-50 border border-sky-200 flex flex-col justify-between gap-1.5">
+        <div className="rounded-2xl p-4 bg-sky-50 border border-sky-200 flex flex-col justify-between gap-1.5 min-w-0 overflow-hidden">
           <span className="text-[10px] font-black uppercase tracking-wide text-sky-800">
             Gross Collected (Incl. Fees)
           </span>
-          <strong className="text-xl sm:text-2xl font-black font-mono tabular-nums text-sky-950">
+          <strong className="text-lg xl:text-xl font-black font-mono tabular-nums text-sky-950 whitespace-nowrap">
             {formatBdtExact(data.grossCollectionsInclGateway)}
           </strong>
           <span className="text-[10px] text-sky-700">
@@ -616,11 +616,11 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
           </span>
         </div>
 
-        <div className="rounded-2xl p-4 bg-amber-50 border border-amber-200 flex flex-col justify-between gap-1.5">
+        <div className="rounded-2xl p-4 bg-amber-50 border border-amber-200 flex flex-col justify-between gap-1.5 min-w-0 overflow-hidden">
           <span className="text-[10px] font-black uppercase tracking-wide text-amber-800">
             Total Deductions (Fees / Adj)
           </span>
-          <strong className="text-xl sm:text-2xl font-black font-mono tabular-nums text-amber-950">
+          <strong className="text-lg xl:text-xl font-black font-mono tabular-nums text-amber-950 whitespace-nowrap">
             {data.totalDeductions > 0 ? '-' : ''}
             {formatBdtExact(data.totalDeductions)}
           </strong>

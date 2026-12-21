@@ -7,6 +7,7 @@ import {
   Clock,
   CreditCard,
   Eye,
+  FileDown,
   HeartHandshake,
   Info,
   Landmark,
@@ -31,6 +32,7 @@ import { CentralFinanceService } from '../../../services/centralFinanceService';
 import { formatBdtAmount } from '../../../utils/centralFinanceRules';
 import { FinanceAccountHistoryModal } from './FinanceAccountHistoryModal';
 import { RevenueCollectionBreakdown } from './RevenueCollectionBreakdown';
+import { OfficialFinancialReportModal } from './OfficialFinancialReportModal';
 import { Language } from '../../../types';
 
 interface FinanceOverviewViewProps {
@@ -81,6 +83,7 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
   const [showFormulaDetail, setShowFormulaDetail] = useState<string | null>(null);
   const [showCategoryBreakdown, setShowCategoryBreakdown] = useState(false);
   const [historyBucket, setHistoryBucket] = useState<FinanceAccountBucket | null>(null);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   // Database-driven Financial Transaction History state
   const [filters, setFilters] = useState<FinanceOverviewTransactionFilter>(DEFAULT_FILTERS);
@@ -222,6 +225,15 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
           >
             <PlusCircle className="w-4 h-4" />
             <span>{isBn ? 'খরচ যোগ করুন' : 'Add Expense'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setReportModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-[#881337] hover:bg-[#9F1239] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer min-h-[42px] shadow-xs"
+            title="Preview, Download PDF, or Print Official Financial Report"
+          >
+            <FileDown className="w-4 h-4" />
+            <span>{isBn ? 'আর্থিক প্রতিবেদন PDF' : 'Financial Report PDF'}</span>
           </button>
         </div>
       </div>
@@ -1251,6 +1263,13 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
           void loadTransactions();
           onDataChanged?.();
         }}
+      />
+
+      {/* Official Bilingual Financial Report PDF Preview / Download / Print Modal */}
+      <OfficialFinancialReportModal
+        isOpen={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        defaultLanguage={language === 'bn' ? 'bn' : 'en'}
       />
     </div>
   );

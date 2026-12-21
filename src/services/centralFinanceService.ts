@@ -28,6 +28,7 @@ import {
   FinanceRevenueBreakdown,
   FinanceRevenueSourceDetailsResponse,
   FinanceRevenueSourceKey,
+  OfficialFinancialReportData,
 } from '../types/centralFinance';
 import { validateFinanceDocumentFile } from '../utils/centralFinanceRules';
 
@@ -1299,6 +1300,55 @@ export class CentralFinanceService {
         items: [],
         error: formatSupabaseError(err, 'Failed to load source transactions.'),
       };
+    }
+  }
+
+  static async getOfficialReportData(params?: {
+    dateFrom?: string | null;
+    dateTo?: string | null;
+    eventYear?: number | null;
+  }): Promise<{ data?: OfficialFinancialReportData; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_get_official_report_data', {
+        p_date_from: params?.dateFrom || null,
+        p_date_to: params?.dateTo || null,
+        p_event_year: params?.eventYear || null,
+      });
+      if (error || !data?.success) {
+        return {
+          error: formatSupabaseError(error, 'Failed to generate official financial report data.'),
+        };
+      }
+      return { data: data as OfficialFinancialReportData };
+    } catch (err: any) {
+      return {
+        error: formatSupabaseError(err, 'Failed to generate official financial report data.'),
+      };
+    }
+  }
+
+  static async logReportGeneration(payload: {
+    reportRef: string;
+    language: 'en' | 'bn';
+    isAllTime: boolean;
+    dateFrom?: string | null;
+    dateTo?: string | null;
+    eventYear: number;
+    netRevenue: number;
+    totalExpenditure: number;
+    totalAvailableBalance: number;
+    isReconciled: boolean;
+  }): Promise<{ success: boolean; auditCode?: string; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_log_report_generation', {
+        p_payload: payload,
+      });
+      if (error || !data?.success) {
+        return { success: false, error: formatSupabaseError(error, 'Audit logging failed.') };
+      }
+      return { success: true, auditCode: data.auditCode };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Audit logging failed.') };
     }
   }
 }

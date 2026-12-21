@@ -877,3 +877,213 @@ export interface FinanceRevenueSourceDetailsResponse {
   items: FinanceRevenueSourceDetailItem[];
   error?: string;
 }
+
+export interface OfficialFinancialReportCategory {
+  id: string;
+  slug: string;
+  nameEn: string;
+  nameBn: string;
+  budgetAllocated: number;
+  sortOrder: number;
+  txCount: number;
+  cashExpenses: number;
+  bankExpenses: number;
+  personalAdvanceExpenses: number;
+  totalExpenses: number;
+}
+
+export interface OfficialFinancialReportExpenseItem {
+  expenseCode: string;
+  expenseDate: string;
+  categoryNameEn: string;
+  categoryNameBn: string;
+  title: string;
+  titleBn: string;
+  description: string;
+  descriptionBn: string;
+  vendorName: string;
+  paymentSource: string;
+  paymentMethod: string;
+  reference?: string | null;
+  amount: number;
+  status: string;
+  receiptMissing: boolean;
+  receiptCode?: string | null;
+}
+
+export interface OfficialFinancialReportSettlementRow {
+  code: string;
+  date: string;
+  description: string;
+  bankAccountLabel?: string | null;
+  bankRef?: string | null;
+  amount: number;
+  gatewaySettledAmount: number;
+  bankStatementCredit: number;
+  gatewayFeeDeducted: number;
+  reconciled: boolean;
+}
+
+export interface OfficialFinancialReportData {
+  success: boolean;
+  meta: {
+    reportRef: string;
+    eventYear: number;
+    institutionEn: string;
+    institutionBn: string;
+    eventNameEn: string;
+    eventNameBn: string;
+    operatingMode: FinanceOperatingMode;
+    isAllTime: boolean;
+    dateFrom: string | null;
+    dateTo: string | null;
+    generatedAt: string;
+    generatedAtDhaka: string;
+    lastSyncAt: string;
+    preparedByName: string;
+    docsAttachedCount: number;
+    missingReceiptCount: number;
+    missingReceiptAmount: number;
+  };
+  opening: {
+    openingCash: number;
+    openingBank: number;
+    openingPendingGateway: number;
+    totalOpeningBalance: number;
+  };
+  income: {
+    onlineRegBase: number;
+    onlineRegCount: number;
+    offlineReg: number;
+    offlineRegCount: number;
+    parentFee: number;
+    parentFeeCount: number;
+    otherReg: number;
+    onlineDonRegLinked: number;
+    onlineDonRegLinkedCount: number;
+    onlineDonStandalone: number;
+    onlineDonStandaloneCount: number;
+    offlineDon: number;
+    offlineDonCount: number;
+    patronSponsorship: number;
+    otherCashIncome: number;
+    otherCashIncomeCount: number;
+    approvedAdjAdd: number;
+    approvedAdjDed: number;
+    approvedAdjCount: number;
+    gatewayChargesOnReg: number;
+    gatewayChargesRegCount: number;
+    gatewayChargesOnSettlement: number;
+    refundsReg: number;
+    refundsRegCount: number;
+    refundsDon: number;
+    refundsDonCount: number;
+    totalRegistrationNet: number;
+    totalDonationNet: number;
+    grossExclGateway: number;
+    grossInclGateway: number;
+    totalDeductions: number;
+    netRevenue: number;
+  };
+  expenditure: {
+    categories: OfficialFinancialReportCategory[];
+    items: OfficialFinancialReportExpenseItem[];
+    approvedTotal: number;
+    cashTotal: number;
+    bankTotal: number;
+    personalAdvanceTotal: number;
+    pendingTotal: number;
+    pendingCount: number;
+    voidedCount: number;
+  };
+  cashFlow: {
+    cashInHand: {
+      openingCash: number;
+      offlineCollections: number;
+      otherCashReceipts: number;
+      bankToCash: number;
+      cashExpenses: number;
+      cashToBank: number;
+      cashAdjustmentsNet: number;
+      closingCash: number;
+    };
+    bankAccount: {
+      openingBank: number;
+      gatewaySettlements: number;
+      cashToBank: number;
+      otherBankCredits: number;
+      bankExpenses: number;
+      bankToCash: number;
+      closingBank: number;
+    };
+    gateway: {
+      openingUnsettled: number;
+      onlineCollections: number;
+      gatewayCharges: number;
+      refundsAndAdj: number;
+      settledIntoBank: number;
+      remainingPendingSettlement: number;
+    };
+    settlementRows: OfficialFinancialReportSettlementRow[];
+    settlementCount: number;
+    settlementDiscrepancyCount: number;
+    settlementDiscrepancyAmount: number;
+  };
+  liabilities: {
+    outstandingReimbursements: number;
+    pendingReimbursements: Array<{
+      code: string;
+      date: string;
+      personName: string;
+      amount: number;
+      paymentSource: string;
+      status: string;
+    }>;
+    pendingExpensesTotal: number;
+    pendingExpenses: Array<{
+      code: string;
+      date: string;
+      title: string;
+      titleBn: string;
+      categoryNameEn: string;
+      categoryNameBn: string;
+      vendorName: string;
+      paymentSource: string;
+      amount: number;
+      status: string;
+    }>;
+    refundsTotal: number;
+    refunds: Array<{
+      id: string;
+      date: string;
+      kind: 'REGISTRATION' | 'DONATION';
+      party: string;
+      method: string;
+      amount: number;
+    }>;
+    totalLiabilities: number;
+  };
+  monthlyTrend: Array<{
+    monthKey: string;
+    income: number;
+    expense: number;
+  }>;
+  reconciliation: {
+    isReconciled: boolean;
+    totalAvailableBalance: number;
+    pendingGatewaySettlement: number;
+    netSurplusOrDeficit: number;
+    cashLedgerDiff: number;
+    bankLedgerDiff: number;
+    pendingGatewayDiff: number;
+    availableBalanceDiff: number;
+    revenueIdentityDiff: number;
+    unexplainedDifference: number;
+    authoritative: {
+      availableCashBalance: number;
+      availableBankBalance: number;
+      totalAvailableBalance: number;
+      pendingSettlement: number;
+    } | null;
+  };
+}
