@@ -25,6 +25,9 @@ import {
   FinanceOverviewTransactionsResponse,
   FinancePublicProjection,
   FinanceReimbursement,
+  FinanceRevenueBreakdown,
+  FinanceRevenueSourceDetailsResponse,
+  FinanceRevenueSourceKey,
 } from '../types/centralFinance';
 import { validateFinanceDocumentFile } from '../utils/centralFinanceRules';
 
@@ -1237,6 +1240,64 @@ export class CentralFinanceService {
         auditLogs: [],
         approvalHistory: [],
         error: formatSupabaseError(err, 'Failed to load transaction audit history.'),
+      };
+    }
+  }
+
+  static async getRevenueBreakdown(): Promise<{
+    data?: FinanceRevenueBreakdown;
+    error?: string;
+    unavailable?: boolean;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_get_revenue_breakdown');
+      if (error || !data?.success) {
+        return {
+          error: formatSupabaseError(error, 'Failed to load authoritative revenue breakdown.'),
+          unavailable: isNetworkException(error),
+        };
+      }
+      return { data: data as FinanceRevenueBreakdown };
+    } catch (err: any) {
+      return {
+        error: formatSupabaseError(err, 'Failed to load authoritative revenue breakdown.'),
+        unavailable: isNetworkException(err),
+      };
+    }
+  }
+
+  static async getRevenueSourceDetails(
+    source: FinanceRevenueSourceKey,
+    limit = 20,
+    offset = 0
+  ): Promise<FinanceRevenueSourceDetailsResponse> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_get_revenue_source_details', {
+        p_source: source,
+        p_limit: limit,
+        p_offset: offset,
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          source,
+          totalCount: 0,
+          limit,
+          offset,
+          items: [],
+          error: formatSupabaseError(error, 'Failed to load source transactions.'),
+        };
+      }
+      return data as FinanceRevenueSourceDetailsResponse;
+    } catch (err: any) {
+      return {
+        success: false,
+        source,
+        totalCount: 0,
+        limit,
+        offset,
+        items: [],
+        error: formatSupabaseError(err, 'Failed to load source transactions.'),
       };
     }
   }

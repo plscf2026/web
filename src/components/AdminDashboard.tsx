@@ -443,6 +443,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [navSearchQuery, setNavSearchQuery] = useState('');
+  const [centralFinanceSectionReqKey, setCentralFinanceSectionReqKey] = useState(0);
 
   // Delete Booking Confirmation State (pop-up with mandatory reason)
   const [bookingToDelete, setBookingToDelete] = useState<RegistrationRecord | null>(null);
@@ -2671,7 +2672,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               registrations={registrations}
               isSuperAdmin={isSuperAdminAccount}
               onNavigateTab={(tab) => {
-                if (tab === 'dailyRegAnalytics' || tab === 'dailyPayAnalytics') {
+                if (tab === 'centralFinanceOverview') {
+                  if (isSuperAdminAccount) {
+                    setCentralFinanceSectionReqKey((k) => k + 1);
+                    handleTabChange('centralFinance');
+                  } else {
+                    handleTabChange('dailyAnalytics');
+                  }
+                } else if (tab === 'dailyRegAnalytics' || tab === 'dailyPayAnalytics') {
                   handleTabChange('dailyAnalytics');
                 } else if (tab === 'gateManagement') {
                   handleTabChange('gateManagement');
@@ -2688,6 +2696,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <CentralFinanceWorkspace
                 language={language}
                 isSuperAdmin={isSuperAdminAccount}
+                initialSection="overview"
+                sectionRequestKey={centralFinanceSectionReqKey}
               />
             </Suspense>
           )}

@@ -865,3 +865,148 @@ export function resolveUniqueCategoryVisuals<
 
   return result;
 }
+
+/**
+ * Exact integer-poisa arithmetic helpers (prevents IEEE-754 float drift on BDT amounts).
+ */
+export function toPoisa(amount: number | string | null | undefined): number {
+  const num = Number(amount ?? 0);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round(num * 100);
+}
+
+export function fromPoisa(poisa: number): number {
+  return poisa / 100;
+}
+
+export function addBdt(a: number | string | null | undefined, b: number | string | null | undefined): number {
+  return fromPoisa(toPoisa(a) + toPoisa(b));
+}
+
+export function subtractBdt(a: number | string | null | undefined, b: number | string | null | undefined): number {
+  return fromPoisa(toPoisa(a) - toPoisa(b));
+}
+
+export function sumBdt(values: Array<number | string | null | undefined>): number {
+  let total = 0;
+  for (const v of values) {
+    total += toPoisa(v);
+  }
+  return fromPoisa(total);
+}
+
+/**
+ * Consistent exact 2-decimal BDT formatter (e.g. ৳4,04,502.00 / ৳3,39,089.04)
+ * for authoritative reconciliation displays.
+ */
+export function formatBdtExact(amount: number | null | undefined): string {
+  return formatBdtAmount(amount, true);
+}
+
+export interface RevenueReconciliationInput {
+  onlineRegBase: number;
+  onlineRegParent: number;
+  offlineReg: number;
+  onlineDonRegLinked: number;
+  onlineDonStandalone: number;
+  offlineDon: number;
+  otherVerifiedIncome: number;
+  gatewayChargesOnRegistrations: number;
+  gatewayChargesOnSettlements?: number;
+  approvedRegAdditions?: number;
+  approvedRegDeductions?: number;
+  approvedDonAdditions?: number;
+  approvedDonDeductions?: number;
+  operatingMode?: FinanceOperatingMode;
+  legacyRegPortalTotalPaid: number;
+  legacyHandCashRegTotal?: number;
+}
+
+export interface RevenueReconciliationResult {
+  onlineRegistrationNet: number;
+  onlineDonationNet: number;
+  grossBeforeGateway: number;
+  grossInclGateway: number;
+  totalDeductions: number;
+  netAdjustments: number;
+  netVerifiedRevenue: number;
+  differenceFromLegacy: number;
+  explainedDifference: number;
+  unresolvedDifference: number;
+  isFullyReconciled: boolean;
+}
+
+/**
+ * Pure exact-decimal reconciliation helper verifying Total Revenue against
+ * source components and legacy Payment Management scope (SUM(total_paid)).
+ * Never hides or forces unresolved differences to zero.
+ */
+export function computeRevenueReconciliationSummary(
+  input: RevenueReconciliationInput
+): RevenueReconciliationResult {
+  const mode = input.operatingMode || 'HYBRID';
+  const onlineRegistrationNet = addBdt(input.onlineRegBase, input.onlineRegParent);
+  const onlineDonationNet = addBdt(input.onlineDonRegLinked, input.onlineDonStandalone);
+
+  const regAdd = toPoisa(input.approvedRegAdditions);
+  const regDed = toPoisa(input.approvedRegDeductions);
+  const donAdd = toPoisa(input.approvedDonAdditions);
+  const donDed = toPoisa(input.approvedDonDeductions);
+  const adjAddPoisa = regAdd + donAdd;
+  const adjDedPoisa = regDed + donDed;
+
+  const dbRegPoisa = toPoisa(onlineRegistrationNet) + toPoisa(input.offlineReg);
+  const dbDonPoisa = toPoisa(onlineDonationNet) + toPoisa(input.offlineDon);
+
+  const effRegPoisa =
+    mode === 'AUTO_SYNC'
+      ? dbRegPoisa
+      : mode === 'MANUAL_ADJUSTMENT'
+      ? regAdd - regDed
+      : dbRegPoisa + regAdd - regDed;
+
+  const effDonPoisa =
+    mode === 'AUTO_SYNC'
+      ? dbDonPoisa
+      : mode === 'MANUAL_ADJUSTMENT'
+      ? donAdd - donDed
+      : dbDonPoisa + donAdd - donDed;
+
+  const otherPoisa = toPoisa(input.otherVerifiedIncome);
+  const gwRegPoisa = toPoisa(input.gatewayChargesOnRegistrations);
+
+  const grossBeforeGatewayPoisa =
+    dbRegPoisa + dbDonPoisa + otherPoisa + (mode === 'AUTO_SYNC' ? 0 : adjAddPoisa);
+  const grossInclGatewayPoisa = grossBeforeGatewayPoisa + gwRegPoisa;
+  const totalDeductionsPoisa = gwRegPoisa + (mode === 'AUTO_SYNC' ? 0 : adjDedPoisa);
+  void input.gatewayChargesOnSettlements;
+
+  const netVerifiedRevenuePoisa = effRegPoisa + effDonPoisa + otherPoisa;
+  const legacyPoisa = toPoisa(input.legacyRegPortalTotalPaid);
+  const diffFromLegacyPoisa = netVerifiedRevenuePoisa - legacyPoisa;
+
+  const modeDiffPoisa = (effRegPoisa - dbRegPoisa) + (effDonPoisa - dbDonPoisa);
+  const explainedPoisa =
+    toPoisa(input.onlineDonStandalone) +
+    toPoisa(input.offlineDon) +
+    (toPoisa(input.offlineReg) - toPoisa(input.legacyHandCashRegTotal)) +
+    otherPoisa -
+    gwRegPoisa +
+    modeDiffPoisa;
+
+  const unresolvedPoisa = diffFromLegacyPoisa - explainedPoisa;
+
+  return {
+    onlineRegistrationNet,
+    onlineDonationNet,
+    grossBeforeGateway: fromPoisa(grossBeforeGatewayPoisa),
+    grossInclGateway: fromPoisa(grossInclGatewayPoisa),
+    totalDeductions: fromPoisa(totalDeductionsPoisa),
+    netAdjustments: fromPoisa(adjAddPoisa - adjDedPoisa),
+    netVerifiedRevenue: fromPoisa(netVerifiedRevenuePoisa),
+    differenceFromLegacy: fromPoisa(diffFromLegacyPoisa),
+    explainedDifference: fromPoisa(explainedPoisa),
+    unresolvedDifference: fromPoisa(unresolvedPoisa),
+    isFullyReconciled: unresolvedPoisa === 0,
+  };
+}

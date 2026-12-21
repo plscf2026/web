@@ -25,14 +25,20 @@ import {
   FinanceAdminDashboardSnapshot,
   FinanceOverviewTransactionFilter,
   FinanceOverviewTransactionItem,
+  FinanceRevenueBreakdown,
 } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
 import { formatBdtAmount } from '../../../utils/centralFinanceRules';
 import { FinanceAccountHistoryModal } from './FinanceAccountHistoryModal';
+import { RevenueCollectionBreakdown } from './RevenueCollectionBreakdown';
 import { Language } from '../../../types';
 
 interface FinanceOverviewViewProps {
   snapshot: FinanceAdminDashboardSnapshot;
+  revenueBreakdown?: FinanceRevenueBreakdown | null;
+  revenueLoading?: boolean;
+  revenueError?: string | null;
+  onRefreshRevenue?: () => void;
   language?: Language;
   onSyncNow: () => void;
   isSyncing: boolean;
@@ -57,6 +63,10 @@ const DEFAULT_FILTERS: FinanceOverviewTransactionFilter = {
 
 export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
   snapshot,
+  revenueBreakdown = null,
+  revenueLoading = false,
+  revenueError = null,
+  onRefreshRevenue,
   language = 'en',
   onSyncNow,
   isSyncing,
@@ -216,7 +226,17 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
         </div>
       </div>
 
-      {/* SECTION A: AVAILABLE BALANCE (TOP PRIORITY) */}
+      {/* TOTAL REVENUE & COLLECTION BREAKDOWN (TOP OF OVERVIEW, BEFORE AVAILABLE BALANCE) */}
+      <RevenueCollectionBreakdown
+        data={revenueBreakdown}
+        loading={revenueLoading}
+        error={revenueError}
+        language={language}
+        onRefresh={() => (onRefreshRevenue ? onRefreshRevenue() : onSyncNow())}
+        isRefreshing={isSyncing || revenueLoading}
+      />
+
+      {/* SECTION A: AVAILABLE BALANCE (STRICTLY SEPARATE FROM REVENUE & PENDING FUNDS) */}
       <section className="space-y-3" aria-label="Available Balance Summary">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
           <div>

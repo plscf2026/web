@@ -16,6 +16,7 @@ import {
 import {
   FinanceAdminDashboardSnapshot,
   FinanceExpenseRecord,
+  FinanceRevenueBreakdown,
 } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
 import { FinanceOverviewView } from './FinanceOverviewView';
@@ -52,20 +53,32 @@ interface CentralFinanceWorkspaceProps {
   language?: Language;
   isSuperAdmin: boolean;
   initialSection?: CentralFinanceSection;
+  sectionRequestKey?: number;
 }
 
 export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = ({
   language = 'en',
   isSuperAdmin,
   initialSection = 'overview',
+  sectionRequestKey,
 }) => {
   const isBn = language === 'bn';
   const [section, setSection] = useState<CentralFinanceSection>(initialSection);
   const [snapshot, setSnapshot] = useState<FinanceAdminDashboardSnapshot | null>(null);
+  const [revenueBreakdown, setRevenueBreakdown] = useState<FinanceRevenueBreakdown | null>(null);
+  const [revenueLoading, setRevenueLoading] = useState(true);
+  const [revenueError, setRevenueError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [unavailableError, setUnavailableError] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
+
+  // Sync section whenever parent explicitly requests a navigation jump
+  useEffect(() => {
+    if (sectionRequestKey !== undefined && sectionRequestKey > 0) {
+      setSection(initialSection);
+    }
+  }, [sectionRequestKey, initialSection]);
 
   // Expense & Hand Cash Entry Modals
   const [entryModalOpen, setEntryModalOpen] = useState(false);
@@ -73,13 +86,24 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
   const [handCashModalOpen, setHandCashModalOpen] = useState(false);
 
   const loadSnapshot = async () => {
-    const res = await CentralFinanceService.getAdminDashboard();
+    setRevenueLoading(true);
+    const [res, revRes] = await Promise.all([
+      CentralFinanceService.getAdminDashboard(),
+      CentralFinanceService.getRevenueBreakdown(),
+    ]);
     if (res.data) {
       setSnapshot(res.data);
       setUnavailableError(null);
     } else {
       setUnavailableError(res.error || 'Supabase financial service unavailable.');
     }
+    if (revRes.data) {
+      setRevenueBreakdown(revRes.data);
+      setRevenueError(null);
+    } else {
+      setRevenueError(revRes.error || 'Unable to load revenue breakdown.');
+    }
+    setRevenueLoading(false);
     setLoading(false);
   };
 
@@ -236,6 +260,10 @@ export const CentralFinanceWorkspace: React.FC<CentralFinanceWorkspaceProps> = (
               {section === 'overview' && (
                 <FinanceOverviewView
                   snapshot={snapshot}
+                  revenueBreakdown={revenueBreakdown}
+                  revenueLoading={revenueLoading}
+                  revenueError={revenueError}
+                  onRefreshRevenue={() => void loadSnapshot()}
                   language={language}
                   onSyncNow={() => void handleSyncNow()}
                   isSyncing={isSyncing}

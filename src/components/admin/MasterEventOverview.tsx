@@ -14,7 +14,7 @@ import {
   RegistrationRecord,
   Language,
 } from '../../types';
-import { FinanceAdminDashboardSnapshot } from '../../types/centralFinance';
+import { FinanceAdminDashboardSnapshot, FinanceRevenueBreakdown } from '../../types/centralFinance';
 import { AppStore } from '../../services/store';
 import { EventStore } from '../../services/eventStore';
 import { CentralFinanceService } from '../../services/centralFinanceService';
@@ -30,6 +30,7 @@ import {
   calculateDressWarehouseInventory,
   deriveMasterEventLedgerSummary,
   formatBdtAmount,
+  formatBdtExact,
 } from '../../utils/centralFinanceRules';
 
 interface MasterEventOverviewProps {
@@ -52,6 +53,8 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
 
   const [centralSnapshot, setCentralSnapshot] =
     useState<FinanceAdminDashboardSnapshot | null>(null);
+  const [revenueBreakdown, setRevenueBreakdown] =
+    useState<FinanceRevenueBreakdown | null>(null);
   const [transparencySummary, setTransparencySummary] =
     useState<FinancialTransparencySummary | null>(null);
   const [financeLoading, setFinanceLoading] = useState(true);
@@ -60,7 +63,13 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
     setFinanceLoading(true);
     try {
       if (isSuperAdmin) {
-        const res = await CentralFinanceService.getAdminDashboard();
+        const [res, revRes] = await Promise.all([
+          CentralFinanceService.getAdminDashboard(),
+          CentralFinanceService.getRevenueBreakdown(),
+        ]);
+        if (revRes.data) {
+          setRevenueBreakdown(revRes.data);
+        }
         if (res.data) {
           setCentralSnapshot(res.data);
           setFinanceLoading(false);
@@ -267,8 +276,10 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
               </div>
             </div>
             <button
-              onClick={() => onNavigateTab('dailyPayAnalytics')}
+              type="button"
+              onClick={() => onNavigateTab('centralFinanceOverview')}
               className="text-xs text-teal-700 hover:text-teal-900 font-bold flex items-center gap-1 cursor-pointer"
+              title="Open Central Financial Overview"
             >
               <span>Analytics</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -276,28 +287,62 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
           </div>
 
           <div className="space-y-3">
-            <div className="flex justify-between items-baseline">
-              <span className="text-xs font-bold text-slate-600">Total Revenue Collected</span>
-              <span className="text-2xl font-black text-teal-700 font-mono">
-                BDT {payAnalytics.totalAmountCollected.toLocaleString()}
+            <div className="flex justify-between items-baseline gap-2">
+              <span className="text-xs font-bold text-slate-600">
+                {isSuperAdmin && revenueBreakdown
+                  ? 'Total Net Revenue'
+                  : 'Total Revenue Collected'}
+              </span>
+              <span className="text-xl sm:text-2xl font-black text-teal-700 font-mono tabular-nums text-right">
+                {isSuperAdmin && revenueBreakdown
+                  ? formatBdtExact(revenueBreakdown.netVerifiedRevenue)
+                  : formatBdtExact(payAnalytics.totalAmountCollected)}
               </span>
             </div>
+
+            {isSuperAdmin && revenueBreakdown && (
+              <div className="text-[10px] text-slate-500 flex flex-wrap justify-between gap-x-3 gap-y-0.5 border-t border-slate-100 pt-1.5">
+                <span>
+                  Gross incl. fees:{' '}
+                  <strong className="font-mono text-slate-700">
+                    {formatBdtExact(revenueBreakdown.grossCollectionsInclGateway)}
+                  </strong>
+                </span>
+                <span>
+                  Reg. portal paid:{' '}
+                  <strong className="font-mono text-slate-700">
+                    {formatBdtExact(revenueBreakdown.paymentManagement.legacyRegPortalTotalPaid)}
+                  </strong>
+                </span>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-100">
                 <span className="text-[10px] text-teal-800 block font-bold">Successful Paid</span>
-                <span className="text-sm font-black text-teal-950 font-mono">{payAnalytics.totalSuccessfulPayments}</span>
+                <span className="text-sm font-black text-teal-950 font-mono">
+                  {isSuperAdmin && revenueBreakdown
+                    ? revenueBreakdown.paymentManagement.paidRegistrationsCount
+                    : payAnalytics.totalSuccessfulPayments}
+                </span>
               </div>
               <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-100">
                 <span className="text-[10px] text-amber-800 block font-bold">Pending Payments</span>
-                <span className="text-sm font-black text-amber-950 font-mono">{payAnalytics.pendingCount}</span>
+                <span className="text-sm font-black text-amber-950 font-mono">
+                  {isSuperAdmin && revenueBreakdown
+                    ? revenueBreakdown.paymentManagement.pendingPaymentsCount
+                    : payAnalytics.pendingCount}
+                </span>
               </div>
             </div>
 
             <div className="flex justify-between items-center text-xs text-slate-600 pt-1">
               <span>Today's Revenue:</span>
               <strong className="font-mono text-slate-900">
-                {payAnalytics.todayPaymentsCount} payments verified
+                {isSuperAdmin && revenueBreakdown
+                  ? revenueBreakdown.paymentManagement.todayVerifiedCount
+                  : payAnalytics.todayPaymentsCount}{' '}
+                payments verified
               </strong>
             </div>
           </div>

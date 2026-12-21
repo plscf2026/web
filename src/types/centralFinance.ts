@@ -744,3 +744,136 @@ export interface FinanceMutationImpactPreview {
   after: FinanceMutationImpactSnapshot;
   error?: string;
 }
+
+export type FinanceRevenueSourceKey =
+  | 'ONLINE_REGISTRATION'
+  | 'OFFLINE_REGISTRATION'
+  | 'ONLINE_DONATION'
+  | 'OFFLINE_DONATION'
+  | 'OTHER_INCOME'
+  | 'GATEWAY_CHARGES'
+  | 'REFUNDS'
+  | 'ADJUSTMENTS';
+
+export interface FinanceRevenueBreakdown {
+  success: boolean;
+  operatingMode: FinanceOperatingMode;
+  registrationMode: FinanceOperatingMode;
+  donationMode: FinanceOperatingMode;
+  computedAt: string;
+  netVerifiedRevenue: number;
+  grossCollectionsExclGateway: number;
+  grossCollectionsInclGateway: number;
+  totalDeductions: number;
+  onlineRegistration: {
+    baseFee: number;
+    parentFee: number;
+    net: number;
+    count: number;
+  };
+  offlineRegistration: {
+    net: number;
+    count: number;
+  };
+  onlineDonation: {
+    regLinked: number;
+    regLinkedCount: number;
+    standalone: number;
+    standaloneCount: number;
+    net: number;
+    count: number;
+  };
+  offlineDonation: {
+    net: number;
+    count: number;
+  };
+  otherVerifiedIncome: {
+    net: number;
+    count: number;
+  };
+  gatewayCharges: {
+    onRegistrations: number;
+    onRegistrationsCount: number;
+    onSettlements: number;
+    total: number;
+  };
+  refunds: {
+    registrations: number;
+    registrationsCount: number;
+    donations: number;
+    donationsCount: number;
+    total: number;
+    count: number;
+  };
+  adjustments: {
+    regAdditions: number;
+    regDeductions: number;
+    donAdditions: number;
+    donDeductions: number;
+    additions: number;
+    deductions: number;
+    net: number;
+    count: number;
+  };
+  excluded: {
+    internalTransfers: number;
+    openingBalances: number;
+  };
+  paymentManagement: {
+    legacyRegPortalTotalPaid: number;
+    paidRegistrationsCount: number;
+    todayVerifiedCount: number;
+    pendingPaymentsCount: number;
+    pendingPaymentsAmount: number;
+    failedPaymentsCount: number;
+  };
+  reconciliation: {
+    legacyRegPortalTotalPaid: number;
+    netVerifiedRevenue: number;
+    differenceTotal: number;
+    plusStandaloneOnlineDonations: number;
+    plusOfflineDonations: number;
+    plusOfflineRegistrationsDiff: number;
+    plusOtherVerifiedIncome: number;
+    lessGatewayChargesInLegacy: number;
+    plusOperatingModeAndAdjDiff: number;
+    explainedDifference: number;
+    unresolvedDifference: number;
+    isFullyReconciled: boolean;
+  };
+  separateBalances: {
+    availableCashBalance: number;
+    availableBankBalance: number;
+    totalAvailableBalance: number;
+    pendingGatewaySettlement: number;
+    totalBankSettlement: number;
+    totalApprovedExpenses: number;
+  };
+}
+
+export interface FinanceRevenueSourceDetailItem {
+  id: string;
+  date: string;
+  label: string;
+  sublabel?: string | null;
+  method: string;
+  channel: 'ONLINE' | 'OFFLINE';
+  reference?: string | null;
+  baseAmount?: number;
+  parentAmount?: number;
+  donationAmount?: number;
+  gatewayCharge: number;
+  netAmount: number;
+  grossAmount: number;
+  status: string;
+}
+
+export interface FinanceRevenueSourceDetailsResponse {
+  success: boolean;
+  source: FinanceRevenueSourceKey;
+  totalCount: number;
+  limit: number;
+  offset: number;
+  items: FinanceRevenueSourceDetailItem[];
+  error?: string;
+}
