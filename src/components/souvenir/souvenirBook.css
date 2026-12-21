@@ -489,8 +489,14 @@
   padding: clamp(12px, 2.9vmin, 30px);
 }
 
-.souvenir-book-shell .folio-page.even .page-inner { box-shadow: inset -7px 0 11px -10px #583d26; }
-.souvenir-book-shell .folio-page.odd .page-inner { box-shadow: inset 7px 0 11px -10px #583d26; }
+.souvenir-book-shell .folio-page.even .page-inner {
+  box-shadow: inset -7px 0 11px -10px #583d26;
+  padding-right: clamp(18px, 3.6vmin, 38px);
+}
+.souvenir-book-shell .folio-page.odd .page-inner {
+  box-shadow: inset 7px 0 11px -10px #583d26;
+  padding-left: clamp(18px, 3.6vmin, 38px);
+}
 
 .souvenir-book-shell .page-heading {
   flex: none;
@@ -514,12 +520,12 @@
 }
 
 .souvenir-book-shell .page-content {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
   display: grid;
   align-content: start;
-  gap: 4px;
+  gap: 8px;
 }
 
 .souvenir-book-shell .page-num {
@@ -527,7 +533,8 @@
   color: var(--muted);
   font-family: Georgia, serif;
   font-size: .75rem;
-  line-height: 1;
+  line-height: 1.2;
+  padding-top: 2px;
   text-align: center;
 }
 
@@ -634,15 +641,18 @@
 }
 
 .souvenir-book-shell .memory-card {
-  --gallery-width: clamp(92px, 29%, 166px);
+  --gallery-width: clamp(92px, 31%, 172px);
+  position: relative;
   display: grid;
   grid-template-columns: var(--gallery-width) minmax(0, 1fr);
   grid-template-areas: 'image info';
-  align-items: center;
-  gap: 8px;
+  align-items: start;
+  gap: clamp(8px, 1.4vw, 14px);
   min-height: 54px;
+  min-width: 0;
+  overflow: hidden;
   border-bottom: 1px solid #c8ae8d;
-  padding-bottom: 3px;
+  padding-bottom: 8px;
 }
 
 .souvenir-book-shell .memory-card.reverse {
@@ -651,42 +661,69 @@
 }
 
 .souvenir-book-shell .live-memory-page .page-content {
-  align-content: stretch;
-  grid-template-rows: repeat(var(--memory-count), minmax(0, 1fr));
-  max-height: calc(142px * var(--memory-count) - 4px);
+  align-content: start;
+  grid-auto-rows: auto;
+  gap: clamp(6px, 1.1vmin, 12px);
 }
 
 .souvenir-book-shell .live-memory-page .memory-card { min-height: 0; }
 
 .souvenir-book-shell .card-gallery {
   grid-area: image;
+  position: relative;
   min-width: 0;
   min-height: 0;
-  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  align-self: start;
   display: flex;
   flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
 }
 
 .souvenir-book-shell .card-photo-button {
   position: relative;
-  flex: 1 1 var(--photo-preview-height, 34px);
-  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: #e2ca9e55;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: clamp(96px, 24vmin, 210px);
+  min-height: 62px;
+  padding: 2px;
+  border: 1px solid rgba(156, 120, 83, 0.55);
+  border-radius: 4px;
+  background: rgba(226, 202, 158, 0.34);
+  overflow: hidden;
   cursor: zoom-in;
 }
 
 .souvenir-book-shell .card-photo {
-  position: absolute;
-  inset: 0;
+  position: static;
   display: block;
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  object-position: center;
   border-radius: 3px;
+}
+
+.souvenir-book-shell .card-info {
+  grid-area: info;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.souvenir-book-shell .memory-excerpt {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 
 .souvenir-book-shell .image-tabs {
@@ -1050,30 +1087,31 @@
   height: clamp(410px, calc(100svh - 258px), 760px);
 }
 
-.souvenir-book-shell .sample-page .page-heading { padding-bottom: 7px; }
-.souvenir-book-shell .sample-page .page-heading h2 { line-height: 1.17; }
+.souvenir-book-shell .sample-page .page-heading { padding-bottom: 6px; }
+.souvenir-book-shell .sample-page .page-heading h2 { line-height: 1.2; }
 .souvenir-book-shell .sample-page .page-content {
-  grid-template-rows: repeat(5, minmax(0, 1fr));
-  align-content: stretch;
-  gap: clamp(3px, .72vmin, 7px);
+  grid-auto-rows: auto;
+  align-content: start;
+  gap: clamp(8px, 1.3vmin, 14px);
 }
 
 .souvenir-book-shell .sample-page .memory-card {
-  grid-template-columns: clamp(58px, 22%, 141px) minmax(0, 1fr);
-  gap: clamp(8px, 1.2vw, 15px);
+  grid-template-columns: clamp(78px, 28%, 152px) minmax(0, 1fr);
+  gap: clamp(8px, 1.4vw, 15px);
   min-height: 0;
-  height: 100%;
-  padding-bottom: 4px;
+  height: auto;
+  padding-bottom: 8px;
 }
 
 .souvenir-book-shell .sample-page .memory-card.reverse {
-  grid-template-columns: minmax(0, 1fr) clamp(58px, 22%, 141px);
+  grid-template-columns: minmax(0, 1fr) clamp(78px, 28%, 152px);
 }
 
-.souvenir-book-shell .sample-page .card-gallery { height: 100%; min-height: 0; padding: 2px 0; }
+.souvenir-book-shell .sample-page .card-gallery { height: auto; min-height: 0; padding: 2px 0; }
 
 .souvenir-book-shell .sample-page .card-photo-button {
-  max-height: 116px;
+  max-height: clamp(88px, 20vmin, 155px);
+  aspect-ratio: 4 / 3;
   outline: 1px solid #9c7853;
   outline-offset: -1px;
 }
@@ -1870,16 +1908,29 @@
 
 .souvenir-book-shell .tpl-page-full_page_photography .card-photo,
 .souvenir-book-shell .tpl-page-photo_showcase .card-photo {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center;
+  border: 2px solid #EDE1CC;
+  background: rgba(237, 225, 204, 0.35);
+  box-shadow: 0 4px 12px rgba(48, 37, 30, 0.14);
+}
+
+.souvenir-book-shell .tpl-page-full_page_photography .card-photo-button,
+.souvenir-book-shell .tpl-page-photo_showcase .card-photo-button {
   aspect-ratio: 4 / 3;
-  object-fit: cover;
-  border: 3px solid #EDE1CC;
-  box-shadow: 0 6px 18px rgba(48, 37, 30, 0.18);
+  max-height: clamp(120px, 30vmin, 250px);
 }
 
 .souvenir-book-shell .tpl-then-now-photos {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.5rem;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .souvenir-book-shell .tpl-frame-then,
@@ -1891,19 +1942,25 @@
   font-size: 0.62rem;
   font-weight: 800;
   text-align: center;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .souvenir-book-shell .tpl-frame-then .tpl-tn-img {
+  display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
-  object-fit: cover;
+  object-fit: contain;
+  background: rgba(255, 248, 232, 0.7);
   filter: sepia(0.72) contrast(1.06);
 }
 
 .souvenir-book-shell .tpl-frame-now .tpl-tn-img {
+  display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
-  object-fit: cover;
+  object-fit: contain;
+  background: rgba(255, 248, 232, 0.7);
 }
 
 .souvenir-book-shell .tpl-page-quote_page .memory-card {

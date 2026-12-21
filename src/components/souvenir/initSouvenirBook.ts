@@ -1579,13 +1579,20 @@ export function initSouvenirBook(
     image.loading = full ? 'eager' : 'lazy';
     image.decoding = 'async';
     let selected = initialPhoto;
-    wrapper.append(image);
+    const enlarge = full ? null : createButton('card-photo-button', '');
+    if (enlarge) {
+      enlarge.setAttribute('aria-haspopup', 'dialog');
+      enlarge.addEventListener('click', () => openEntry(entry, selected));
+      enlarge.append(image);
+    }
+    wrapper.append(enlarge || image);
 
     function showPhoto(index: number): void {
       selected = index;
       const values = { n: num(index + 1) };
       image.src = entry.photos[index];
       image.alt = t('photoLabel', values);
+      enlarge?.setAttribute('aria-label', t('enlargePhoto', values));
     }
 
     showPhoto(selected);
@@ -2098,27 +2105,126 @@ export function initSouvenirBook(
     return { inner, content };
   }
 
-  function measurePages(type: 'index' | 'memories', width: number, height: number): SouvenirEntry[][] {
+  function splitLongEntryToFit(
+    entry: SouvenirEntry,
+    content: HTMLElement,
+    available: number,
+    rowFactory: (item: SouvenirEntry, pos: number) => HTMLElement
+  ): Array<{ entry: SouvenirEntry; partIndex: number; partTotal: number }> {
+    const rawText = (entry.memory || '').trim();
+    if (!rawText) return [{ entry, partIndex: 1, partTotal: 1 }];
+
+    content.replaceChildren(rowFactory(entry, 0));
+    if ((content.scrollHeight || 0) <= available || available <= 80) {
+      return [{ entry, partIndex: 1, partTotal: 1 }];
+    }
+
+    const words = rawText.split(/\s+/).filter(Boolean);
+    if (words.length <= 8) return [{ entry, partIndex: 1, partTotal: 1 }];
+
+    const chunks: string[] = [];
+    let start = 0;
+    while (start < words.length) {
+      let lo = 1;
+      let hi = words.length - start;
+      let best = 1;
+      while (lo <= hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const candidateText = words.slice(start, start + mid).join(' ');
+        const candidate: SouvenirEntry = {
+          ...entry,
+          // Keep photos only on part 1 so continuation pages stay clean & spacious
+          photos: chunks.length === 0 ? entry.photos : [],
+          memory: candidateText,
+        };
+        content.replaceChildren(rowFactory(candidate, 0));
+        if ((content.scrollHeight || 0) <= available) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      const nextChunk = words.slice(start, start + best).join(' ');
+      chunks.push(nextChunk);
+      start += best;
+      if (chunks.length >= 20) break; // safety guard
+    }
+
+    const total = chunks.length;
+    return chunks.map((text, idx) => ({
+      entry: {
+        ...entry,
+        id: idx === 0 ? entry.id : `${entry.id}__part_${idx + 1}`,
+        photos: idx === 0 ? entry.photos : [],
+        memory: text,
+      },
+      partIndex: idx + 1,
+      partTotal: total,
+    }));
+  }
+
+  function measurePages(
+    type: 'index' | 'memories',
+    width: number,
+    height: number,
+    sourceEntries: SouvenirEntry[] = entries,
+    heading?: string
+  ): Array<{ items: SouvenirEntry[]; assignmentMap?: Map<string, SouvenirPageAssignmentMeta> }> {
     const rowFactory = type === 'index' ? indexRow : memoryCard;
-    const { inner, content } = pageInner(type, 1);
+    const { inner, content } = pageInner(type, 1, heading);
+    if (heading) {
+      inner.classList.add('sample-measure-inner');
+    }
     measure.style.width = `${width}px`;
     measure.style.height = `${height}px`;
     measure.replaceChildren(inner);
-    const available = content.clientHeight || height - 100;
-    const groups: SouvenirEntry[][] = [[]];
-    for (const entry of entries) {
+    const available = Math.max(120, (content.clientHeight || height - 115) - 6);
+    const groups: Array<{ items: SouvenirEntry[]; assignmentMap: Map<string, SouvenirPageAssignmentMeta> }> = [
+      { items: [], assignmentMap: new Map() },
+    ];
+
+    const pushItem = (
+      item: SouvenirEntry,
+      partMeta?: { partIndex: number; partTotal: number }
+    ) => {
       let group = groups[groups.length - 1];
-      content.append(rowFactory(entry, group.length));
-      const fallbackHeight = content.childElementCount * (type === 'index' ? 45 : 58);
-      if (group.length && (content.scrollHeight || fallbackHeight) > available) {
-        group = [];
+      content.replaceChildren(...group.items.map((existing, i) => rowFactory(existing, i)));
+      content.append(rowFactory(item, group.items.length));
+      const fallbackHeight = content.childElementCount * (type === 'index' ? 45 : 74);
+      if (group.items.length > 0 && (content.scrollHeight || fallbackHeight) > available) {
+        group = { items: [], assignmentMap: new Map() };
         groups.push(group);
-        content.replaceChildren(rowFactory(entry, 0));
       }
-      group.push(entry);
+      group.items.push(item);
+      if (partMeta && partMeta.partTotal > 1) {
+        group.assignmentMap.set(item.id, {
+          pageId: '',
+          submissionId: item.id,
+          positionRank: group.items.length,
+          partIndex: partMeta.partIndex,
+          partTotal: partMeta.partTotal,
+          charOffsetStart: 0,
+          charOffsetEnd: null,
+          isFeaturedOnPage: false,
+        });
+      }
+    };
+
+    for (const entry of sourceEntries) {
+      if (type === 'memories') {
+        // First try fitting the whole entry onto its own measurement pass; split only if taller than a single page
+        const slices = splitLongEntryToFit(entry, content, available, rowFactory);
+        for (const sl of slices) {
+          pushItem(sl.entry, { partIndex: sl.partIndex, partTotal: sl.partTotal });
+        }
+      } else {
+        pushItem(entry);
+      }
     }
+
     measure.replaceChildren();
-    return groups;
+    return groups.filter((g) => g.items.length > 0);
   }
 
   function resolveDisplayedBodyText(entry: SouvenirEntry, meta?: SouvenirPageAssignmentMeta): string {
@@ -2451,16 +2557,16 @@ export function initSouvenirBook(
           'featured_story',
           'classic_multi_story',
           'alumni_memory',
-          'mixed_editorial_grid',
-          'photo_collage',
-          'minimalist_story',
+          'classic_multi_story',
+          'featured_story',
         ];
-        const measured = measurePages('memories', width, height);
+        const measured = measurePages('memories', width, height, unassigned);
         measured.forEach((group, idx) => {
           result.push({
             type: 'memories',
             sampleHeading: t('leaves'),
-            items: group,
+            items: group.items,
+            assignmentMap: group.assignmentMap,
             layoutTemplate: rhythmTemplates[idx % rhythmTemplates.length],
             visualTheme: idx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment',
             pageKind: 'editorial',
@@ -2471,9 +2577,9 @@ export function initSouvenirBook(
       if (result.length > 0) return result;
     }
 
-    const fallbackIndex = measurePages('index', width, height).map((items) => ({
+    const fallbackIndex = measurePages('index', width, height).map((group) => ({
       type: 'index' as const,
-      items,
+      items: group.items,
       layoutTemplate: 'classic_multi_story' as SouvenirPageTemplate,
       visualTheme: 'heritage_ivory' as SouvenirVisualTheme,
     }));
@@ -2481,12 +2587,12 @@ export function initSouvenirBook(
       'featured_story',
       'classic_multi_story',
       'alumni_memory',
-      'mixed_editorial_grid',
-      'minimalist_story',
+      'classic_multi_story',
     ];
-    const fallbackMemories = measurePages('memories', width, height).map((items, idx) => ({
+    const fallbackMemories = measurePages('memories', width, height).map((group, idx) => ({
       type: 'memories' as const,
-      items,
+      items: group.items,
+      assignmentMap: group.assignmentMap,
       layoutTemplate: rhythmCycle[idx % rhythmCycle.length],
       visualTheme: (idx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment') as SouvenirVisualTheme,
       pageKind: 'editorial' as const,
@@ -2498,24 +2604,14 @@ export function initSouvenirBook(
     return isSample || (entries.length === 0 && showSampleFallback);
   }
 
-  function buildSamplePages(): PageModel[] {
+  function buildSamplePages(width: number, height: number): PageModel[] {
     let index = 0;
     const bengali = language === 'bn';
-    const sampleCycle: SouvenirPageTemplate[] = [
-      'featured_story',
-      'classic_multi_story',
-      'photo_collage',
-      'alumni_memory',
-      'poetry_layout',
-      'teachers_message',
-    ];
-    return BOOK_DEMO.chapters.map((chapter, cIdx) => ({
-      type: 'memories',
-      sampleHeading: chapter[language],
-      layoutTemplate: sampleCycle[cIdx % sampleCycle.length],
-      visualTheme: cIdx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment',
-      pageKind: 'editorial',
-      items: chapter.memories.map(
+    const out: PageModel[] = [];
+
+    BOOK_DEMO.chapters.forEach((chapter, cIdx) => {
+      const chapterHeading = chapter[language];
+      const chapterEntries: SouvenirEntry[] = chapter.memories.map(
         ([category, role, year, titleBn, titleEn, authorBn, authorEn, memoryBn, memoryEn]) => {
           const image = BOOK_DEMO.photos[index];
           return {
@@ -2530,8 +2626,24 @@ export function initSouvenirBook(
             photos: image ? [image] : [],
           };
         }
-      ),
-    }));
+      );
+
+      // Measure cleanly per viewport so no sample memory or photo is ever clipped or overlaps text
+      const measured = measurePages('memories', width, height, chapterEntries, chapterHeading);
+      measured.forEach((group) => {
+        out.push({
+          type: 'memories',
+          sampleHeading: chapterHeading,
+          layoutTemplate: 'classic_multi_story',
+          visualTheme: cIdx % 2 === 0 ? 'heritage_ivory' : 'warm_parchment',
+          pageKind: 'editorial',
+          items: group.items,
+          assignmentMap: group.assignmentMap,
+        });
+      });
+    });
+
+    return out;
   }
 
   function toPhysical(folio: number): number {
@@ -2627,7 +2739,7 @@ export function initSouvenirBook(
     previousNode.replaceWith(replacement);
     desktop = doublePage;
     const innerWidth = desktop ? width / 2 : width;
-    pages = showingSampleMemories() ? buildSamplePages() : buildLivePages(innerWidth, height);
+    pages = showingSampleMemories() ? buildSamplePages(innerWidth, height) : buildLivePages(innerWidth, height);
     while (!isSample && pages.length < MIN_FOLIOS) {
       pages.push({ type: 'memories', items: [], reserved: true });
     }

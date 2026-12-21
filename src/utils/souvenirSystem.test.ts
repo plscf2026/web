@@ -864,51 +864,35 @@ test('24. Open Contribution Audio Memory & Photos sections include full Bengali 
   }
 });
 
-test('25. Full-Content Editorial Magazine Reader renders complete stories with zero truncation, zero ellipsis, and zero click-to-read modal triggers', () => {
-  const magSrc = fs.readFileSync(
-    path.join(ROOT, 'src/components/souvenir/SouvenirMagazineReader.tsx'),
-    'utf8'
-  );
+test('25. Souvenir Book keeps all content inside the flipbook (no duplicate archive below), contains images cleanly, and preserves animations & sound', () => {
   const pageSrc = fs.readFileSync(path.join(ROOT, 'src/components/SouvenirPage.tsx'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
   const initSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
 
-  // Integrated directly onto SouvenirPage without clicking, while cover opens the animated 3D flipbook with sound
-  assert.ok(pageSrc.includes('<SouvenirMagazineReader'), 'SouvenirPage must render SouvenirMagazineReader directly');
-  assert.ok(pageSrc.includes('setPublishedSubmissions'), 'SouvenirPage must store full published submissions in React state');
+  // Duplicate standalone archive must NOT be rendered underneath the interactive book
+  assert.equal(pageSrc.includes('<SouvenirMagazineReader'), false, 'SouvenirPage must not render duplicate SouvenirMagazineReader below the book');
+  assert.equal(pageSrc.includes('souvenir-magazine-archive'), false, 'Standalone archive section ID must not be present on SouvenirPage');
+
+  // Cover opens the animated 3D flipbook with sound effects
   assert.ok(pageSrc.includes('ensureTurnJs()'), 'SouvenirPage must preload Turn.js for instant animated book opening');
   assert.ok(pageSrc.includes('controllerRef.current?.openReader()'), 'Read Souvenir button must open the animated 3D book reader');
-  assert.ok(!pageSrc.includes('onRequestReadMode:'), 'Cover read button must open animated 3D book rather than intercepting to scroll');
-  assert.ok(!pageSrc.includes('onRequestSampleMode:'), 'Cover sample button must open animated 3D book rather than intercepting to scroll');
+  assert.ok(!pageSrc.includes('onRequestReadMode:'), 'Cover read button must open animated 3D book');
+  assert.ok(!pageSrc.includes('onRequestSampleMode:'), 'Cover sample button must open animated 3D book');
   assert.ok(pageSrc.includes('/assets/souvenir/audio/page-flip.mp3'), 'Page flip audio asset must remain wired');
   assert.ok(pageSrc.includes('/assets/souvenir/audio/cover-open.mp3'), 'Cover open audio asset must remain wired');
   assert.ok(cssSrc.includes('@keyframes sbCoverSwingOpen'), 'Cover swing-open animation must remain intact');
   assert.ok(cssSrc.includes('@keyframes sbClaspUnlock'), 'Brass clasp unlock animation must remain intact');
 
-  // Zero truncation or click-based reading inside SouvenirMagazineReader
-  assert.equal(magSrc.includes('Read More'), false, 'Must not contain Read More button');
-  assert.equal(magSrc.includes('আরও পড়ুন'), false, 'Must not contain Bengali Read More button');
-  assert.equal(magSrc.includes('line-clamp'), false, 'Must never clamp lines in magazine reader');
-  assert.equal(magSrc.includes('<dialog'), false, 'Must never use modal dialog to read stories');
-  assert.equal(magSrc.includes('text-overflow: ellipsis'), false, 'Must never use ellipsis truncation');
-  assert.equal(/contentPlain\.slice\(/.test(magSrc), false, 'Must never slice story body text');
-  assert.equal(/\.title\.slice\(/.test(magSrc), false, 'Must never slice story title');
-
-  // Complete editorial structure present
-  assert.ok(magSrc.includes('mag-story-title'), 'Must render complete title heading');
-  assert.ok(magSrc.includes('mag-story-byline'), 'Must render author name and batch/designation');
-  assert.ok(magSrc.includes('mag-story-content'), 'Must render complete description/content');
-  assert.ok(magSrc.includes('sanitizeSouvenirHtml'), 'Rich HTML stories must be sanitized with DOMPurify');
-  assert.ok(magSrc.includes('resolvePlayableAudioUrl'), 'Voice recordings must resolve playable blob URLs');
-
-  // Global CSS rules no longer truncate .memory-title, .memory-byline, or .memory-excerpt
-  assert.equal(cssSrc.includes('-webkit-line-clamp: 2'), false, 'Legacy 2-line clamp on sample excerpts must be removed');
-  assert.ok(cssSrc.includes('.mag-two-col-flow'), 'Desktop two-column magazine flow styles must exist');
-  assert.ok(cssSrc.includes('column-count: 2'), 'Desktop must use balanced 2-column magazine layout');
-  assert.ok(cssSrc.includes('column-count: 1'), 'Mobile must use single-column vertical layout');
+  // Image containment root-cause fix: wrapped inside card-photo-button, static in-flow, object-fit: contain
+  assert.ok(initSrc.includes("createButton('card-photo-button'"), 'Photos must be wrapped inside bounded card-photo-button container');
+  assert.ok(cssSrc.includes('position: static;') && cssSrc.includes('object-fit: contain;'), 'card-photo must stay in-flow with object-fit: contain');
+  assert.equal(cssSrc.includes('-webkit-line-clamp: 2'), false, 'Legacy 2-line clamp must remain removed');
   assert.equal(/^\s*(html|body|:root)\b/m.test(cssSrc), false, 'CSS must remain scoped to .souvenir-book-shell');
 
-  // Legacy initSouvenirBook no longer slices quotes/poems or forces click-to-open-modal on cards
+  // Smart height-aware pagination & long-article continuation
+  assert.ok(initSrc.includes('function splitLongEntryToFit'), 'Long articles must split cleanly onto continuation pages');
+  assert.ok(initSrc.includes('buildSamplePages(innerWidth, height)'), 'Sample memories must be paginated dynamically per viewport');
+  assert.ok(initSrc.includes('document.fonts?.ready'), 'Book must reflow after web fonts finish loading');
   assert.equal(initSrc.includes('bodyText.slice(0, 260)'), false, 'Quote text must not be sliced');
   assert.equal(initSrc.includes('entry.memory.trim().slice(0, 420)'), false, 'Poetry text must not be sliced');
 });
