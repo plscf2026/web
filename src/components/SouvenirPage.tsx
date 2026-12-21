@@ -21,6 +21,7 @@ import {
 import { SouvenirService } from '../services/souvenirService';
 import {
   initSouvenirBook,
+  ensureTurnJs,
   SouvenirBookController,
 } from './souvenir/initSouvenirBook';
 import { SouvenirMagazineReader } from './souvenir/SouvenirMagazineReader';
@@ -204,16 +205,6 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
   );
   const bgFetchAbortRef = useRef<AbortController | null>(null);
 
-  const scrollToMagazine = useCallback(() => {
-    if (typeof window === 'undefined') return;
-    window.requestAnimationFrame(() => {
-      const target = document.getElementById('souvenir-magazine-archive');
-      if (target) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    });
-  }, []);
-
   const refreshCaptchaOnly = async (): Promise<SouvenirVerificationChallenge | null> => {
     const reqId = ++captchaSeqRef.current;
     setCaptchaLoading(true);
@@ -303,7 +294,6 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
       }
 
       // Deep link support for sharing or audio QR codes: ?read=SUV-2027-XXXXXX
-      // Scroll directly to the full story inline on the page — no popup modal!
       if (typeof window !== 'undefined') {
         const sp = new URLSearchParams(window.location.search);
         const readId = sp.get('read');
@@ -311,6 +301,7 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
           setActiveSection('read');
           setForceSamplePreview(false);
           setHighlightedTrackingId(readId);
+          controllerRef.current?.openEntryByTrackingId(readId);
         }
       }
     } catch (err: any) {
@@ -330,18 +321,11 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
     const shell = shellRef.current;
     if (!shell || subRoute !== 'public') return;
 
+    // Preload Turn.js silently in the background so opening the animated 3D book feels instant
+    void ensureTurnJs().catch(() => undefined);
+
     const controller = initSouvenirBook(shell, latestLangRef.current, {
       onRequestSubmitMode: () => navigatePublicSection('submit'),
-      onRequestReadMode: () => {
-        setForceSamplePreview(false);
-        navigatePublicSection('read');
-        scrollToMagazine();
-      },
-      onRequestSampleMode: () => {
-        setForceSamplePreview(true);
-        navigatePublicSection('read');
-        scrollToMagazine();
-      },
       onLanguageChange: (nextLang) => handleBookLanguageChange(nextLang),
     });
     controllerRef.current = controller;
@@ -467,7 +451,9 @@ export function SouvenirPage({ language, onLanguageChange }: SouvenirPageProps) 
               onClick={() => {
                 setForceSamplePreview(false);
                 navigatePublicSection('read');
-                scrollToMagazine();
+                window.requestAnimationFrame(() => {
+                  controllerRef.current?.openReader();
+                });
               }}
               aria-pressed={activeSection === 'read'}
               className="souvenir-section-pill"

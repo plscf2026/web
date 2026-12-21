@@ -873,10 +873,17 @@ test('25. Full-Content Editorial Magazine Reader renders complete stories with z
   const cssSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/souvenirBook.css'), 'utf8');
   const initSrc = fs.readFileSync(path.join(ROOT, 'src/components/souvenir/initSouvenirBook.ts'), 'utf8');
 
-  // Integrated directly onto SouvenirPage without clicking
+  // Integrated directly onto SouvenirPage without clicking, while cover opens the animated 3D flipbook with sound
   assert.ok(pageSrc.includes('<SouvenirMagazineReader'), 'SouvenirPage must render SouvenirMagazineReader directly');
   assert.ok(pageSrc.includes('setPublishedSubmissions'), 'SouvenirPage must store full published submissions in React state');
-  assert.ok(pageSrc.includes('onRequestReadMode'), 'Cover read action must scroll inline to magazine instead of opening Turn.js overlay');
+  assert.ok(pageSrc.includes('ensureTurnJs()'), 'SouvenirPage must preload Turn.js for instant animated book opening');
+  assert.ok(pageSrc.includes('controllerRef.current?.openReader()'), 'Read Souvenir button must open the animated 3D book reader');
+  assert.ok(!pageSrc.includes('onRequestReadMode:'), 'Cover read button must open animated 3D book rather than intercepting to scroll');
+  assert.ok(!pageSrc.includes('onRequestSampleMode:'), 'Cover sample button must open animated 3D book rather than intercepting to scroll');
+  assert.ok(pageSrc.includes('/assets/souvenir/audio/page-flip.mp3'), 'Page flip audio asset must remain wired');
+  assert.ok(pageSrc.includes('/assets/souvenir/audio/cover-open.mp3'), 'Cover open audio asset must remain wired');
+  assert.ok(cssSrc.includes('@keyframes sbCoverSwingOpen'), 'Cover swing-open animation must remain intact');
+  assert.ok(cssSrc.includes('@keyframes sbClaspUnlock'), 'Brass clasp unlock animation must remain intact');
 
   // Zero truncation or click-based reading inside SouvenirMagazineReader
   assert.equal(magSrc.includes('Read More'), false, 'Must not contain Read More button');
