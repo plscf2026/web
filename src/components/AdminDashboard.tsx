@@ -2694,7 +2694,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* TAB: DAILY REGISTRATION & PAYMENT ANALYTICS (PARTS 6 & 7) */}
           {activeTab === 'dailyAnalytics' && (
-            <DailyAnalyticsTab language={language} registrations={registrations} />
+            <DailyAnalyticsTab
+              language={language}
+              registrations={registrations}
+              currentAdminRole={adminSession?.role || effectiveAdmin.role}
+              selectedYear={selectedYear}
+            />
           )}
 
           {/* TAB: STAFF ACCOUNTS & ROLE ISOLATION (SUPER ADMIN EXCLUSIVE) */}

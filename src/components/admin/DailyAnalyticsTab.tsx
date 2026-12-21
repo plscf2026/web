@@ -1,10 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Users,
   CreditCard,
   Download,
+  FileDown,
   Filter,
   Clock,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 import { RegistrationRecord, Language } from '../../types';
 import { AppStore } from '../../services/store';
@@ -16,15 +21,25 @@ import {
 import { formatCsvRow } from '../../utils/security';
 import { GlobalPagination } from '../common/GlobalPagination';
 import { paginate } from '../../utils/pagination';
+import {
+  canExportRegistrationPdf,
+  exportBatchRegistrationPdf,
+  exportCompleteRegistrationPdf,
+  PdfExportProgress,
+} from '../../services/registrationPdfExportService';
 
 interface DailyAnalyticsTabProps {
   language?: Language;
   registrations?: RegistrationRecord[];
+  currentAdminRole?: string | null;
+  selectedYear?: number;
 }
 
 export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
   language: _language = 'en',
   registrations: passedRegistrations,
+  currentAdminRole = null,
+  selectedYear = 2027,
 }) => {
   const registrations = passedRegistrations || AppStore.getRegistrations();
   const [activeSubTab, setActiveSubTab] = useState<'registrations' | 'payments'>('registrations');
@@ -33,6 +48,22 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
   const [endDate, setEndDate] = useState<string>('');
   const [graduationYearFilter, setGraduationYearFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
+
+  // PDF Export State (Batch-wise & Complete Directory)
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
+  const [activeExportKey, setActiveExportKey] = useState<string | null>(null); // 'ALL' or batch key
+  const [pdfProgress, setPdfProgress] = useState<PdfExportProgress | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const isAuthorizedForPdfExport = canExportRegistrationPdf(currentAdminRole);
+
+  // Cancel any in-flight PDF export if component unmounts
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   // Global Pagination State (Default 10, supports 10, 20, 30, 40)
   const [currentPage, setCurrentPage] = useState(1);
@@ -126,6 +157,133 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  // Export Batch-wise Registration PDF (photo-based, authorized Supabase fetch)
+  const handleExportBatchPDF = async (batchKey: string) => {
+    if (isExportingPdf) return;
+    if (!isAuthorizedForPdfExport) {
+      setPdfNotice({
+        type: 'error',
+        message: 'Access denied: Your role does not have permission to export registration PDFs.',
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setPdfNotice(null);
+    setIsExportingPdf(true);
+    setActiveExportKey(batchKey);
+    setPdfProgress({
+      phase: 'fetching',
+      message: `Preparing ${batchKey} PDF export...`,
+      processed: 0,
+      total: 0,
+      currentBatch: batchKey,
+      percent: 2,
+    });
+
+    try {
+      const result = await exportBatchRegistrationPdf(batchKey, {
+        year: selectedYear,
+        adminRole: currentAdminRole,
+        signal: controller.signal,
+        onProgress: (prog) => setPdfProgress(prog),
+      });
+
+      if (result.cancelled) {
+        setPdfNotice({
+          type: 'error',
+          message: `PDF export for "${batchKey}" was cancelled.`,
+        });
+      } else if (result.success) {
+        setPdfNotice({
+          type: 'success',
+          message: `Batch "${batchKey}" PDF downloaded (${result.totalStudents} students, ${result.photosLoaded} photos embedded, ${result.pagesCount} pages).`,
+        });
+      } else {
+        setPdfNotice({
+          type: 'error',
+          message: result.error || `Failed to generate PDF for batch "${batchKey}".`,
+        });
+      }
+    } catch (err: any) {
+      setPdfNotice({
+        type: 'error',
+        message: err?.message || `Unexpected error generating PDF for batch "${batchKey}".`,
+      });
+    } finally {
+      abortControllerRef.current = null;
+      setIsExportingPdf(false);
+      setActiveExportKey(null);
+      setPdfProgress(null);
+    }
+  };
+
+  // Export Complete Registration PDF grouped by Graduation / Passing Year
+  const handleExportCompletePDF = async () => {
+    if (isExportingPdf) return;
+    if (!isAuthorizedForPdfExport) {
+      setPdfNotice({
+        type: 'error',
+        message: 'Access denied: Your role does not have permission to export registration PDFs.',
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setPdfNotice(null);
+    setIsExportingPdf(true);
+    setActiveExportKey('ALL');
+    setPdfProgress({
+      phase: 'fetching',
+      message: 'Preparing complete registration directory PDF...',
+      processed: 0,
+      total: regAnalytics.totalCount,
+      percent: 2,
+    });
+
+    try {
+      const result = await exportCompleteRegistrationPdf({
+        year: selectedYear,
+        adminRole: currentAdminRole,
+        signal: controller.signal,
+        onProgress: (prog) => setPdfProgress(prog),
+      });
+
+      if (result.cancelled) {
+        setPdfNotice({
+          type: 'error',
+          message: 'Complete registration PDF export was cancelled.',
+        });
+      } else if (result.success) {
+        setPdfNotice({
+          type: 'success',
+          message: `Complete PDF downloaded (${result.totalStudents.toLocaleString()} students across ${result.totalBatches} batches, ${result.photosLoaded.toLocaleString()} photos embedded, ${result.pagesCount} pages).`,
+        });
+      } else {
+        setPdfNotice({
+          type: 'error',
+          message: result.error || 'Failed to generate complete registration PDF.',
+        });
+      }
+    } catch (err: any) {
+      setPdfNotice({
+        type: 'error',
+        message: err?.message || 'Unexpected error generating complete registration PDF.',
+      });
+    } finally {
+      abortControllerRef.current = null;
+      setIsExportingPdf(false);
+      setActiveExportKey(null);
+      setPdfProgress(null);
+    }
+  };
+
+  const handleCancelPdfExport = () => {
+    abortControllerRef.current?.abort();
   };
 
   // Export Daily Payment Analytics CSV with formula injection defense
@@ -285,31 +443,147 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
                 </p>
               </div>
 
-              <button
-                onClick={handleExportRegistrationCSV}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Registration CSV</span>
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                <button
+                  onClick={handleExportRegistrationCSV}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>Export Registration CSV</span>
+                </button>
+
+                {isAuthorizedForPdfExport && (
+                  <button
+                    onClick={handleExportCompletePDF}
+                    disabled={isExportingPdf}
+                    title="Export complete photo-based student registration directory PDF grouped by batch"
+                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {isExportingPdf && activeExportKey === 'ALL' ? (
+                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                    ) : (
+                      <FileDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {isExportingPdf && activeExportKey === 'ALL'
+                        ? 'Generating PDF...'
+                        : 'Export Registration PDF'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-              {regAnalytics.yearBreakdown.map((item) => (
-                <div
-                  key={item.year}
-                  className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex justify-between items-center"
-                >
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Graduation Year</span>
-                    <strong className="text-sm font-mono text-slate-900">{item.year}</strong>
+            {/* Live PDF Export Progress Indicator */}
+            {isExportingPdf && pdfProgress && (
+              <div
+                className="p-4 rounded-2xl bg-slate-900 text-white border border-slate-700 space-y-2.5"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Loader2 className="w-4 h-4 text-emerald-400 animate-spin shrink-0" />
+                    <span className="text-xs font-bold truncate">{pdfProgress.message}</span>
                   </div>
-                  <div className="text-right">
-                    <span className="text-lg font-black text-emerald-700 font-mono">{item.count}</span>
-                    <span className="text-[10px] text-slate-400 block">students</span>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="text-xs font-mono font-bold text-amber-400">
+                      {pdfProgress.percent}%
+                      {pdfProgress.total > 0 && (
+                        <span className="text-slate-400 ml-1.5">
+                          ({pdfProgress.processed.toLocaleString()}/{pdfProgress.total.toLocaleString()})
+                        </span>
+                      )}
+                    </span>
+                    <button
+                      onClick={handleCancelPdfExport}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-600/80 text-[11px] font-bold text-slate-200 transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
                   </div>
                 </div>
-              ))}
+                <div className="w-full h-2 rounded-full bg-slate-700 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-200"
+                    style={{ width: `${Math.max(4, Math.min(100, pdfProgress.percent))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Export Success / Error Notice */}
+            {pdfNotice && !isExportingPdf && (
+              <div
+                role={pdfNotice.type === 'error' ? 'alert' : 'status'}
+                className={`p-3.5 rounded-2xl border flex items-start justify-between gap-3 text-xs font-semibold ${
+                  pdfNotice.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {pdfNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <span>{pdfNotice.message}</span>
+                </div>
+                <button
+                  onClick={() => setPdfNotice(null)}
+                  className="text-slate-400 hover:text-slate-700 shrink-0 cursor-pointer"
+                  aria-label="Dismiss message"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              {regAnalytics.yearBreakdown.map((item) => {
+                const isCardExporting = isExportingPdf && activeExportKey === item.year;
+                return (
+                  <div
+                    key={item.year}
+                    className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2.5 hover:border-slate-300 transition-colors"
+                  >
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Graduation Year</span>
+                        <strong className="text-sm font-mono text-slate-900 break-words leading-snug block">
+                          {item.year}
+                        </strong>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-lg font-black text-emerald-700 font-mono leading-none block">
+                          {item.count}
+                        </span>
+                        <span className="text-[10px] text-slate-400 block mt-0.5">students</span>
+                      </div>
+                    </div>
+
+                    {isAuthorizedForPdfExport && (
+                      <div className="pt-2 border-t border-slate-200/70 flex justify-end">
+                        <button
+                          onClick={() => handleExportBatchPDF(item.year)}
+                          disabled={isExportingPdf}
+                          aria-label={`Download PDF for ${item.year}`}
+                          title={`Download photo-based PDF directory for ${item.year} (${item.count} students)`}
+                          className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-900 hover:text-white border border-slate-200 hover:border-slate-900 text-slate-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {isCardExporting ? (
+                            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          ) : (
+                            <FileDown className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>{isCardExporting ? 'Exporting...' : 'Download PDF'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

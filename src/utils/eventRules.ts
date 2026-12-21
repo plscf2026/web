@@ -513,7 +513,23 @@ export function getDhakaDateString(isoDateString?: string): string {
 }
 
 /**
- * 8. Daily Registration & Payment Analytics Aggregator
+ * 8. Shared Graduation / Passing Year Group Key Helper
+ * Guarantees identical grouping between Daily Analytics cards and PDF exports.
+ */
+export function getRegistrationYearGroupKey(
+  r: Pick<RegistrationRecord, 'passingYear' | 'category' | 'currentClass'>
+): string {
+  const passing = typeof r.passingYear === 'string' ? r.passingYear.trim() : '';
+  if (passing) return passing;
+  if (r.category === 'current') {
+    const cls = typeof r.currentClass === 'string' ? r.currentClass.trim() : '';
+    return `Current (${cls || 'Enrolled'})`;
+  }
+  return 'Other';
+}
+
+/**
+ * 9. Daily Registration & Payment Analytics Aggregator
  */
 export function aggregateRegistrationAnalytics(
   registrations: RegistrationRecord[] = [],
@@ -549,7 +565,7 @@ export function aggregateRegistrationAnalytics(
     if (regDate >= thirtyDaysAgoStr && regDate <= todayDhaka) monthCount++;
 
     // Group by graduation year or category
-    const yr = r.passingYear || (r.category === 'current' ? `Current (${r.currentClass || 'Enrolled'})` : 'Other');
+    const yr = getRegistrationYearGroupKey(r);
     yearGroupMap[yr] = (yearGroupMap[yr] || 0) + 1;
   });
 
