@@ -81,3 +81,5 @@ CREATE POLICY "Super Admins can manage id card export settings"
   WITH CHECK (public.current_admin_role() = 'super_admin');
 
 COMMIT;
+
+NOTIFY pgrst, 'reload schema';
