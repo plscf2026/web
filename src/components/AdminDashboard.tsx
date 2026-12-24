@@ -182,6 +182,11 @@ const SupabaseLimitsTab = lazy(() =>
     default: m.SupabaseLimitsTab,
   }))
 );
+const CustomReportBuilderTab = lazy(() =>
+  import('./admin/reports/CustomReportBuilderTab').then((m) => ({
+    default: m.CustomReportBuilderTab,
+  }))
+);
 
 const AdminTabFallback = () => (
   <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center flex flex-col items-center justify-center my-6" role="status">
@@ -5938,45 +5943,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
-          {/* TAB 12: EXPORT & AUDIT REPORTS */}
+          {/* TAB 12: EXPORT & CUSTOM PDF REPORT BUILDER */}
           {activeTab === 'reports' && (
-            <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-xs space-y-6 max-w-3xl">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">{t.tabReports}</h2>
-                <p className="text-xs text-slate-500">
-                  Download comprehensive administrative datasets for event audit and government reporting.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <button
-                  onClick={() =>
-                    exportToCSV(
-                      buildRegistrationExportRows(registrations),
-                      `PLSCF_All_Registrations_${selectedYear}`
-                    )
-                  }
-                  className="p-5 rounded-2xl border-2 border-slate-200 hover:border-emerald-600 text-left transition-all cursor-pointer space-y-2 group"
-                >
-                  <Download className="w-6 h-6 text-emerald-600 group-hover:scale-110 transition-transform" />
-                  <h4 className="font-bold text-slate-900 text-sm">Export Registrations CSV</h4>
-                  <p className="text-xs text-slate-500">
-                    All attendee personal details, batches, T-shirt sizes, and payment records.
-                  </p>
-                </button>
-
-                <button
-                  onClick={() => exportToCSV(donations, `PLSCF_Donations_${selectedYear}`)}
-                  className="p-5 rounded-2xl border-2 border-slate-200 hover:border-emerald-600 text-left transition-all cursor-pointer space-y-2 group"
-                >
-                  <Download className="w-6 h-6 text-emerald-600 group-hover:scale-110 transition-transform" />
-                  <h4 className="font-bold text-slate-900 text-sm">Export Donations CSV</h4>
-                  <p className="text-xs text-slate-500">
-                    Complete patron contribution ledger with transaction references.
-                  </p>
-                </button>
-              </div>
-            </div>
+            <Suspense fallback={<AdminTabFallback />}>
+              <CustomReportBuilderTab
+                selectedYear={selectedYear}
+                currentAdminRole={effectiveAdmin.role}
+                adminName={effectiveAdmin.fullName}
+                registrations={registrations}
+                donations={donations}
+                guardians={guardians}
+                dressDistributions={dressDistributions}
+                onExportRegistrationsCsv={() =>
+                  exportToCSV(
+                    buildRegistrationExportRows(registrations),
+                    `PLSCF_All_Registrations_${selectedYear}`
+                  )
+                }
+                onExportDonationsCsv={() =>
+                  exportToCSV(donations, `PLSCF_Donations_${selectedYear}`)
+                }
+              />
+            </Suspense>
           )}
 
           {/* TAB 12.9: DIGITAL SOUVENIR MANAGEMENT PORTAL (SUPER ADMIN ONLY) */}
