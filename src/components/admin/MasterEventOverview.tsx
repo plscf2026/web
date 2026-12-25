@@ -37,6 +37,7 @@ interface MasterEventOverviewProps {
   language?: Language;
   registrations?: RegistrationRecord[];
   isSuperAdmin?: boolean;
+  refreshTrigger?: number;
   onNavigateTab: (tabId: string) => void;
 }
 
@@ -44,6 +45,7 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
   language: _language = 'en',
   registrations: passedRegistrations,
   isSuperAdmin = false,
+  refreshTrigger = 0,
   onNavigateTab,
 }) => {
   const registrations = passedRegistrations || AppStore.getRegistrations();
@@ -85,6 +87,9 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
 
   useEffect(() => {
     void loadFinanceLedger();
+  }, [loadFinanceLedger, refreshTrigger]);
+
+  useEffect(() => {
     if (!isSuperAdmin) return;
     const unsubscribe = CentralFinanceService.subscribeRealtime(() => {
       void loadFinanceLedger();

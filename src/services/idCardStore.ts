@@ -554,7 +554,7 @@ export class IdCardStore {
         r.registrationApprovalStatus !== 'pending' &&
         r.registrationApprovalStatus !== 'rejected'
     );
-    const existingCards = this.getIdCards();
+    const existingCards = this.getIdCards({ skipAutoSync: true });
     const existingMap = new Map(existingCards.map((c) => [c.registrationId, c]));
 
     const updatedCards: StudentIdCardRecord[] = [];
@@ -687,7 +687,7 @@ export class IdCardStore {
     return updatedCards;
   }
 
-  static getIdCards(): StudentIdCardRecord[] {
+  static getIdCards(options?: { skipAutoSync?: boolean }): StudentIdCardRecord[] {
     try {
       const saved = safeGetItem(KEY_ID_CARD_RECORDS);
       if (saved) {
@@ -709,6 +709,9 @@ export class IdCardStore {
                   )}&token=${encodeURIComponent(card.qrToken || 'TOKEN')}`,
           }));
         }
+      }
+      if (options?.skipAutoSync) {
+        return [];
       }
       // Auto initial sync
       return this.syncWithRegistrations();

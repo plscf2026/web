@@ -65,6 +65,24 @@ if (typeof window !== 'undefined') {
   }
 }
 
+// Prevent browser HTTP disk/memory caching (notably Safari NSURLCache across reloads) on dynamic Supabase API calls
+export const noStoreSupabaseFetch: typeof fetch = (input, init) => {
+  const headers = new Headers(
+    init?.headers ?? (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined)
+  );
+  if (!headers.has('Cache-Control')) {
+    headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  }
+  if (!headers.has('Pragma')) {
+    headers.set('Pragma', 'no-cache');
+  }
+  return globalThis.fetch(input, {
+    ...init,
+    headers,
+    cache: 'no-store',
+  });
+};
+
 // Initialize Supabase Client (Only with publishable anon key)
 export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
@@ -72,6 +90,9 @@ export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON
     storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
     storageKey: 'plscf_supabase_auth',
     autoRefreshToken: true,
+  },
+  global: {
+    fetch: noStoreSupabaseFetch,
   },
 });
 
@@ -480,8 +501,10 @@ interface CachedRegistrations {
 }
 
 const REGISTRATION_CACHE_TTL_MS = 10_000; // 10s memory cache to prevent redundant re-fetching
+const SUPABASE_PAGE_SIZE = 1000;
 const registrationCache = new Map<number, CachedRegistrations>();
-const inFlightRegistrationFetches = new Map<number, Promise<{ data: RegistrationRecord[]; source: 'supabase' | 'local'; tableUsed: string; error?: string }>>();
+const inFlightRegistrationFetches = new Map<number, { forced: boolean; promise: Promise<{ data: RegistrationRecord[]; source: 'supabase' | 'local'; tableUsed: string; error?: string }> }>();
+const registrationFetchSeq = new Map<number, number>();
 
 interface CachedGuardians {
   data: GuardianBookingRecord[];
@@ -489,7 +512,18 @@ interface CachedGuardians {
   timestamp: number;
 }
 const guardianCache = new Map<number, CachedGuardians>();
-const inFlightGuardianFetches = new Map<number, Promise<{ data: GuardianBookingRecord[]; source: 'supabase' | 'local'; error?: string }>>();
+const inFlightGuardianFetches = new Map<number, { forced: boolean; promise: Promise<{ data: GuardianBookingRecord[]; source: 'supabase' | 'local'; error?: string }> }>();
+const guardianFetchSeq = new Map<number, number>();
+
+interface CachedDonations {
+  data: DonationRecord[];
+  tableUsed: string;
+  source: 'supabase' | 'local';
+  timestamp: number;
+}
+const donationCache = new Map<number, CachedDonations>();
+const inFlightDonationFetches = new Map<number, { forced: boolean; promise: Promise<{ data: DonationRecord[]; source: 'supabase' | 'local'; tableUsed: string; error?: string }> }>();
+const donationFetchSeq = new Map<number, number>();
 
 // Selective projection: strictly includes application fields, omits heavy gateway_response JSON blobs
 export const REGISTRATION_SELECT_COLUMNS = [
@@ -569,15 +603,17 @@ export const REGISTRATION_SELECT_COLUMNS = [
 
 export const SupabaseService = {
   /**
-   * Clears in-memory registration cache (called on updates, insertions, deletions)
+   * Clears in-memory registration, guardian, and donation caches (called on updates, insertions, deletions, or manual refresh)
    */
   clearRegistrationCache(year?: number): void {
     if (year) {
       registrationCache.delete(year);
       guardianCache.delete(year);
+      donationCache.delete(year);
     } else {
       registrationCache.clear();
       guardianCache.clear();
+      donationCache.clear();
     }
   },
   /**
@@ -854,17 +890,18 @@ export const SupabaseService = {
 
   /**
    * Fetch all bookings/registrations for a given year from Supabase.
-   * Employs selective column projection, in-flight deduplication, and a short memory cache
-   * to eradicate redundant egress and eliminate infinite fetch loops.
+   * Employs selective column projection, pagination beyond 1,000 rows,
+   * monotonic sequence protection, and forced-refresh bypass of stale caches.
    */
   async fetchRegistrations(
     year: number = 2027,
     options?: { forceRefresh?: boolean }
   ): Promise<{ data: RegistrationRecord[]; source: 'supabase' | 'local'; tableUsed: string; error?: string }> {
     const yearTableName = getRegistrationsTableName(year);
+    const forceRefresh = Boolean(options?.forceRefresh);
 
-    // 1. Return short-term cached data if valid and fresh
-    if (!options?.forceRefresh) {
+    // 1. Return short-term cached data only when not forcing a fresh fetch
+    if (!forceRefresh) {
       const cached = registrationCache.get(year);
       if (cached && Date.now() - cached.timestamp < REGISTRATION_CACHE_TTL_MS) {
         return {
@@ -873,45 +910,70 @@ export const SupabaseService = {
           tableUsed: cached.tableUsed,
         };
       }
+    } else {
+      registrationCache.delete(year);
     }
 
-    // 2. In-flight request deduplication: reuse active network promise
-    if (inFlightRegistrationFetches.has(year)) {
-      return inFlightRegistrationFetches.get(year)!;
+    // 2. In-flight request deduplication: a forced refresh never coalesces onto an unforced request
+    const active = inFlightRegistrationFetches.get(year);
+    if (active && (!forceRefresh || active.forced)) {
+      return active.promise;
     }
+
+    const seq = (registrationFetchSeq.get(year) || 0) + 1;
+    registrationFetchSeq.set(year, seq);
+
+    const fetchAllPages = async (columns: string): Promise<{ rows: any[] | null; error: any }> => {
+      const allRows: any[] = [];
+      let offset = 0;
+      while (true) {
+        const res = await supabase
+          .from(yearTableName)
+          .select(columns)
+          .order('registered_at', { ascending: false })
+          .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
+
+        if (res.error) {
+          return { rows: null, error: res.error };
+        }
+        const batch = Array.isArray(res.data) ? res.data : [];
+        allRows.push(...batch);
+        if (batch.length < SUPABASE_PAGE_SIZE) {
+          return { rows: allRows, error: null };
+        }
+        offset += SUPABASE_PAGE_SIZE;
+      }
+    };
 
     const fetchPromise = (async () => {
       try {
-        // Try year-specific table with selective column projection (omitting gateway_response)
-        let data: any[] | null = null;
-        let error: any = null;
+        let { rows: data, error } = await fetchAllPages(REGISTRATION_SELECT_COLUMNS);
 
-        const res = await supabase
-          .from(yearTableName)
-          .select(REGISTRATION_SELECT_COLUMNS)
-          .order('registered_at', { ascending: false });
+        const errCode = String(error?.code || '');
+        const errMsg = String(error?.message || '');
+        const isSchemaColumnError =
+          Boolean(error) &&
+          (errCode === '42703' ||
+            errCode === 'PGRST204' ||
+            /column .* does not exist|could not find .* column|schema cache/i.test(errMsg));
 
-        if (res.error) {
-          // Fallback to select('*') in case table schema lacks newly added columns
-          const fallbackRes = await supabase
-            .from(yearTableName)
-            .select('*')
-            .order('registered_at', { ascending: false });
-          data = fallbackRes.data;
-          error = fallbackRes.error;
-        } else {
-          data = res.data;
-          error = res.error;
+        if (isSchemaColumnError) {
+          // Fallback to select('*') only when column projection fails due to schema drift
+          const fallback = await fetchAllPages('*');
+          data = fallback.rows;
+          error = fallback.error;
         }
 
         if (!error && Array.isArray(data)) {
           const mapped = data.map(fromRegistrationDbRow);
-          registrationCache.set(year, {
-            data: mapped,
-            source: 'supabase',
-            tableUsed: yearTableName,
-            timestamp: Date.now(),
-          });
+          if (registrationFetchSeq.get(year) === seq) {
+            registrationCache.set(year, {
+              data: mapped,
+              source: 'supabase',
+              tableUsed: yearTableName,
+              timestamp: Date.now(),
+            });
+          }
           return {
             data: mapped,
             source: 'supabase' as const,
@@ -923,7 +985,7 @@ export const SupabaseService = {
           data: [],
           source: 'supabase' as const,
           tableUsed: yearTableName,
-          error: error?.message,
+          error: error?.message || 'Failed to fetch registrations from Supabase.',
         };
       } catch (err: any) {
         console.warn('Supabase fetchRegistrations error:', err);
@@ -931,16 +993,19 @@ export const SupabaseService = {
           data: [],
           source: 'local' as const,
           tableUsed: yearTableName,
-          error: err.message,
+          error: err?.message || 'Network error fetching registrations.',
         };
       }
     })();
 
-    inFlightRegistrationFetches.set(year, fetchPromise);
+    inFlightRegistrationFetches.set(year, { forced: forceRefresh, promise: fetchPromise });
     try {
       return await fetchPromise;
     } finally {
-      inFlightRegistrationFetches.delete(year);
+      const current = inFlightRegistrationFetches.get(year);
+      if (current?.promise === fetchPromise) {
+        inFlightRegistrationFetches.delete(year);
+      }
     }
   },
 
@@ -952,41 +1017,67 @@ export const SupabaseService = {
     year: number = 2027,
     options?: { forceRefresh?: boolean }
   ): Promise<{ data: GuardianBookingRecord[]; source: 'supabase' | 'local'; error?: string }> {
-    if (!options?.forceRefresh) {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    if (!forceRefresh) {
       const cached = guardianCache.get(year);
       if (cached && Date.now() - cached.timestamp < REGISTRATION_CACHE_TTL_MS) {
         return { data: cached.data, source: cached.source };
       }
+    } else {
+      guardianCache.delete(year);
     }
 
-    if (inFlightGuardianFetches.has(year)) {
-      return inFlightGuardianFetches.get(year)!;
+    const active = inFlightGuardianFetches.get(year);
+    if (active && (!forceRefresh || active.forced)) {
+      return active.promise;
     }
+
+    const seq = (guardianFetchSeq.get(year) || 0) + 1;
+    guardianFetchSeq.set(year, seq);
 
     const fetchPromise = (async () => {
       try {
-        const { data, error } = await supabase
-          .from('guardian_registrations_2027')
-          .select(
-            'id, registration_id, student_registration_id, event_id, year, guardian_name, guardian_name_bn, mobile_number, guardian_phone, relation, guardian_relation, guardian_age, photo_url, photo_storage_path, qr_token, card_serial_number, registration_fee, guardian_fee, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, gateway_invoice_number, is_checked_in, gate_status, registered_at'
-          )
-          .eq('year', year)
-          .order('registered_at', { ascending: false });
+        const allRows: GuardianBookingRecord[] = [];
+        let offset = 0;
+        let lastError: any = null;
 
-        if (!error && Array.isArray(data)) {
-          const rows = data as GuardianBookingRecord[];
-          guardianCache.set(year, {
-            data: rows,
-            source: 'supabase',
-            timestamp: Date.now(),
-          });
-          return { data: rows, source: 'supabase' as const };
+        while (true) {
+          const { data, error } = await supabase
+            .from('guardian_registrations_2027')
+            .select(
+              'id, registration_id, student_registration_id, event_id, year, guardian_name, guardian_name_bn, mobile_number, guardian_phone, relation, guardian_relation, guardian_age, photo_url, photo_storage_path, qr_token, card_serial_number, registration_fee, guardian_fee, total_paid, payment_status, registration_approval_status, transaction_id, payment_method, gateway_invoice_number, is_checked_in, gate_status, registered_at'
+            )
+            .eq('year', year)
+            .order('registered_at', { ascending: false })
+            .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
+
+          if (error) {
+            lastError = error;
+            break;
+          }
+          const batch = Array.isArray(data) ? (data as GuardianBookingRecord[]) : [];
+          allRows.push(...batch);
+          if (batch.length < SUPABASE_PAGE_SIZE) {
+            break;
+          }
+          offset += SUPABASE_PAGE_SIZE;
+        }
+
+        if (!lastError) {
+          if (guardianFetchSeq.get(year) === seq) {
+            guardianCache.set(year, {
+              data: allRows,
+              source: 'supabase',
+              timestamp: Date.now(),
+            });
+          }
+          return { data: allRows, source: 'supabase' as const };
         }
 
         return {
           data: [],
           source: 'supabase' as const,
-          error: error?.message,
+          error: lastError?.message || 'Failed to fetch guardians',
         };
       } catch (err: any) {
         console.warn('Supabase fetchGuardians error:', err);
@@ -998,11 +1089,14 @@ export const SupabaseService = {
       }
     })();
 
-    inFlightGuardianFetches.set(year, fetchPromise);
+    inFlightGuardianFetches.set(year, { forced: forceRefresh, promise: fetchPromise });
     try {
       return await fetchPromise;
     } finally {
-      inFlightGuardianFetches.delete(year);
+      const current = inFlightGuardianFetches.get(year);
+      if (current?.promise === fetchPromise) {
+        inFlightGuardianFetches.delete(year);
+      }
     }
   },
 
@@ -1336,37 +1430,125 @@ export const SupabaseService = {
   /**
    * Fetch all donations for a given year from Supabase.
    * Reads from canonical public.donations, falling back to donations_2027 if empty.
+   * Supports forced cache bypass, pagination, and monotonic sequence protection.
    */
   async fetchDonations(
-    year: number = 2027
+    year: number = 2027,
+    options?: { forceRefresh?: boolean }
   ): Promise<{ data: DonationRecord[]; source: 'supabase' | 'local'; tableUsed: string; error?: string }> {
+    const forceRefresh = Boolean(options?.forceRefresh);
+    if (!forceRefresh) {
+      const cached = donationCache.get(year);
+      if (cached && Date.now() - cached.timestamp < REGISTRATION_CACHE_TTL_MS) {
+        return {
+          data: cached.data,
+          source: cached.source,
+          tableUsed: cached.tableUsed,
+        };
+      }
+    } else {
+      donationCache.delete(year);
+    }
+
+    const active = inFlightDonationFetches.get(year);
+    if (active && (!forceRefresh || active.forced)) {
+      return active.promise;
+    }
+
+    const seq = (donationFetchSeq.get(year) || 0) + 1;
+    donationFetchSeq.set(year, seq);
+
+    const fetchTablePages = async (tableName: string, orderCol: string) => {
+      const allRows: any[] = [];
+      let offset = 0;
+      while (true) {
+        const res = await supabase
+          .from(tableName)
+          .select('*')
+          .order(orderCol, { ascending: false })
+          .range(offset, offset + SUPABASE_PAGE_SIZE - 1);
+        if (res.error) {
+          return { rows: null, error: res.error };
+        }
+        const batch = Array.isArray(res.data) ? res.data : [];
+        allRows.push(...batch);
+        if (batch.length < SUPABASE_PAGE_SIZE) {
+          return { rows: allRows, error: null };
+        }
+        offset += SUPABASE_PAGE_SIZE;
+      }
+    };
+
+    const fetchPromise = (async () => {
+      try {
+        // 1. Fetch from canonical public.donations
+        const primary = await fetchTablePages('donations', 'created_at');
+        if (!primary.error && Array.isArray(primary.rows) && primary.rows.length > 0) {
+          const records: DonationRecord[] = primary.rows.map(fromDonationDbRow);
+          if (donationFetchSeq.get(year) === seq) {
+            donationCache.set(year, {
+              data: records,
+              source: 'supabase',
+              tableUsed: 'donations',
+              timestamp: Date.now(),
+            });
+          }
+          return { data: records, source: 'supabase' as const, tableUsed: 'donations' };
+        }
+
+        // 2. Fallback: check year-specific donations table when canonical is empty or unavailable
+        const fallbackTable = getDonationsTableName(year);
+        const fallback = await fetchTablePages(fallbackTable, 'date');
+        if (!fallback.error && Array.isArray(fallback.rows) && fallback.rows.length > 0) {
+          const records: DonationRecord[] = fallback.rows.map(fromDonationDbRow);
+          if (donationFetchSeq.get(year) === seq) {
+            donationCache.set(year, {
+              data: records,
+              source: 'supabase',
+              tableUsed: fallbackTable,
+              timestamp: Date.now(),
+            });
+          }
+          return { data: records, source: 'supabase' as const, tableUsed: fallbackTable };
+        }
+
+        // If primary succeeded cleanly with 0 rows, return 0 rows without error
+        if (!primary.error) {
+          if (donationFetchSeq.get(year) === seq) {
+            donationCache.set(year, {
+              data: [],
+              source: 'supabase',
+              tableUsed: 'donations',
+              timestamp: Date.now(),
+            });
+          }
+          return { data: [], source: 'supabase' as const, tableUsed: 'donations' };
+        }
+
+        return {
+          data: [],
+          source: 'supabase' as const,
+          tableUsed: 'donations',
+          error: primary.error?.message || fallback.error?.message || 'Failed to fetch donations from Supabase.',
+        };
+      } catch (err: any) {
+        return {
+          data: [],
+          source: 'local' as const,
+          tableUsed: 'donations',
+          error: err?.message || 'Network error fetching donations.',
+        };
+      }
+    })();
+
+    inFlightDonationFetches.set(year, { forced: forceRefresh, promise: fetchPromise });
     try {
-      // 1. Fetch from canonical public.donations
-      const { data, error } = await supabase
-        .from('donations')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const records: DonationRecord[] = data.map(fromDonationDbRow);
-        return { data: records, source: 'supabase', tableUsed: 'donations' };
+      return await fetchPromise;
+    } finally {
+      const current = inFlightDonationFetches.get(year);
+      if (current?.promise === fetchPromise) {
+        inFlightDonationFetches.delete(year);
       }
-
-      // Fallback: check donations_2027
-      const fallbackTable = getDonationsTableName(year);
-      const { data: fbData, error: fbErr } = await supabase
-        .from(fallbackTable)
-        .select('*')
-        .order('date', { ascending: false });
-
-      if (!fbErr && Array.isArray(fbData) && fbData.length > 0) {
-        const records: DonationRecord[] = fbData.map(fromDonationDbRow);
-        return { data: records, source: 'supabase', tableUsed: fallbackTable };
-      }
-
-      return { data: [], source: 'supabase', tableUsed: 'donations', error: error?.message || fbErr?.message };
-    } catch (err: any) {
-      return { data: [], source: 'local', tableUsed: 'donations', error: err.message };
     }
   },
 
@@ -2496,7 +2678,7 @@ export const SupabaseService = {
         createdAt: data.created_at || new Date().toISOString(),
       };
 
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && isDevTestBypassAllowed()) {
         localStorage.setItem(
           'plscf_test_admin_session',
           JSON.stringify({ ...account, expiresAt: Date.now() + ADMIN_SESSION_TTL_MS })

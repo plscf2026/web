@@ -473,6 +473,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Consolidated Registration Database Table (registrations_2027)
   const selectedYear = 2027;
   const [isFetchingFromSupabase, setIsFetchingFromSupabase] = useState<boolean>(false);
+  const [isRefreshingDashboard, setIsRefreshingDashboard] = useState<boolean>(false);
+  const [dashboardRefreshError, setDashboardRefreshError] = useState<string | null>(null);
+  const [lastDashboardRefreshedAt, setLastDashboardRefreshedAt] = useState<string | null>(null);
+  const [overviewRefreshTrigger, setOverviewRefreshTrigger] = useState<number>(0);
+  const isRefreshingDashboardRef = useRef<boolean>(false);
+  const latestRegistrationSyncSeqRef = useRef<number>(0);
+  const latestDonationSyncSeqRef = useRef<number>(0);
   const [supabaseTableUsed, setSupabaseTableUsed] = useState<string>(
     getRegistrationsTableName(2027)
   );
@@ -581,14 +588,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         { event: '*', schema: 'public', table: 'donations' },
         () => {
           if (active) {
-            void SupabaseService.fetchDonations(selectedYear)
-              .then((res) => {
-                if (active && res.data) {
-                  setDonations(res.data);
-                  AppStore.saveDonations(res.data);
-                }
-              })
-              .catch(() => {});
+            void fetchSupabaseDonationsForYear(selectedYear, true);
           }
         }
       )
@@ -644,13 +644,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const refreshDonationsFromCloud = async () => {
     setIsRefreshingDonations(true);
     try {
-      const res = await SupabaseService.fetchDonations(selectedYear);
-      if (res.data) {
-        setDonations(res.data);
-        AppStore.saveDonations(res.data);
+      const res = await fetchSupabaseDonationsForYear(selectedYear, true);
+      if (!res.success) {
+        setDashboardRefreshError(
+          res.error ||
+            (language === 'bn'
+              ? 'সুপাবেজ থেকে অনুদানের তথ্য রিফ্রেশ করা যায়নি।'
+              : 'Failed to refresh donations from Supabase.')
+        );
+      } else {
+        setDashboardRefreshError(null);
       }
-    } catch (err) {
-      console.warn('Error refreshing donations from Supabase:', err);
     } finally {
       setIsRefreshingDonations(false);
     }
@@ -787,8 +791,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  // Fetch donations from Supabase for selected year with sequence protection and error reporting
+  const fetchSupabaseDonationsForYear = async (
+    year: number,
+    forceRefresh = false
+  ): Promise<{ success: boolean; error?: string }> => {
+    const seq = ++latestDonationSyncSeqRef.current;
+    try {
+      const res = await SupabaseService.fetchDonations(year, { forceRefresh });
+      if (res.error) {
+        return { success: false, error: res.error };
+      }
+      if (seq === latestDonationSyncSeqRef.current && Array.isArray(res.data)) {
+        setDonations(res.data);
+        AppStore.saveDonations(res.data);
+      }
+      return { success: true };
+    } catch (err: any) {
+      console.warn('Error fetching donations from Supabase:', err);
+      return { success: false, error: err?.message || 'Failed to fetch donations from Supabase.' };
+    }
+  };
+
   // Fetch registrations & linked guardians from Supabase for selected year
-  const fetchSupabaseRegistrationsForYear = async (year: number, forceRefresh = false) => {
+  const fetchSupabaseRegistrationsForYear = async (
+    year: number,
+    forceRefresh = false
+  ): Promise<{ success: boolean; error?: string }> => {
+    const seq = ++latestRegistrationSyncSeqRef.current;
     setIsFetchingFromSupabase(true);
     try {
       const [res, guardiansRes] = await Promise.all([
@@ -796,9 +826,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         SupabaseService.fetchGuardians(year, { forceRefresh }),
       ]);
       setSupabaseTableUsed(res.tableUsed);
+
+      if (res.error) {
+        // Never overwrite valid state with empty array when API/network fails
+        return { success: false, error: res.error };
+      }
+
       const deletedIds = AppStore.getDeletedRegistrationIds();
 
-      if (res.data) {
+      if (seq === latestRegistrationSyncSeqRef.current && Array.isArray(res.data)) {
         // Supabase is authoritative: mirror cloud state and filter out tombstoned IDs
         const validCloudData = res.data.filter((r) => !deletedIds.has(r.id));
         setRegistrations(validCloudData);
@@ -807,14 +843,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('plscf_idcard_store_updated'));
         }
-        // Circular event dispatch removed here: network fetch completion must NEVER re-trigger event listeners
       }
 
-      if (!guardiansRes.error && Array.isArray(guardiansRes.data)) {
+      if (seq === latestRegistrationSyncSeqRef.current && !guardiansRes.error && Array.isArray(guardiansRes.data)) {
         setGuardians(guardiansRes.data);
       }
-    } catch (err) {
+
+      if (guardiansRes.error) {
+        return { success: false, error: guardiansRes.error };
+      }
+      return { success: true };
+    } catch (err: any) {
       console.warn('Error fetching registrations from Supabase:', err);
+      return { success: false, error: err?.message || 'Failed to fetch registrations from Supabase.' };
     } finally {
       setIsFetchingFromSupabase(false);
     }
@@ -822,24 +863,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     if (!adminSession?.id) return;
+    let active = true;
 
     SupabaseService.clearRegistrationCache(selectedYear);
-    fetchSupabaseRegistrationsForYear(selectedYear, true);
-    SupabaseService.fetchDonations(selectedYear).then((res) => {
-      if (res.data && res.data.length > 0) {
-        setDonations(res.data);
-        AppStore.saveDonations(res.data);
-      }
-    }).catch((err) => console.warn('Error fetching donations from Supabase on mount:', err));
+    setDashboardRefreshError(null);
 
-    EventStore.initRealtimeSync();
-    Promise.allSettled([
+    Promise.all([
+      fetchSupabaseRegistrationsForYear(selectedYear, true),
+      fetchSupabaseDonationsForYear(selectedYear, true),
       EventStore.syncDistributionsWithSupabase(),
       EventStore.syncFinanceWithSupabase(),
-    ]).then(() => {
+    ]).then(([regRes, donRes, distRes, finRes]) => {
+      if (!active) return;
       setIsFoodTrackingSynced(true);
-      syncLocalState();
+      syncOperationalStoresFromLocal();
+      const errors = [regRes?.error, donRes?.error, distRes?.error, finRes?.error].filter(Boolean);
+      if (errors.length > 0) {
+        setDashboardRefreshError(
+          language === 'bn'
+            ? `সুপাবেজ থেকে সর্বশেষ তথ্য লোড করতে সমস্যা হয়েছে (${errors[0]})। অনুগ্রহ করে পুনরায় রিফ্রেশ করুন।`
+            : `Unable to load latest database figures from Supabase (${errors[0]}). Displayed figures may be cached — please click Refresh.`
+        );
+      } else {
+        setLastDashboardRefreshedAt(new Date().toISOString());
+      }
     });
+
+    EventStore.initRealtimeSync();
+
+    return () => {
+      active = false;
+    };
   }, [selectedYear, adminSession?.id]);
 
   // Real-time bidirectional synchronization for staff stations & finance ledger
@@ -904,10 +958,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
   }, [isSuperAdminAccount, isLoadingSession]);
 
-  // Synchronize component state with local storage & event stores without network overhead
-  const syncLocalState = () => {
-    const freshRegs = AppStore.getRegistrations();
-    const freshDonations = AppStore.getDonations();
+  // Synchronize operational event stores & settings without overwriting cloud-fetched registrations/donations
+  const syncOperationalStoresFromLocal = () => {
     const freshExpenses = AppStore.getExpenses();
     const freshSettings = GovernanceSettingsService.getConfirmedSettings() || AppStore.getFeeSettings();
     const freshNotices = AppStore.getNotices();
@@ -916,8 +968,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const freshFood = EventStore.getFoodDistributions();
     const freshGate = EventStore.getGateEvents();
 
-    setRegistrations(freshRegs);
-    setDonations(freshDonations);
     setExpenses(freshExpenses);
     setFeeSettings(freshSettings);
     setNotices(freshNotices);
@@ -926,18 +976,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setFoodDistributions(freshFood);
     setGateEvents(freshGate);
 
-    setFormerFeeInput(freshSettings.formerStudentFee);
-    setCurrentFeeInput(freshSettings.currentStudentFee);
-    setParentFeeInput(freshSettings.parentFee ?? 1500);
-    setEventTargetDateInput(freshSettings.eventTargetDate || '2027-01-29T09:00:00');
-    setSimulateEventCompletedInput(Boolean(freshSettings.simulateEventCompleted));
-    setHomePageSectionsInput(reconcileHomePageSections(freshSettings.homePageSections));
-    setEndDateInput(freshSettings.endDate || '2026-12-15');
-    setHideDonationAmountsInput(Boolean(freshSettings.hideDonationAmounts));
-    setStatsVisibleInput(freshSettings.registrationStatsVisible !== false);
-    setStatsModeInput(freshSettings.registrationStatsMode === 'manual' ? 'manual' : 'automatic');
-    setStatsFiltersInput(normalizeRegistrationStatsFilters(freshSettings.registrationStatsFilters));
-    setManualStatsInput(normalizeManualRegistrationStats(freshSettings.manualRegistrationStats));
+    if (!hasUnsavedSettingsChangesRef.current) {
+      setFormerFeeInput(freshSettings.formerStudentFee);
+      setCurrentFeeInput(freshSettings.currentStudentFee);
+      setParentFeeInput(freshSettings.parentFee ?? 1500);
+      setEventTargetDateInput(freshSettings.eventTargetDate || '2027-01-29T09:00:00');
+      setSimulateEventCompletedInput(Boolean(freshSettings.simulateEventCompleted));
+      setHomePageSectionsInput(reconcileHomePageSections(freshSettings.homePageSections));
+      setEndDateInput(freshSettings.endDate || '2026-12-15');
+      setHideDonationAmountsInput(Boolean(freshSettings.hideDonationAmounts));
+      setStatsVisibleInput(freshSettings.registrationStatsVisible !== false);
+      setStatsModeInput(freshSettings.registrationStatsMode === 'manual' ? 'manual' : 'automatic');
+      setStatsFiltersInput(normalizeRegistrationStatsFilters(freshSettings.registrationStatsFilters));
+      setManualStatsInput(normalizeManualRegistrationStats(freshSettings.manualRegistrationStats));
+    }
+  };
+
+  // Synchronize component state with local storage & event stores without network overhead
+  const syncLocalState = () => {
+    const freshRegs = AppStore.getRegistrations();
+    const freshDonations = AppStore.getDonations();
+    setRegistrations(freshRegs);
+    setDonations(freshDonations);
+    syncOperationalStoresFromLocal();
   };
 
   useEffect(() => {
@@ -982,20 +1043,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Explicit refresh from Supabase cloud database (e.g. when user clicks Refresh button)
   const refreshAll = async () => {
-    await PayStationService.reconcileStalePendingOrders().catch(() => ({ checked: 0, promoted: 0 }));
-    await Promise.allSettled([
-      fetchSupabaseRegistrationsForYear(selectedYear, true),
-      EventStore.syncDistributionsWithSupabase(),
-    ]);
-    setIsFoodTrackingSynced(true);
-    SupabaseService.fetchDonations(selectedYear).then((res) => {
-      if (res.data && res.data.length > 0) {
-        setDonations(res.data);
-        AppStore.saveDonations(res.data);
-      }
-    }).catch((err) => console.warn('Error fetching donations from Supabase in refreshAll:', err));
+    if (isRefreshingDashboardRef.current) return;
+    isRefreshingDashboardRef.current = true;
+    setIsRefreshingDashboard(true);
+    setDashboardRefreshError(null);
 
-    syncLocalState();
+    try {
+      SupabaseService.clearRegistrationCache(selectedYear);
+
+      await PayStationService.reconcileStalePendingOrders().catch(() => ({ checked: 0, promoted: 0 }));
+
+      const [regRes, donRes, distRes, finRes, govSnap] = await Promise.all([
+        fetchSupabaseRegistrationsForYear(selectedYear, true),
+        fetchSupabaseDonationsForYear(selectedYear, true),
+        EventStore.syncDistributionsWithSupabase(),
+        EventStore.syncFinanceWithSupabase(),
+        GovernanceSettingsService.fetchFromSupabase(),
+      ]);
+
+      await Promise.allSettled([
+        refreshPendingCount(),
+        isSuperAdminAccount ? SupabaseLimitsService.fetchTelemetry() : Promise.resolve(null),
+      ]);
+
+      setOverviewRefreshTrigger((prev) => prev + 1);
+
+      const errors: string[] = [];
+      if (!regRes.success) errors.push(regRes.error || 'Failed to refresh registrations');
+      if (!donRes.success) errors.push(donRes.error || 'Failed to refresh donations');
+      if (!distRes.success) errors.push(distRes.error || 'Failed to refresh gate/meal/t-shirt logs');
+      if (!finRes.success) errors.push(finRes.error || 'Failed to refresh finance ledger');
+      if (govSnap?.error) errors.push(govSnap.error);
+
+      if (errors.length > 0) {
+        setDashboardRefreshError(
+          language === 'bn'
+            ? `সর্বশেষ ডাটাবেজ তথ্য রিফ্রেশ করা যায়নি: ${errors[0]}। অনুগ্রহ করে ইন্টারনেট সংযোগ যাচাই করে পুনরায় চেষ্টা করুন।`
+            : `Refresh failed: ${errors[0]}. Displayed figures were not confirmed as live — please retry.`
+        );
+        return;
+      }
+
+      setIsFoodTrackingSynced(true);
+      syncOperationalStoresFromLocal();
+      setLastDashboardRefreshedAt(new Date().toISOString());
+    } catch (err: any) {
+      setDashboardRefreshError(
+        err?.message ||
+          (language === 'bn'
+            ? 'ড্যাশবোর্ড রিফ্রেশ করার সময় নেটওয়ার্ক ত্রুটি হয়েছে।'
+            : 'Network error while refreshing dashboard data from Supabase.')
+      );
+    } finally {
+      isRefreshingDashboardRef.current = false;
+      setIsRefreshingDashboard(false);
+    }
   };
 
   const isTShirtGiven = (reg: RegistrationRecord): boolean => {
@@ -2314,12 +2416,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <button
             type="button"
-            onClick={refreshAll}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white border border-white/10 transition-colors cursor-pointer"
-            title="Refresh local and Supabase data"
+            onClick={() => void refreshAll()}
+            disabled={isRefreshingDashboard}
+            aria-busy={isRefreshingDashboard}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-60 disabled:cursor-not-allowed text-xs font-medium text-white border border-white/10 transition-colors cursor-pointer"
+            title={
+              lastDashboardRefreshedAt
+                ? `Last synced: ${new Date(lastDashboardRefreshedAt).toLocaleTimeString()}`
+                : 'Refresh live data from Supabase'
+            }
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>{language === 'bn' ? 'রিফ্রেশ' : 'Refresh'}</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDashboard ? 'animate-spin' : ''}`} />
+            <span>
+              {isRefreshingDashboard
+                ? language === 'bn'
+                  ? 'রিফ্রেশ হচ্ছে...'
+                  : 'Refreshing...'
+                : language === 'bn'
+                  ? 'রিফ্রেশ'
+                  : 'Refresh'}
+            </span>
           </button>
 
           <button
@@ -2333,6 +2449,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Dashboard Data Refresh Error Alert Banner */}
+      {dashboardRefreshError && (
+        <div
+          role="alert"
+          className="rounded-2xl p-4 sm:px-6 bg-rose-50 text-rose-950 border border-rose-300 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+            <p className="text-xs sm:text-sm font-semibold leading-snug">
+              {dashboardRefreshError}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={isRefreshingDashboard}
+              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingDashboard ? 'animate-spin' : ''}`} />
+              <span>{language === 'bn' ? 'পুনরায় চেষ্টা করুন' : 'Retry'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDashboardRefreshError(null)}
+              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Global Super Admin Supabase Quota Red Alert Banner (visible across all tabs) */}
       {isSuperAdminAccount &&
@@ -2701,6 +2851,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               language={language}
               registrations={registrations}
               isSuperAdmin={isSuperAdminAccount}
+              refreshTrigger={overviewRefreshTrigger}
               onNavigateTab={(tab) => {
                 if (tab === 'centralFinanceOverview') {
                   if (isSuperAdminAccount) {

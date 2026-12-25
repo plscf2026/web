@@ -2167,7 +2167,7 @@ export class EventStore {
    * Respects database RLS policies so Finance Managers only receive their assigned Staff's records,
    * and Finance Staff only receive their own records.
    */
-  static async syncFinanceWithSupabase(): Promise<void> {
+  static async syncFinanceWithSupabase(): Promise<{ success: boolean; error?: string }> {
     try {
       const [budgetRes, allocRes, expRes, ledgerRes] = await Promise.all([
         supabase.from('central_budget').select('*').order('updated_at', { ascending: false }).limit(1),
@@ -2176,7 +2176,7 @@ export class EventStore {
         supabase.from('financial_ledger').select('*').order('created_at', { ascending: false }).limit(3000),
       ]);
 
-      if (budgetRes.data && budgetRes.data.length > 0) {
+      if (!budgetRes.error && budgetRes.data && budgetRes.data.length > 0) {
         const b = budgetRes.data[0] as any;
         saveData(KEY_CENTRAL_BUDGET, {
           id: b.id,
@@ -2243,8 +2243,15 @@ export class EventStore {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('plscf_finance_sync'));
       }
-    } catch (err) {
+
+      const firstErr = budgetRes.error || allocRes.error || expRes.error || ledgerRes.error;
+      if (firstErr) {
+        return { success: false, error: firstErr.message };
+      }
+      return { success: true };
+    } catch (err: any) {
       console.warn('[EventStore] syncFinanceWithSupabase notice:', err);
+      return { success: false, error: err?.message || 'Failed to sync finance records.' };
     }
   }
 
@@ -2445,7 +2452,7 @@ export class EventStore {
    * Fetches latest food distributions, dress distributions, and gate events from Supabase
    * and merges them into local memory and localStorage.
    */
-  static async syncDistributionsWithSupabase(): Promise<void> {
+  static async syncDistributionsWithSupabase(): Promise<{ success: boolean; error?: string }> {
     try {
       const [foodRes, dressRes, gateRes] = await Promise.all([
         supabase.from('food_distributions').select('*').order('collected_at', { ascending: false }).limit(2000),
@@ -2453,7 +2460,7 @@ export class EventStore {
         supabase.from('gate_events').select('*').order('timestamp', { ascending: false }).limit(2000),
       ]);
 
-      if (foodRes.data && foodRes.data.length > 0) {
+      if (!foodRes.error && Array.isArray(foodRes.data)) {
         const mappedFood: FoodDistributionRecord[] = foodRes.data.map((r: any) => ({
           id: r.id,
           registrationId: r.registration_id,
@@ -2472,7 +2479,7 @@ export class EventStore {
         this.saveFoodDistributions(mappedFood);
       }
 
-      if (dressRes.data && dressRes.data.length > 0) {
+      if (!dressRes.error && Array.isArray(dressRes.data)) {
         const mappedDress: DressDistributionRecord[] = dressRes.data.map((r: any) => ({
           id: r.id,
           registrationId: r.registration_id,
@@ -2491,7 +2498,7 @@ export class EventStore {
         this.saveDressDistributions(mappedDress);
       }
 
-      if (gateRes.data && gateRes.data.length > 0) {
+      if (!gateRes.error && Array.isArray(gateRes.data)) {
         const mappedGate: GateEventRecord[] = gateRes.data.map((r: any) => ({
           id: r.id,
           registrationId: r.registration_id,
@@ -2515,8 +2522,15 @@ export class EventStore {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('plscf_all_stations_synced'));
       }
-    } catch (e) {
+
+      const firstErr = foodRes.error || dressRes.error || gateRes.error;
+      if (firstErr) {
+        return { success: false, error: firstErr.message };
+      }
+      return { success: true };
+    } catch (e: any) {
       console.warn('[EventStore] syncDistributionsWithSupabase notice:', e);
+      return { success: false, error: e?.message || 'Failed to sync distribution logs.' };
     }
   }
 
