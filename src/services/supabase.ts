@@ -65,8 +65,24 @@ if (typeof window !== 'undefined') {
   }
 }
 
-// Prevent browser HTTP disk/memory caching (notably Safari NSURLCache across reloads) on dynamic Supabase API calls
+// Prevent browser HTTP disk/memory caching (notably Safari NSURLCache across reloads) on dynamic Supabase API calls.
+// Only attach Cache-Control/Pragma headers to PostgREST /rest/v1/ GET requests so Edge Functions (/functions/v1/*)
+// whose CORS Allow-Headers do not include Cache-Control/Pragma never fail preflight in Safari/Chrome.
 export const noStoreSupabaseFetch: typeof fetch = (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+  const method = (
+    init?.method ??
+    (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET')
+  ).toUpperCase();
+  const isPostgrestGet = method === 'GET' && url.includes('/rest/v1/');
+
+  if (!isPostgrestGet) {
+    return globalThis.fetch(input, {
+      ...init,
+      cache: 'no-store',
+    });
+  }
+
   const headers = new Headers(
     init?.headers ?? (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined)
   );

@@ -30,11 +30,20 @@ describe('Super Admin Dashboard Refresh & Anti-Cache Regression Suite', () => {
         method: 'GET',
         headers: { apikey: 'test-key' },
       });
+      await noStoreSupabaseFetch('https://hnthoszbkhvygoowtvau.supabase.co/functions/v1/verify-payment', {
+        method: 'POST',
+        headers: { apikey: 'test-key', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'initiate-payment' }),
+      });
 
-      assert.equal(capturedCalls.length, 1);
+      assert.equal(capturedCalls.length, 2);
       assert.equal(capturedCalls[0].cache, 'no-store');
       assert.equal(capturedCalls[0].cacheControl, 'no-cache, no-store, must-revalidate');
       assert.equal(capturedCalls[0].pragma, 'no-cache');
+
+      assert.equal(capturedCalls[1].cache, 'no-store');
+      assert.equal(capturedCalls[1].cacheControl, null, 'Edge Function requests must not inject non-CORS Cache-Control header');
+      assert.equal(capturedCalls[1].pragma, null, 'Edge Function requests must not inject non-CORS Pragma header');
     } finally {
       globalThis.fetch = originalFetch;
     }
