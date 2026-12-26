@@ -59,8 +59,8 @@ WITH paid_main AS (
     END AS resolved_provider,
     COALESCE(r.bank_receipt_verified, false) AS bank_receipt_verified,
     COALESCE(r.transaction_id, '') AS transaction_reference,
-    COALESCE(r.registered_at, r.created_at, NOW()) AS paid_at,
-    (COALESCE(r.registered_at, r.created_at, NOW()) AT TIME ZONE 'Asia/Dhaka')::date AS paid_date,
+    COALESCE(r.registered_at, NOW()) AS paid_at,
+    (COALESCE(r.registered_at, NOW()) AT TIME ZONE 'Asia/Dhaka')::date AS paid_date,
     COALESCE(r.registration_approval_status, 'approved') AS registration_approval_status,
     COALESCE(m.financial_approval_status, 'approved') AS financial_approval_status,
     COALESCE(m.financial_approved_by, r.verified_by, r.approved_by, 'System') AS approved_by,
@@ -132,15 +132,15 @@ paid_manual_unpromoted AS (
     m.linked_student_reg_id,
     m.linked_student_name,
     m.linked_student_category,
-    ROUND(GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0)), 2) AS principal_amount,
+    ROUND(CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END, 2) AS principal_amount,
     ROUND(COALESCE(m.gateway_charge, 0), 2) AS gateway_charge,
     ROUND(COALESCE(m.total_paid, 0), 2) AS gross_amount,
     lower(trim(COALESCE(m.payment_method, 'cash'))) AS payment_method,
     public.fn_resolve_manual_gateway_provider(m.payment_method, m.gateway_provider) AS resolved_provider,
     COALESCE(m.bank_receipt_verified, false) AS bank_receipt_verified,
     COALESCE(m.transaction_id, m.financial_reference, '') AS transaction_reference,
-    COALESCE(m.financial_approved_at, m.updated_at, m.created_at, NOW()) AS paid_at,
-    (COALESCE(m.financial_approved_at, m.updated_at, m.created_at, NOW()) AT TIME ZONE 'Asia/Dhaka')::date AS paid_date,
+    COALESCE(m.financial_approved_at, m.updated_at, m.registered_at, NOW()) AS paid_at,
+    (COALESCE(m.financial_approved_at, m.updated_at, m.registered_at, NOW()) AT TIME ZONE 'Asia/Dhaka')::date AS paid_date,
     m.registration_approval_status,
     m.financial_approval_status,
     COALESCE(m.financial_approved_by, 'Finance Approver') AS approved_by,
@@ -848,7 +848,7 @@ BEGIN
   SELECT
     COALESCE(SUM(COALESCE(r.total_paid, 0)), 0),
     COUNT(*)::int,
-    COUNT(*) FILTER (WHERE (COALESCE(r.registered_at, r.created_at) AT TIME ZONE 'Asia/Dhaka')::date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date)::int
+    COUNT(*) FILTER (WHERE (r.registered_at AT TIME ZONE 'Asia/Dhaka')::date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date)::int
   INTO v_legacy_reg_portal_total, v_legacy_paid_count, v_today_verified_count
   FROM public.registrations_2027 r
   WHERE lower(trim(COALESCE(r.payment_status, ''))) = 'paid'
@@ -1359,35 +1359,96 @@ BEGIN
     v_total_expenses := v_total_direct_expenses + v_total_staff_approved_expenses;
     v_remaining_balance := v_total_collected - v_total_expenses;
 
-    SELECT COALESCE(jsonb_agg(row_to_json(cat_row)), '[]'::jsonb) INTO v_categories
+    SELECT COALESCE(jsonb_agg(cat_row), '[]'::jsonb)
+    INTO v_categories
     FROM (
-      SELECT id, name, name_bn, allocated_budget, total_spent, transaction_count
-      FROM public.budget_categories
-      ORDER BY id ASC
+        SELECT
+            c.id, c.name_en, c.name_bn, c.icon, c.color, c.budget_allocated,
+            COALESCE((
+                SELECT SUM(amount) FROM (
+                    SELECT e.amount FROM public.expenses e WHERE e.status = 'approved' AND (e.category_id = c.id OR e.category = c.name_en)
+                    UNION ALL
+                    SELECT se.amount FROM public.staff_expenses se
+                    WHERE se.status = 'APPROVED'
+                      AND (
+                        se.category ILIKE '%' || c.name_en || '%'
+                        OR (c.id = 'cat-food' AND se.category ILIKE '%Food%')
+                        OR (c.id = 'cat-stage' AND (se.category ILIKE '%Stage%' OR se.category ILIKE '%Logistics%'))
+                        OR (c.id = 'cat-souvenir' AND (se.category ILIKE '%Printing%' OR se.category ILIKE '%Souvenir%'))
+                        OR (c.id = 'cat-security' AND (se.category ILIKE '%Sanitation%' OR se.category ILIKE '%Medical%'))
+                        OR (c.id = 'cat-tshirt' AND se.category ILIKE '%Uniform%')
+                        OR (c.id = 'cat-other' AND se.category ILIKE '%Supplies%')
+                      )
+                      AND NOT EXISTS (SELECT 1 FROM public.expenses ex WHERE ex.id = se.id)
+                ) combined_exp
+            ), 0) AS total_spent,
+            COALESCE((
+                SELECT COUNT(*) FROM (
+                    SELECT e.id FROM public.expenses e WHERE e.status = 'approved' AND (e.category_id = c.id OR e.category = c.name_en)
+                    UNION ALL
+                    SELECT se.id FROM public.staff_expenses se
+                    WHERE se.status = 'APPROVED'
+                      AND (
+                        se.category ILIKE '%' || c.name_en || '%'
+                        OR (c.id = 'cat-food' AND se.category ILIKE '%Food%')
+                        OR (c.id = 'cat-stage' AND (se.category ILIKE '%Stage%' OR se.category ILIKE '%Logistics%'))
+                        OR (c.id = 'cat-souvenir' AND (se.category ILIKE '%Printing%' OR se.category ILIKE '%Souvenir%'))
+                        OR (c.id = 'cat-security' AND (se.category ILIKE '%Sanitation%' OR se.category ILIKE '%Medical%'))
+                        OR (c.id = 'cat-tshirt' AND se.category ILIKE '%Uniform%')
+                        OR (c.id = 'cat-other' AND se.category ILIKE '%Supplies%')
+                      )
+                      AND NOT EXISTS (SELECT 1 FROM public.expenses ex WHERE ex.id = se.id)
+                ) combined_cnt
+            ), 0) AS expense_count
+        FROM public.expense_categories c
+        ORDER BY c.display_order ASC
     ) cat_row;
 
-    SELECT COALESCE(jsonb_agg(row_to_json(exp_row)), '[]'::jsonb) INTO v_recent_expenses
+    SELECT COALESCE(jsonb_agg(exp_row), '[]'::jsonb)
+    INTO v_recent_expenses
     FROM (
-      SELECT id, category_name, title, description, amount, expense_date, created_at
-      FROM public.expenses
-      WHERE status = 'approved'
-      ORDER BY expense_date DESC, created_at DESC
-      LIMIT 10
+        SELECT * FROM (
+            SELECT e.id, e.category_id, e.category, e.amount, e.expense_date::text AS expense_date,
+                   e.description, e.description_bn, e.vendor_name, e.responsible_person,
+                   e.voucher_number, e.receipt_url, e.receipt_filename, e.status, e.created_at
+            FROM public.expenses e WHERE e.status = 'approved'
+            UNION ALL
+            SELECT se.id,
+                   CASE
+                     WHEN se.category ILIKE '%Food%' THEN 'cat-food'
+                     WHEN se.category ILIKE '%Stage%' OR se.category ILIKE '%Logistics%' THEN 'cat-stage'
+                     WHEN se.category ILIKE '%Sound%' THEN 'cat-sound'
+                     WHEN se.category ILIKE '%Photo%' THEN 'cat-photo'
+                     WHEN se.category ILIKE '%Marketing%' THEN 'cat-marketing'
+                     WHEN se.category ILIKE '%Sanitation%' OR se.category ILIKE '%Medical%' THEN 'cat-security'
+                     WHEN se.category ILIKE '%Printing%' OR se.category ILIKE '%Souvenir%' THEN 'cat-souvenir'
+                     WHEN se.category ILIKE '%Uniform%' THEN 'cat-tshirt'
+                     ELSE 'cat-other'
+                   END AS category_id,
+                   se.category, se.amount, se.expense_date::text AS expense_date, se.description,
+                   NULL::text AS description_bn, se.vendor_name, se.staff_name AS responsible_person,
+                   se.id AS voucher_number, se.receipt_url, NULL::text AS receipt_filename,
+                   'approved'::text AS status, se.created_at
+            FROM public.staff_expenses se
+            WHERE se.status = 'APPROVED'
+              AND NOT EXISTS (SELECT 1 FROM public.expenses ex WHERE ex.id = se.id)
+        ) all_exp
+        ORDER BY created_at DESC
+        LIMIT 15
     ) exp_row;
 
     RETURN jsonb_build_object(
-      'success', true,
-      'totalCollected', v_total_collected,
-      'totalRegistrationFees', v_total_reg_fee,
-      'totalDonations', v_total_donations,
-      'totalExpenses', v_total_expenses,
-      'remainingBalance', v_remaining_balance,
-      'paidStudentCount', v_paid_student_count,
-      'donorCount', v_donor_count,
+      'total_collected', v_total_collected,
+      'total_registration_fees', v_total_reg_fee,
+      'total_donations', v_total_donations,
+      'total_expenses', v_total_expenses,
+      'remaining_balance', v_remaining_balance,
+      'paid_student_count', v_paid_student_count,
+      'donor_count', v_donor_count,
       'categories', v_categories,
-      'recentExpenses', v_recent_expenses,
-      'recentDonations', v_recent_donations,
-      'lastUpdatedAt', NOW()
+      'recent_expenses', v_recent_expenses,
+      'recent_donations', v_recent_donations,
+      'updated_at', NOW()
     );
 END;
 $$;

@@ -442,10 +442,10 @@ BEGIN
 
   v_provider := public.fn_resolve_manual_gateway_provider(v_rec.payment_method, v_rec.gateway_provider);
   v_principal := ROUND(
-    GREATEST(
-      COALESCE(v_rec.financial_amount, 0),
-      COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0)
-    ),
+    CASE
+      WHEN COALESCE(v_rec.financial_amount, 0) > 0 THEN v_rec.financial_amount
+      ELSE COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0)
+    END,
     2
   );
 
@@ -733,6 +733,8 @@ GRANT EXECUTE ON FUNCTION public.fn_post_manual_financial_to_central_finance(TEX
 -- ============================================================================
 -- 5. VENUE REGISTRATION CREATION & APPROVAL RPCs (CUSTOM AMOUNT + GUARDIAN + RBAC)
 -- ============================================================================
+
+DROP FUNCTION IF EXISTS public.rpc_create_manual_registration(jsonb);
 
 CREATE OR REPLACE FUNCTION public.rpc_create_manual_registration(p_payload jsonb)
 RETURNS jsonb
@@ -1029,6 +1031,9 @@ REVOKE ALL ON FUNCTION public.rpc_create_manual_registration(jsonb) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.rpc_create_manual_registration(jsonb) TO authenticated, service_role;
 
 -- Approve registration (strict RBAC: only super_admin may pass p_approve_payment=true)
+DROP FUNCTION IF EXISTS public.rpc_approve_manual_registration(text, text, text);
+DROP FUNCTION IF EXISTS public.rpc_approve_manual_registration(text, text, text, boolean);
+
 CREATE OR REPLACE FUNCTION public.rpc_approve_manual_registration(
   p_id text,
   p_admin_id text,
@@ -1095,7 +1100,7 @@ BEGIN
 
   v_provider := public.fn_resolve_manual_gateway_provider(v_rec.payment_method, v_rec.gateway_provider);
   v_pay_method := public.fn_normalize_manual_payment_method(v_rec.payment_method);
-  v_principal := ROUND(GREATEST(COALESCE(v_rec.financial_amount, 0), COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0)), 2);
+  v_principal := ROUND(CASE WHEN COALESCE(v_rec.financial_amount, 0) > 0 THEN v_rec.financial_amount ELSE COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0) END, 2);
 
   -- Never allow manual payment mark-as-paid for an unverified PayStation checkout
   IF p_approve_payment IS TRUE AND v_provider = 'PAYSTATION' AND COALESCE(v_rec.payment_status, 'pending') <> 'paid' THEN
@@ -1211,7 +1216,7 @@ BEGIN
         NOW(),
         CASE WHEN v_new_fin_status = 'approved' THEN v_admin_name ELSE NULL END,
         CASE WHEN v_new_fin_status = 'approved' THEN NOW() ELSE NULL END,
-        COALESCE(v_rec.created_at, NOW())
+        COALESCE(v_rec.registered_at, v_rec.updated_at, NOW())
       )
       ON CONFLICT (id) DO UPDATE SET
         payment_status = EXCLUDED.payment_status,
@@ -1225,12 +1230,10 @@ BEGIN
         financial_approved_at = COALESCE(EXCLUDED.financial_approved_at, public.guardian_registrations_2027.financial_approved_at),
         updated_at = NOW();
 
-      IF to_regclass('public.card_serial_registry') IS NOT NULL THEN
-        BEGIN
-          v_guard_serial := public.rpc_allocate_card_serial(v_guard_id, 'guardian', COALESCE(v_rec.created_by_admin_id, p_admin_id), v_admin_name, COALESCE(v_rec.year, 2027));
-        EXCEPTION WHEN OTHERS THEN NULL;
-        END;
-      END IF;
+      -- Card serial is assigned automatically on INSERT by trg_assign_and_protect_guardian_card_serial
+      SELECT card_serial_number INTO v_guard_serial
+      FROM public.guardian_registrations_2027
+      WHERE id = v_guard_id;
     END IF;
 
     -- Idempotently post to Central Finance if financially approved
@@ -1297,7 +1300,7 @@ BEGIN
     COALESCE(v_rec.donation_amount, 0), COALESCE(v_rec.gateway_charge, 0), v_new_total_paid,
     v_new_pay_status, v_pay_method, v_fin_ref, v_rec.qr_token, v_rec.notes, v_rec.year, 'PLSCF-2027',
     true, 'manual_venue', 'approved', p_notes, v_admin_name, NOW(), v_rec.gateway_invoice_number,
-    v_provider, COALESCE(v_rec.gateway_environment, 'production'), COALESCE(v_rec.created_at, NOW())
+    v_provider, COALESCE(v_rec.gateway_environment, 'production'), COALESCE(v_rec.registered_at, v_rec.updated_at, NOW())
   )
   ON CONFLICT (id) DO UPDATE SET
     payment_status = EXCLUDED.payment_status,
@@ -1312,12 +1315,10 @@ BEGIN
     approved_by = COALESCE(public.registrations_2027.approved_by, EXCLUDED.approved_by),
     approved_at = COALESCE(public.registrations_2027.approved_at, EXCLUDED.approved_at);
 
-  IF to_regclass('public.card_serial_registry') IS NOT NULL THEN
-    BEGIN
-      v_card_serial := public.rpc_allocate_card_serial(v_rec.id, v_rec.category, COALESCE(v_rec.created_by_admin_id, p_admin_id), v_admin_name, COALESCE(v_rec.year, 2027));
-    EXCEPTION WHEN OTHERS THEN NULL;
-    END;
-  END IF;
+  -- Card serial is assigned automatically on INSERT by trg_assign_and_protect_registration_card_serial
+  SELECT card_serial_number INTO v_card_serial
+  FROM public.registrations_2027
+  WHERE id = v_rec.id;
 
   IF v_new_fin_status = 'approved' AND v_new_pay_status = 'paid' THEN
     v_post_res := public.fn_post_manual_financial_to_central_finance(v_rec.id, p_admin_id, v_admin_name, NULL);
@@ -1348,6 +1349,8 @@ REVOKE ALL ON FUNCTION public.rpc_approve_manual_registration(text, text, text, 
 GRANT EXECUTE ON FUNCTION public.rpc_approve_manual_registration(text, text, text, boolean) TO authenticated, service_role;
 
 -- Financial Approval RPC (idempotent + immediate Central Finance posting even if reg is pending)
+DROP FUNCTION IF EXISTS public.rpc_approve_manual_financial(text, text, text);
+
 CREATE OR REPLACE FUNCTION public.rpc_approve_manual_financial(
   p_id text,
   p_fin_id text,
@@ -1393,7 +1396,7 @@ BEGIN
 
   v_provider := public.fn_resolve_manual_gateway_provider(v_rec.payment_method, v_rec.gateway_provider);
   v_pay_method := public.fn_normalize_manual_payment_method(v_rec.payment_method);
-  v_principal := ROUND(GREATEST(COALESCE(v_rec.financial_amount, 0), COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0)), 2);
+  v_principal := ROUND(CASE WHEN COALESCE(v_rec.financial_amount, 0) > 0 THEN v_rec.financial_amount ELSE COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0) END, 2);
 
   IF v_provider = 'PAYSTATION' AND COALESCE(v_rec.payment_status, 'pending') <> 'paid' THEN
     IF NOT EXISTS (
@@ -1483,6 +1486,8 @@ REVOKE ALL ON FUNCTION public.rpc_approve_manual_financial(text, text, text) FRO
 GRANT EXECUTE ON FUNCTION public.rpc_approve_manual_financial(text, text, text) TO authenticated, service_role;
 
 -- Reject manual registration: preserves financial receipt if money was already received!
+DROP FUNCTION IF EXISTS public.rpc_reject_manual_registration(text, text, text);
+
 CREATE OR REPLACE FUNCTION public.rpc_reject_manual_registration(
   p_id text,
   p_admin_id text,
@@ -1560,6 +1565,8 @@ REVOKE ALL ON FUNCTION public.rpc_reject_manual_registration(text, text, text) F
 GRANT EXECUTE ON FUNCTION public.rpc_reject_manual_registration(text, text, text) TO authenticated, service_role;
 
 -- Reject manual financial: never silently deletes already posted money without audit/reversal
+DROP FUNCTION IF EXISTS public.rpc_reject_manual_financial(text, text, text);
+
 CREATE OR REPLACE FUNCTION public.rpc_reject_manual_financial(
   p_id text,
   p_fin_id text,
@@ -1721,7 +1728,7 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'REASON_REQUIRED', 'message', 'Refund reason (at least 3 chars) is mandatory.');
   END IF;
 
-  v_principal := ROUND(GREATEST(COALESCE(v_rec.financial_amount, 0), COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0)), 2);
+  v_principal := ROUND(CASE WHEN COALESCE(v_rec.financial_amount, 0) > 0 THEN v_rec.financial_amount ELSE COALESCE(v_rec.registration_fee, 0) + COALESCE(v_rec.parent_fee, 0) END, 2);
   v_amt := ROUND(COALESCE(p_refund_amount, 0), 2);
   IF v_amt <= 0 OR (COALESCE(v_rec.refund_amount, 0) + v_amt) > v_principal THEN
     RETURN jsonb_build_object('success', false, 'error', 'INVALID_REFUND_AMOUNT', 'message', 'Refund amount must be positive and cannot exceed remaining paid principal.');

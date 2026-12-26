@@ -46,13 +46,13 @@ BEGIN
   -- Approved manual Cash records summary
   SELECT
     COUNT(*)::int,
-    COALESCE(SUM(GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0))), 0),
+    COALESCE(SUM(CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END), 0),
     COUNT(*) FILTER (WHERE EXISTS (
       SELECT 1 FROM public.finance_hand_cash_collections hc
       WHERE hc.status = 'VERIFIED'
         AND (hc.manual_registration_id = m.id OR upper(COALESCE(hc.registration_id, '')) = upper(m.id))
     ))::int,
-    COALESCE(SUM(GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0))) FILTER (WHERE EXISTS (
+    COALESCE(SUM(CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END) FILTER (WHERE EXISTS (
       SELECT 1 FROM public.finance_hand_cash_collections hc
       WHERE hc.status = 'VERIFIED'
         AND (hc.manual_registration_id = m.id OR upper(COALESCE(hc.registration_id, '')) = upper(m.id))
@@ -62,7 +62,7 @@ BEGIN
       WHERE hc.status = 'VERIFIED'
         AND (hc.manual_registration_id = m.id OR upper(COALESCE(hc.registration_id, '')) = upper(m.id))
     ))::int,
-    COALESCE(SUM(GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0))) FILTER (WHERE NOT EXISTS (
+    COALESCE(SUM(CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END) FILTER (WHERE NOT EXISTS (
       SELECT 1 FROM public.finance_hand_cash_collections hc
       WHERE hc.status = 'VERIFIED'
         AND (hc.manual_registration_id = m.id OR upper(COALESCE(hc.registration_id, '')) = upper(m.id))
@@ -80,7 +80,7 @@ BEGIN
   SELECT COUNT(*)::int, COALESCE(SUM(principal), 0)
   INTO v_bkash_misclass_count, v_bkash_misclass_amount
   FROM (
-    SELECT m.id, GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0)) AS principal
+    SELECT m.id, (CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END) AS principal
     FROM public.manual_registrations m
     WHERE m.financial_approval_status = 'approved'
       AND lower(trim(COALESCE(m.payment_method, ''))) = 'bkash'
@@ -96,7 +96,7 @@ BEGIN
   SELECT COUNT(*)::int, COALESCE(SUM(principal), 0)
   INTO v_bank_misclass_count, v_bank_misclass_amount
   FROM (
-    SELECT m.id, GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0)) AS principal
+    SELECT m.id, (CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END) AS principal
     FROM public.manual_registrations m
     WHERE m.financial_approval_status = 'approved'
       AND lower(trim(COALESCE(m.payment_method, ''))) IN ('bank_transfer', 'bank transfer', 'bank')
@@ -129,7 +129,7 @@ BEGIN
         WHEN m.financial_approval_status = 'approved' AND COALESCE(m.financial_amount, 0) <= 0 AND COALESCE(m.registration_fee, 0) <= 0 THEN 'ZERO_OR_MISSING_PRINCIPAL'
         WHEN m.registration_approval_status = 'rejected' AND m.payment_status = 'paid' THEN 'PAID_BUT_REGISTRATION_REJECTED'
         WHEN m.payment_status = 'paid' AND m.financial_approval_status <> 'approved' THEN 'STATUS_CONFLICT_PAID_WITHOUT_FIN_APPROVAL'
-        WHEN ABS(COALESCE(m.total_paid, 0) - GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0))) > 0.01 AND COALESCE(m.gateway_charge, 0) = 0 THEN 'TOTAL_PAID_VS_PRINCIPAL_DIFF'
+        WHEN ABS(COALESCE(m.total_paid, 0) - (CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END)) > 0.01 AND COALESCE(m.gateway_charge, 0) = 0 THEN 'TOTAL_PAID_VS_PRINCIPAL_DIFF'
         ELSE 'OTHER_EXCEPTION'
       END AS exception_reason
     FROM public.manual_registrations m
@@ -137,9 +137,9 @@ BEGIN
       (m.financial_approval_status = 'approved' AND COALESCE(m.financial_amount, 0) <= 0 AND COALESCE(m.registration_fee, 0) <= 0)
       OR (m.registration_approval_status = 'rejected' AND m.payment_status = 'paid')
       OR (m.payment_status = 'paid' AND COALESCE(m.financial_approval_status, 'pending') <> 'approved')
-      OR (m.financial_approval_status = 'approved' AND ABS(COALESCE(m.total_paid, 0) - GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0))) > 0.01 AND COALESCE(m.gateway_charge, 0) = 0)
+      OR (m.financial_approval_status = 'approved' AND ABS(COALESCE(m.total_paid, 0) - (CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END)) > 0.01 AND COALESCE(m.gateway_charge, 0) = 0)
     )
-    ORDER BY m.created_at ASC
+    ORDER BY COALESCE(m.registered_at, m.updated_at) ASC
     LIMIT 100
   ) amb;
 
@@ -162,7 +162,7 @@ BEGIN
         WHERE hc.status = 'VERIFIED'
           AND (hc.manual_registration_id = m.id OR upper(COALESCE(hc.registration_id, '')) = upper(m.id))
       )
-    ORDER BY m.created_at ASC
+    ORDER BY COALESCE(m.registered_at, m.updated_at) ASC
     LIMIT 100
   ) uc;
 
@@ -272,18 +272,18 @@ BEGIN
       WHERE m.financial_approval_status = 'approved'
         AND lower(trim(COALESCE(m.payment_status, ''))) = 'paid'
         AND public.fn_resolve_manual_gateway_provider(m.payment_method, m.gateway_provider) = 'MANUAL_CASH'
-        AND GREATEST(COALESCE(m.financial_amount, 0), COALESCE(m.registration_fee, 0)) > 0
+        AND (CASE WHEN COALESCE(m.financial_amount, 0) > 0 THEN m.financial_amount ELSE COALESCE(m.registration_fee, 0) + COALESCE(m.parent_fee, 0) END) > 0
         AND NOT EXISTS (
           SELECT 1 FROM public.finance_hand_cash_collections hc
           WHERE hc.status = 'VERIFIED'
             AND (hc.manual_registration_id = m.id OR upper(COALESCE(hc.registration_id, '')) = upper(m.id))
         )
-      ORDER BY m.created_at ASC
+      ORDER BY COALESCE(m.registered_at, m.updated_at) ASC
       FOR UPDATE OF m
     LOOP
       -- Quarantine if rejected registration or inconsistent principal vs total_paid without explanation
       IF v_row.registration_approval_status = 'rejected'
-         OR ABS(COALESCE(v_row.total_paid, 0) - GREATEST(COALESCE(v_row.financial_amount, 0), COALESCE(v_row.registration_fee, 0))) > 0.01
+         OR ABS(COALESCE(v_row.total_paid, 0) - (CASE WHEN COALESCE(v_row.financial_amount, 0) > 0 THEN v_row.financial_amount ELSE COALESCE(v_row.registration_fee, 0) + COALESCE(v_row.parent_fee, 0) END)) > 0.01
       THEN
         v_skipped_ambiguous := v_skipped_ambiguous + 1;
         CONTINUE;
@@ -299,7 +299,7 @@ BEGIN
          AND COALESCE((v_post_res->>'alreadyPosted')::boolean, false) IS FALSE
       THEN
         v_cash_posted := v_cash_posted + 1;
-        v_cash_posted_amount := v_cash_posted_amount + GREATEST(COALESCE(v_row.financial_amount, 0), COALESCE(v_row.registration_fee, 0));
+        v_cash_posted_amount := v_cash_posted_amount + (CASE WHEN COALESCE(v_row.financial_amount, 0) > 0 THEN v_row.financial_amount ELSE COALESCE(v_row.registration_fee, 0) + COALESCE(v_row.parent_fee, 0) END);
       END IF;
     END LOOP;
   END IF;

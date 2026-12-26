@@ -26,7 +26,9 @@ DROP FUNCTION IF EXISTS public.fn_normalize_manual_payment_method(TEXT);
 DROP FUNCTION IF EXISTS public.fn_resolve_manual_gateway_provider(TEXT, TEXT);
 DROP VIEW IF EXISTS public.v_finance_authoritative_reg_collections;
 
--- 2. NOTE: Re-apply prior definitions from git commit 0570c18 in emergency:
+-- 2. NOTE: Re-apply prior definitions from git commit 0570c18 in emergency
+--      (run DROP FUNCTION IF EXISTS on the new parameter signatures first before
+--      re-creating prior signatures with legacy parameter names p_data / p_registration_id):
 --      - supabase/migrations/20270503000000_remove_default_male_gender.sql
 --          (rpc_create_manual_registration, rpc_approve_manual_registration)
 --      - supabase/migrations/20270322000000_security_rpc_and_rls_hardening.sql
