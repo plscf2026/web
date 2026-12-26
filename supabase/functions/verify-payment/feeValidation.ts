@@ -21,6 +21,7 @@ export interface OrderFeeInput {
   gender?: unknown;
   currentClass?: unknown;
   hasParent?: unknown;
+  customPrincipal?: unknown;
   donationAmount?: unknown;
   paymentMethod?: unknown;
   payWithCharge?: unknown;
@@ -61,8 +62,8 @@ export interface ComputedOrderBreakdown {
   valid: boolean;
   error?: string;
   message?: string;
-  orderType?: 'registration' | 'donation';
-  category?: 'current' | 'former';
+  orderType?: 'registration' | 'donation' | 'manual_venue';
+  category?: 'current' | 'former' | 'guardian';
   hasParent?: boolean;
   paymentMethod?: string;
   payWithCharge?: 0 | 1;
@@ -121,11 +122,11 @@ export function computeAuthoritativeOrderAmount(
   const minDonation = Math.max(200, rawMinDonation);
 
   const rawType = typeof input.orderType === 'string' ? input.orderType.trim().toLowerCase() : '';
-  if (rawType !== 'registration' && rawType !== 'donation') {
+  if (rawType !== 'registration' && rawType !== 'donation' && rawType !== 'manual_venue') {
     return {
       valid: false,
       error: 'INVALID_ORDER_TYPE',
-      message: 'Unsupported or missing order_type. Must be "registration" or "donation".',
+      message: 'Unsupported or missing order_type. Must be "registration", "donation", or "manual_venue".',
     };
   }
 
@@ -174,7 +175,7 @@ export function computeAuthoritativeOrderAmount(
   const hasParent = Boolean(input.hasParent);
   let registrationFee = 0;
   let parentFee = 0;
-  let resolvedCategory: 'current' | 'former' | undefined;
+  let resolvedCategory: 'current' | 'former' | 'guardian' | undefined;
 
   if (rawType === 'registration') {
     const rawCat = typeof input.category === 'string' ? input.category.trim().toLowerCase() : '';
@@ -195,6 +196,26 @@ export function computeAuthoritativeOrderAmount(
     }
     registrationFee = rawCat === 'current' ? currentStudentFee : formerStudentFee;
     parentFee = hasParent ? parentFeeCfg : 0;
+  } else if (rawType === 'manual_venue') {
+    const rawCat = typeof input.category === 'string' ? input.category.trim().toLowerCase() : '';
+    if (rawCat !== 'current' && rawCat !== 'former' && rawCat !== 'guardian') {
+      return {
+        valid: false,
+        error: 'INVALID_CATEGORY',
+        message: 'Venue registration category must be "former", "current", or "guardian".',
+      };
+    }
+    resolvedCategory = rawCat;
+    const customPrincipalNum = Number(input.customPrincipal ?? input.clientRegistrationFee);
+    if (!Number.isFinite(customPrincipalNum) || customPrincipalNum <= 0 || customPrincipalNum > maxTotalPayable) {
+      return {
+        valid: false,
+        error: 'INVALID_CUSTOM_PRINCIPAL',
+        message: 'Custom venue registration amount must be a finite positive number.',
+      };
+    }
+    registrationFee = round2(customPrincipalNum);
+    parentFee = 0;
   } else {
     if (hasParent) {
       return {

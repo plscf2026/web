@@ -26,6 +26,16 @@ export interface GuardianBookingRecord {
   transaction_id?: string | null;
   payment_method?: string | null;
   gateway_invoice_number?: string | null;
+  gateway_provider?: string | null;
+  registration_source?: string | null;
+  manual_registration_id?: string | null;
+  financial_approval_status?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  financial_approved_by?: string | null;
+  financial_approved_at?: string | null;
+  linked_student_name?: string | null;
+  linked_student_category?: string | null;
   is_checked_in?: boolean | null;
   gate_status?: string | null;
   registered_at?: string | null;
@@ -283,4 +293,77 @@ export function matchesStudentOrGuardianSearch(
       matchesCardSerialSearch(g.card_serial_number, searchTerm)
     );
   });
+}
+
+/**
+ * Merge promoted `guardian_registrations_2027` rows with pending/unpromoted Venue Desk
+ * manual Guardian records (`category === 'guardian'`) without duplicating records that
+ * already share the same `manual_registration_id` or `id`.
+ */
+export function mergeManualPendingGuardiansForAllBookings(
+  guardians: GuardianBookingRecord[],
+  manualRegistrations: RegistrationRecord[],
+  studentsById?: Map<string, RegistrationRecord>
+): GuardianBookingRecord[] {
+  const merged = new Map<string, GuardianBookingRecord>();
+  const coveredManualIds = new Set<string>();
+
+  for (const g of guardians) {
+    if (!g || !String(g.id || '').trim()) continue;
+    merged.set(String(g.id).trim().toUpperCase(), g);
+    if (g.manual_registration_id) {
+      coveredManualIds.add(String(g.manual_registration_id).trim().toUpperCase());
+    }
+  }
+
+  for (const m of manualRegistrations) {
+    const cat = String(m.registrationCategory || m.category || '').toLowerCase();
+    if (cat !== 'guardian') continue;
+    if (String(m.registrationApprovalStatus || 'pending').toLowerCase() === 'rejected') continue;
+    const mKey = String(m.id || '').trim().toUpperCase();
+    if (!mKey || coveredManualIds.has(mKey)) continue;
+    if (m.linkedGuardianId && merged.has(String(m.linkedGuardianId).trim().toUpperCase())) continue;
+
+    const studentKey = String(m.linkedStudentRegId || '').trim().toUpperCase();
+    const linkedStudent = studentKey && studentsById ? studentsById.get(studentKey) : undefined;
+    const displayId = m.linkedGuardianId || m.id;
+
+    merged.set(displayId.toUpperCase(), {
+      id: displayId,
+      registration_id: displayId,
+      student_registration_id: m.linkedStudentRegId || '',
+      event_id: 'PLSCF-2027',
+      year: m.year ?? 2027,
+      guardian_name: m.parentName || m.fullName,
+      guardian_name_bn: m.fullNameBn || null,
+      mobile_number: m.mobileNumber,
+      guardian_phone: m.parentPhone || m.mobileNumber,
+      relation: m.parentRelation || 'Guardian',
+      guardian_relation: m.parentRelation || 'Guardian',
+      guardian_age: m.parentAge ? String(m.parentAge) : null,
+      photo_url: m.parentPhotoUrl || m.photoUrl || null,
+      photo_storage_path: m.parentPhotoStoragePath || m.photoStoragePath || null,
+      qr_token: m.qrToken,
+      card_serial_number: m.guardianCardSerialNumber ?? m.cardSerialNumber ?? null,
+      registration_fee: m.financialAmount || m.registrationFee || 0,
+      guardian_fee: m.financialAmount || m.parentFee || m.registrationFee || 0,
+      total_paid: m.totalPaid || 0,
+      payment_status: m.paymentStatus || 'pending',
+      registration_approval_status: m.registrationApprovalStatus || 'pending',
+      financial_approval_status: m.financialApprovalStatus || 'pending',
+      transaction_id: m.financialReference || m.transactionId || null,
+      payment_method: m.paymentMethod,
+      gateway_invoice_number: m.gatewayInvoiceNumber || null,
+      gateway_provider: m.gatewayProvider || null,
+      registration_source: 'manual_venue',
+      manual_registration_id: m.id,
+      linked_student_name: m.linkedStudentName || linkedStudent?.fullName || null,
+      linked_student_category: m.linkedStudentCategory || linkedStudent?.category || null,
+      is_checked_in: Boolean(m.isCheckedIn),
+      gate_status: m.gateStatus || 'NOT_ENTERED',
+      registered_at: m.registeredAt,
+    });
+  }
+
+  return Array.from(merged.values());
 }

@@ -17,6 +17,7 @@ import { RegistrationFormData } from './utils/rules';
 import { StudentIdService } from './services/studentIdStore';
 import { findRegistrationByTokenOrId, toGuardianPassRecord } from './utils/tokenGenerator';
 import { PayStationService } from './services/paystation';
+import { ManualRegistrationService } from './services/manualRegistrationService';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 import type { ModalStep } from './components/PaymentModal';
@@ -280,7 +281,7 @@ export default function App() {
         params.has('status');
 
       if (isPaymentReturn) {
-        const payType = params.get('type') as 'registration' | 'donation' | null;
+        const payType = params.get('type') as 'registration' | 'donation' | 'manual_venue' | null;
         const statusParam = (params.get('status') || params.get('trx_status') || '').toLowerCase();
         const invoiceFromUrl = params.get('invoice') || params.get('invoice_number');
         const trxIdFromUrl = (params.get('trx_id') || params.get('trxId') || '').trim();
@@ -290,6 +291,25 @@ export default function App() {
         window.history.replaceState({}, '', cleanUrl);
 
         const pendingSession = PayStationService.getPendingSession();
+
+        if (payType === 'manual_venue') {
+          handleNavigate('admin', true);
+          if (invoiceFromUrl && !statusParam.includes('fail') && !statusParam.includes('cancel')) {
+            PayStationService.verifyReturnedPayment(
+              invoiceFromUrl,
+              pendingSession?.amount || 0
+            )
+              .then(async (verifyRes) => {
+                if (verifyRes.verified) {
+                  PayStationService.clearPendingSession();
+                }
+                await ManualRegistrationService.syncFromSupabase();
+                await AppStore.syncWithSupabase(2027);
+              })
+              .catch(() => {});
+          }
+          return;
+        }
 
         if (pendingSession && pendingSession.type === 'registration' && pendingSession.formData) {
           handleNavigate('register', true, { category: pendingSession.formData.category });

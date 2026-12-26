@@ -476,6 +476,16 @@ export function calculateFinancialSummary(
       ? registrations.filter((r) => !r.isDemo)
       : registrations;
   const paidRegistrations = effectiveRegistrations.filter((r) => r.paymentStatus === 'paid');
+  const regPrincipal = (r: RegistrationRecord) =>
+    Math.max(0, Number(r.registrationFee || 0) + Number(r.parentFee || 0));
+  const electronicPaid = paidRegistrations.filter(
+    (r) => String(r.paymentMethod || '').toLowerCase() !== 'cash'
+  );
+  const manualCashPaid = paidRegistrations.filter(
+    (r) => String(r.paymentMethod || '').toLowerCase() === 'cash'
+  );
+  const electronicRegistrationRevenue = electronicPaid.reduce((acc, r) => acc + regPrincipal(r), 0);
+  const manualCashRegistrationRevenue = manualCashPaid.reduce((acc, r) => acc + regPrincipal(r), 0);
   const totalRegistrationRevenue = paidRegistrations.reduce((acc, r) => acc + r.registrationFee, 0);
   const registrationDonations = paidRegistrations.reduce((acc, r) => acc + (r.donationAmount || 0), 0);
   const independentDonations = donations.reduce((acc, d) => acc + d.amount, 0);
@@ -489,6 +499,9 @@ export function calculateFinancialSummary(
     paidRegistrationsCount: paidRegistrations.length,
     formerStudentsCount: paidRegistrations.filter((r) => r.category === 'former').length,
     currentStudentsCount: paidRegistrations.filter((r) => r.category === 'current').length,
+    guardianRegistrationsCount: paidRegistrations.filter((r) => r.registrationCategory === 'guardian' || r.participantType === 'guardian').length,
+    electronicRegistrationRevenue,
+    manualCashRegistrationRevenue,
     totalRegistrationRevenue,
     totalDonations,
     totalIncome,

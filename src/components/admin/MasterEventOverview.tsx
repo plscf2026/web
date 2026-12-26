@@ -308,15 +308,21 @@ export const MasterEventOverview: React.FC<MasterEventOverviewProps> = ({
             {isSuperAdmin && revenueBreakdown && (
               <div className="text-[10px] text-slate-500 flex flex-wrap justify-between gap-x-3 gap-y-0.5 border-t border-slate-100 pt-1.5">
                 <span>
-                  Gross incl. fees:{' '}
+                  Reg Payment (Online):{' '}
                   <strong className="font-mono text-slate-700">
-                    {formatBdtExact(revenueBreakdown.grossCollectionsInclGateway)}
+                    {formatBdtExact(revenueBreakdown.onlineRegistration.net)}
                   </strong>
                 </span>
                 <span>
-                  Reg. portal paid:{' '}
+                  + Manual Cash Reg:{' '}
+                  <strong className="font-mono text-emerald-700">
+                    +{formatBdtExact(revenueBreakdown.manualRegistrationCollection?.net ?? revenueBreakdown.offlineRegistration.net)}
+                  </strong>
+                </span>
+                <span>
+                  Gross incl. fees:{' '}
                   <strong className="font-mono text-slate-700">
-                    {formatBdtExact(revenueBreakdown.paymentManagement.legacyRegPortalTotalPaid)}
+                    {formatBdtExact(revenueBreakdown.grossCollectionsInclGateway)}
                   </strong>
                 </span>
               </div>

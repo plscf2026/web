@@ -8,12 +8,18 @@
  * Main Registration Database (`registrations_2027`) & Centralized Card System.
  */
 
-import { RegistrationRecord, ManualRegistrationInput } from '../types';
+import { RegistrationRecord, ManualRegistrationInput, ManualRegistrationCategory } from '../types';
 import { AppStore } from './store';
 import { supabase, fromRegistrationDbRow } from './supabase';
+import { PayStationService } from './paystation';
 import { generateUniqueSixCharToken, isValidSixCharToken } from '../utils/tokenGenerator';
 import { sanitizeInput } from '../utils/security';
-import { isValidBangladeshiMobile, normalizeBangladeshiMobileNumber } from '../utils/rules';
+import {
+  isValidBangladeshiMobile,
+  normalizeBangladeshiMobileNumber,
+  isGuardianEligible,
+  calculateGatewayCharge,
+} from '../utils/rules';
 import { FinancialService } from './financialService';
 import {
   StudentPhotoStorageService,
@@ -57,12 +63,41 @@ export interface ManualApprovalResult {
   error?: string;
 }
 
+export interface StudentGuardianLookupResult {
+  success: boolean;
+  source?: 'registrations_2027' | 'manual_registrations';
+  isApprovedInMain?: boolean;
+  eligible?: boolean;
+  alreadyHasGuardian?: boolean;
+  existingGuardianId?: string | null;
+  existingGuardianApprovalStatus?: string | null;
+  existingGuardianPaymentStatus?: string | null;
+  student?: {
+    id: string;
+    fullName: string;
+    fullNameBn?: string | null;
+    category: 'former' | 'current';
+    gender?: 'male' | 'female';
+    batchName: string;
+    passingYear?: string | null;
+    currentClass?: string | null;
+    mobileNumber: string;
+    studentId?: string | null;
+    paymentStatus: string;
+    registrationApprovalStatus: string;
+    registrationType?: string;
+  };
+  error?: string;
+}
+
 export interface ManualFinancialBreakdown {
   totalApprovedCollection: number;
   totalPendingCollection: number;
   totalRejectedCollection: number;
   totalOnlineCollection: number;
   totalManualCollection: number;
+  totalManualCashCollection?: number;
+  totalManualElectronicCollection?: number;
 }
 
 export interface ManualRegistrationStats {
@@ -109,12 +144,25 @@ function writeManualStorage(records: RegistrationRecord[]): void {
 
 function normalizePaymentMethodKey(method?: string): RegistrationRecord['paymentMethod'] {
   const m = (method || 'cash').trim().toLowerCase();
-  if (m === 'bkash') return 'bkash';
+  if (m === 'paystation') return 'paystation';
+  if (m === 'bkash' || m === 'direct bkash' || m === 'direct_bkash') return 'bkash';
   if (m === 'nagad') return 'nagad';
   if (m === 'rocket') return 'rocket';
   if (m === 'card' || m === 'amex') return 'card';
-  if (m === 'bank transfer' || m === 'bank_transfer') return 'bank_transfer' as any;
-  return 'cash' as any;
+  if (m === 'bank transfer' || m === 'bank_transfer' || m === 'bank') return 'bank_transfer';
+  return 'cash';
+}
+
+function resolveManualGatewayProvider(method?: string, explicitProvider?: string): string {
+  const p = (explicitProvider || '').trim().toUpperCase();
+  if (p === 'MANUAL_CASH' || p === 'MANUAL_BKASH' || p === 'MANUAL_BANK' || p === 'PAYSTATION') {
+    return p;
+  }
+  const m = (method || 'cash').trim().toLowerCase();
+  if (m === 'paystation') return 'PAYSTATION';
+  if (m === 'bank transfer' || m === 'bank_transfer' || m === 'bank') return 'MANUAL_BANK';
+  if (m === 'bkash' || m === 'direct bkash' || m === 'direct_bkash') return 'MANUAL_BKASH';
+  return 'MANUAL_CASH';
 }
 
 export class ManualRegistrationService {
@@ -251,14 +299,98 @@ export class ManualRegistrationService {
   }
 
   /**
+   * Look up an existing Former or Current Student by registration number for Venue Guardian Registration.
+   */
+  static async lookupStudentForGuardian(studentRegId: string): Promise<StudentGuardianLookupResult> {
+    const cleanId = (studentRegId || '').trim().toUpperCase();
+    if (!cleanId) {
+      return { success: false, error: 'Please enter a Student Registration Number.' };
+    }
+
+    try {
+      const { data, error } = await supabase.rpc('rpc_lookup_student_for_manual_guardian', {
+        p_student_reg_id: cleanId,
+      });
+      if (!error && data && typeof data === 'object' && 'success' in data) {
+        return data as StudentGuardianLookupResult;
+      }
+    } catch {
+      // Fallback to local synchronized state when offline / unit tests
+    }
+
+    const mainStudent = AppStore.getRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+    const manualRows = this.getManualRegistrations();
+    const manualStudent = manualRows.find(
+      (r) =>
+        r.id.toUpperCase() === cleanId &&
+        (r.category === 'former' || r.category === 'current') &&
+        r.registrationApprovalStatus !== 'rejected'
+    );
+    const student = mainStudent || manualStudent;
+
+    if (!student) {
+      return {
+        success: false,
+        error: `No active Former or Current Student registration found for "${cleanId}".`,
+      };
+    }
+
+    const eligible = isGuardianEligible(
+      student.category === 'current' ? 'current' : 'former',
+      student.gender,
+      student.currentClass
+    );
+
+    const existingManualGuardian = manualRows.find(
+      (r) =>
+        String(r.registrationCategory || r.category).toLowerCase() === 'guardian' &&
+        (r.linkedStudentRegId || '').toUpperCase() === cleanId &&
+        r.registrationApprovalStatus !== 'rejected' &&
+        r.paymentStatus !== 'rejected'
+    );
+    const alreadyHasGuardian = Boolean(student.hasParent || existingManualGuardian);
+
+    return {
+      success: true,
+      source: mainStudent ? 'registrations_2027' : 'manual_registrations',
+      isApprovedInMain: Boolean(mainStudent),
+      eligible,
+      alreadyHasGuardian,
+      existingGuardianId: existingManualGuardian?.id || student.guardianRegistrationId || (student.hasParent ? `${student.id}-GRD` : null),
+      existingGuardianApprovalStatus: existingManualGuardian?.registrationApprovalStatus || (student.hasParent ? 'approved' : null),
+      existingGuardianPaymentStatus: existingManualGuardian?.paymentStatus || (student.hasParent ? student.paymentStatus : null),
+      student: {
+        id: student.id,
+        fullName: student.fullName,
+        fullNameBn: student.fullNameBn || null,
+        category: student.category === 'current' ? 'current' : 'former',
+        gender: student.gender,
+        batchName: student.batchName,
+        passingYear: student.passingYear || null,
+        currentClass: student.currentClass || null,
+        mobileNumber: student.mobileNumber,
+        studentId: student.studentId || null,
+        paymentStatus: student.paymentStatus,
+        registrationApprovalStatus: student.registrationApprovalStatus || 'approved',
+        registrationType: student.registrationType,
+      },
+    };
+  }
+
+  /**
    * Generates a collision-resistant Registration ID checked against both databases
    */
-  static generateUniqueManualRegId(category: 'former' | 'current'): string {
+  static generateUniqueManualRegId(category: ManualRegistrationCategory): string {
     const existingIds = new Set([
       ...AppStore.getRegistrations().map((r) => r.id.toUpperCase()),
       ...this.getManualRegistrations().map((r) => r.id.toUpperCase()),
     ]);
-    const prefix = category === 'current' ? 'PLSCF-2027-C' : 'PLSCF-2027-F';
+    const prefix =
+      category === 'current'
+        ? 'PLSCF-2027-C'
+        : category === 'guardian'
+        ? 'PLSCF-2027-G'
+        : 'PLSCF-2027-F';
 
     for (let i = 0; i < 60; i++) {
       const candidate = `${prefix}${Math.floor(1000 + Math.random() * 9000)}`;
@@ -304,23 +436,87 @@ export class ManualRegistrationService {
         return { success: false, error: 'Gender selection (Male or Female) is required.' };
       }
 
-      // 2. Manual payment validation (Cash / bKash / Bank Transfer)
+      // 2. Manual payment & custom principal validation (Hand Cash / Direct bKash / Bank Transfer / PayStation)
       const methodLabel = (input.financialMethod || '').trim();
-      const finAmt = Math.max(0, Number(input.financialAmount) || 0);
-      const cleanRef = sanitizeInput(input.financialReference || '').trim();
+      const rawFinAmountInput = input.financialAmount;
+      const hasPaymentEntry =
+        Boolean(methodLabel) || rawFinAmountInput !== undefined || input.gatewayProvider === 'PAYSTATION';
+      let finAmt = 0;
 
-      if (methodLabel.toLowerCase() === 'bkash' || methodLabel.toLowerCase() === 'bank transfer') {
+      if (rawFinAmountInput !== undefined) {
+        const parsedAmt = Number(rawFinAmountInput);
+        if (!Number.isFinite(parsedAmt) || parsedAmt <= 0 || parsedAmt > 1000000) {
+          return {
+            success: false,
+            error: 'INVALID_AMOUNT: Payment amount must be a valid finite number greater than ৳0.',
+          };
+        }
+        finAmt = Math.round(parsedAmt * 100) / 100;
+      } else if (methodLabel) {
+        return {
+          success: false,
+          error: 'INVALID_AMOUNT: Please enter the payment amount (must be greater than ৳0).',
+        };
+      }
+
+      const cleanRef = sanitizeInput(input.financialReference || '').trim();
+      const resolvedProvider = resolveManualGatewayProvider(methodLabel || 'cash', input.gatewayProvider);
+
+      if ((resolvedProvider === 'MANUAL_BKASH' || resolvedProvider === 'MANUAL_BANK') && hasPaymentEntry) {
         if (!cleanRef) {
           return {
             success: false,
-            error: `Transaction ID or Payment Token ID is mandatory for ${methodLabel} payments.`,
+            error: `Transaction ID or Payment Token ID is mandatory for ${methodLabel || resolvedProvider} payments.`,
           };
         }
-      } else if (methodLabel.toLowerCase() === 'cash' && input.financialAmount !== undefined && finAmt <= 0) {
-        return {
-          success: false,
-          error: 'Please enter the cash amount received (must be greater than ৳0).',
-        };
+      }
+
+      // 2b. Standalone Guardian category checks
+      const isGuardianCategory = input.category === 'guardian';
+      let linkedStudentName = input.linkedStudentName ? sanitizeInput(input.linkedStudentName).trim() : undefined;
+      let linkedStudentCategory = input.linkedStudentCategory;
+      let linkedStudentBatch = input.linkedStudentBatch ? sanitizeInput(input.linkedStudentBatch).trim() : undefined;
+      const cleanLinkedStudentRegId = (input.linkedStudentRegId || '').trim().toUpperCase();
+
+      if (isGuardianCategory) {
+        if (!cleanLinkedStudentRegId) {
+          return {
+            success: false,
+            error: 'STUDENT_REG_REQUIRED: Linked Student Registration Number is required for Guardian registration.',
+          };
+        }
+        const rel = sanitizeInput(input.parentRelation || '').trim();
+        if (!['Father', 'Mother', 'Sister', 'Husband'].includes(rel)) {
+          return {
+            success: false,
+            error: 'Guardian relation must be Father, Mother, Sister, or Husband.',
+          };
+        }
+        if (!(input.parentPhotoUrl || input.photoUrl || '').trim()) {
+          return {
+            success: false,
+            error: 'Guardian portrait photo is required.',
+          };
+        }
+        const lookup = await this.lookupStudentForGuardian(cleanLinkedStudentRegId);
+        if (!lookup.success || !lookup.student) {
+          return { success: false, error: lookup.error || 'Linked student registration could not be found.' };
+        }
+        if (!lookup.eligible) {
+          return {
+            success: false,
+            error: 'GUARDIAN_NOT_ELIGIBLE: Linked student is not eligible for a Guardian pass under reunion policy.',
+          };
+        }
+        if (lookup.alreadyHasGuardian) {
+          return {
+            success: false,
+            error: `DUPLICATE_GUARDIAN: Student ${cleanLinkedStudentRegId} already has an existing/pending Guardian (${lookup.existingGuardianId || 'Registered'}). Duplicate guardian fees are blocked.`,
+          };
+        }
+        linkedStudentName = lookup.student.fullName;
+        linkedStudentCategory = lookup.student.category;
+        linkedStudentBatch = lookup.student.batchName;
       }
 
       // 3. Duplicate checks across BOTH Main Database (registrations_2027) AND Manual Database (manual_registrations)
@@ -360,11 +556,25 @@ export class ManualRegistrationService {
       );
       const qrToken = generateUniqueSixCharToken(existingTokens);
 
-      // 5. Financial statuses: NEVER auto-verified!
+      // 5. Financial statuses: NEVER auto-verified! Authoritative custom principal takes precedence.
       const finStatus = finAmt > 0 ? 'pending' : 'none';
-      const defaultFee = Number(input.registrationFee) || (input.category === 'current' ? 500 : 1500);
-      const configuredParentFee = AppStore.getFeeSettings().parentFee ?? 500;
-      const parentFee = input.hasParent ? Number(input.parentFee ?? configuredParentFee) : 0;
+      const configuredParentFee = AppStore.getFeeSettings().parentFee ?? 1500;
+      const parentFee = isGuardianCategory
+        ? finAmt
+        : input.hasParent
+        ? Number(input.parentFee ?? configuredParentFee)
+        : 0;
+      const authoritativeRegPrincipal =
+        finAmt > 0
+          ? isGuardianCategory
+            ? finAmt
+            : Math.max(0, finAmt - parentFee)
+          : Number(input.registrationFee) ||
+            (input.category === 'current' ? 500 : isGuardianCategory ? configuredParentFee : 1500);
+      const computedGatewayCharge =
+        resolvedProvider === 'PAYSTATION' && finAmt > 0
+          ? Number(input.gatewayCharge ?? calculateGatewayCharge(finAmt, 'paystation'))
+          : 0;
 
       // 6. Upload photos to Supabase Storage if data URLs
       let photoStoragePath: string | null =
@@ -378,9 +588,9 @@ export class ManualRegistrationService {
             fileOrDataUrl: input.photoUrl,
             registrationId: regId,
             batchYear: input.passingYear,
-            category: input.category,
+            category: input.category === 'current' ? 'current' : 'former',
             currentClass: input.currentClass,
-            isParent: false,
+            isParent: isGuardianCategory,
           });
           if (uploadRes.success && uploadRes.publicUrl) {
             photoStoragePath = uploadRes.storagePath;
@@ -401,7 +611,7 @@ export class ManualRegistrationService {
             fileOrDataUrl: input.parentPhotoUrl,
             registrationId: regId,
             batchYear: input.passingYear,
-            category: input.category,
+            category: input.category === 'current' ? 'current' : 'former',
             currentClass: input.currentClass,
             isParent: true,
           });
@@ -419,23 +629,33 @@ export class ManualRegistrationService {
         id: regId,
         fullName: cleanName,
         fullNameBn: input.fullNameBn ? sanitizeInput(input.fullNameBn).trim() : undefined,
-        photoUrl: finalPhotoUrl,
+        photoUrl: isGuardianCategory ? (finalParentPhotoUrl || finalPhotoUrl) : finalPhotoUrl,
         photoStoragePath: photoStoragePath || undefined,
         mobileNumber: normalizedMobile,
         email: input.email ? sanitizeInput(input.email).trim() : null,
         address: sanitizeInput(input.address || 'Faridpur'),
-        category: input.category,
+        category: input.category === 'current' ? 'current' : 'former',
+        registrationCategory: input.category,
+        participantType: isGuardianCategory ? 'guardian' : undefined,
+        linkedStudentRegId: isGuardianCategory ? cleanLinkedStudentRegId : undefined,
+        linkedStudentName: isGuardianCategory ? linkedStudentName : undefined,
+        linkedStudentCategory: isGuardianCategory ? linkedStudentCategory : undefined,
+        linkedStudentBatch: isGuardianCategory ? linkedStudentBatch : undefined,
+        studentRegistrationId: isGuardianCategory ? cleanLinkedStudentRegId : undefined,
         studentId: input.studentId ? sanitizeInput(input.studentId).trim().toUpperCase() : undefined,
         passingYear: input.passingYear ? sanitizeInput(input.passingYear).trim() : undefined,
         lastClassAttended: input.lastClassAttended ? sanitizeInput(input.lastClassAttended).trim() : undefined,
         currentClass: input.currentClass ? sanitizeInput(input.currentClass).trim() : undefined,
-        batchName: cleanBatch,
+        batchName: isGuardianCategory && !cleanBatch ? `Guardian · ${linkedStudentBatch || cleanLinkedStudentRegId}` : cleanBatch,
         groupOrSection: input.groupOrSection ? sanitizeInput(input.groupOrSection).trim() : undefined,
         rollNumber: input.rollNumber ? sanitizeInput(input.rollNumber).trim() : undefined,
-        tShirtSize: input.tShirtSize || 'L',
-        registrationFee: defaultFee,
+        tShirtSize: isGuardianCategory ? ('N/A' as any) : (input.tShirtSize || 'L'),
+        registrationFee: authoritativeRegPrincipal,
         donationAmount: 0,
-        totalPaid: 0, // Strictly 0 until Super Admin verifies payment & approves
+        gatewayCharge: computedGatewayCharge,
+        gatewayProvider: resolvedProvider,
+        gatewayInvoiceNumber: input.gatewayInvoiceNumber,
+        totalPaid: 0, // Strictly 0 until verified / Super Admin approves
         paymentStatus: 'pending',
         transactionId: cleanRef,
         paymentMethod: normalizePaymentMethodKey(methodLabel || 'Cash'),
@@ -445,13 +665,35 @@ export class ManualRegistrationService {
         isCheckedIn: false,
         gender: cleanGender as 'male' | 'female',
         bloodGroup: input.bloodGroup ? sanitizeInput(input.bloodGroup).trim() : undefined,
-        hasParent: Boolean(input.hasParent),
-        parentName: input.hasParent && input.parentName ? sanitizeInput(input.parentName).trim() : undefined,
-        parentAge: input.hasParent && input.parentAge !== undefined ? input.parentAge : undefined,
-        parentRelation: input.hasParent && input.parentRelation ? sanitizeInput(input.parentRelation).trim() : undefined,
-        parentPhone: input.hasParent && input.parentPhone ? sanitizeInput(input.parentPhone).trim() : undefined,
-        parentPhotoUrl: input.hasParent ? finalParentPhotoUrl || undefined : undefined,
-        parentPhotoStoragePath: input.hasParent ? parentPhotoStoragePath || undefined : undefined,
+        hasParent: isGuardianCategory ? false : Boolean(input.hasParent),
+        parentName: isGuardianCategory
+          ? cleanName
+          : input.hasParent && input.parentName
+          ? sanitizeInput(input.parentName).trim()
+          : undefined,
+        parentAge:
+          (isGuardianCategory || input.hasParent) && input.parentAge !== undefined
+            ? input.parentAge
+            : undefined,
+        parentRelation:
+          (isGuardianCategory || input.hasParent) && input.parentRelation
+            ? sanitizeInput(input.parentRelation).trim()
+            : undefined,
+        parentPhone: isGuardianCategory
+          ? normalizedMobile
+          : input.hasParent && input.parentPhone
+          ? sanitizeInput(input.parentPhone).trim()
+          : undefined,
+        parentPhotoUrl: isGuardianCategory
+          ? (finalParentPhotoUrl || finalPhotoUrl || undefined)
+          : input.hasParent
+          ? finalParentPhotoUrl || undefined
+          : undefined,
+        parentPhotoStoragePath: isGuardianCategory
+          ? (parentPhotoStoragePath || photoStoragePath || undefined)
+          : input.hasParent
+          ? parentPhotoStoragePath || undefined
+          : undefined,
         parentFee,
         notes: input.notes ? sanitizeInput(input.notes).trim() : undefined,
         year: 2027,
@@ -474,10 +716,10 @@ export class ManualRegistrationService {
       const currentManualList = readManualStorage();
       writeManualStorage([newRecord, ...currentManualList]);
 
-      // 9. Persist ONLY to Supabase `manual_registrations` via SECURITY DEFINER RPC
+      // 9. Persist ONLY to Supabase `manual_registrations` via SECURITY DEFINER RPC (exact `p_payload` param)
       try {
         const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_create_manual_registration', {
-          p_data: {
+          p_payload: {
             id: newRecord.id,
             qr_token: newRecord.qrToken,
             full_name: newRecord.fullName,
@@ -487,7 +729,7 @@ export class ManualRegistrationService {
             mobile_number: newRecord.mobileNumber,
             email: newRecord.email,
             address: newRecord.address,
-            category: newRecord.category,
+            category: newRecord.registrationCategory || newRecord.category,
             student_id: newRecord.studentId,
             passing_year: newRecord.passingYear,
             last_class_attended: newRecord.lastClassAttended,
@@ -507,21 +749,29 @@ export class ManualRegistrationService {
             parent_photo_storage_path: newRecord.parentPhotoStoragePath,
             parent_fee: newRecord.parentFee || 0,
             registration_fee: newRecord.registrationFee,
+            payment_method: newRecord.paymentMethod,
+            gateway_provider: newRecord.gatewayProvider,
+            gateway_charge: newRecord.gatewayCharge || 0,
+            gateway_invoice_number: newRecord.gatewayInvoiceNumber,
+            linked_student_reg_id: newRecord.linkedStudentRegId,
             notes: newRecord.notes,
             registration_type: newRecord.registrationType,
             created_by_admin_id: newRecord.createdByAdminId,
             created_by_admin_name: newRecord.createdByAdminName,
             financial_amount: newRecord.financialAmount,
             financial_description: newRecord.financialDescription,
-            financial_method: newRecord.financialMethod || 'Cash',
+            financial_method: newRecord.financialMethod || 'Hand Cash',
             financial_reference: newRecord.financialReference || '',
             financial_notes: newRecord.financialNotes,
             document_url: newRecord.documentUrl,
             document_name: newRecord.documentName,
           },
         });
-        if (rpcErr || rpcRes?.success === false) {
-          console.warn('[ManualRegistrationService] Cloud save notice:', rpcErr?.message || rpcRes?.error);
+        if (!rpcErr && rpcRes?.success === false) {
+          return { success: false, error: rpcRes.message || rpcRes.error || 'Server rejected manual registration.' };
+        }
+        if (rpcErr) {
+          console.warn('[ManualRegistrationService] Cloud save notice:', rpcErr.message);
         }
       } catch (err) {
         console.warn('[ManualRegistrationService] Supabase cloud sync notice:', err);
@@ -671,66 +921,89 @@ export class ManualRegistrationService {
    */
   static async verifyPaymentAndApproveRegistration(
     registrationId: string,
-    superAdminUser: { id: string; name: string },
+    superAdminUser: { id: string; name: string; role?: string },
     notes: string = 'Payment verified & registration approved by Super Admin'
   ): Promise<ManualApprovalResult> {
     try {
+      if (superAdminUser.role && superAdminUser.role.toLowerCase() !== 'super_admin') {
+        return {
+          success: false,
+          error: 'UNAUTHORIZED: Only Super Admin may approve combined registration and payment.',
+        };
+      }
+
       const cleanId = registrationId.trim().toUpperCase();
       const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
 
-      const verifiedAmount =
+      const provider = resolveManualGatewayProvider(existing.paymentMethod, existing.gatewayProvider);
+      if (provider === 'PAYSTATION' && existing.paymentStatus !== 'paid') {
+        return {
+          success: false,
+          error: 'PAYSTATION_UNVERIFIED: PayStation checkouts can only be verified via server-side PayStation verification.',
+        };
+      }
+
+      const principal =
         Number(existing.financialAmount) > 0
           ? Number(existing.financialAmount)
-          : Number(existing.registrationFee) || (existing.category === 'current' ? 500 : 1500);
+          : Number(existing.registrationFee) || 0;
+      const verifiedTotal = Math.max(0, principal + Number(existing.gatewayCharge || 0));
 
       const nowIso = new Date().toISOString();
       const approvedRecord: RegistrationRecord = {
         ...existing,
         registrationApprovalStatus: 'approved',
         paymentStatus: 'paid',
-        totalPaid: verifiedAmount,
+        totalPaid: verifiedTotal,
         financialApprovalStatus: 'approved',
         financialApprovedBy: existing.financialApprovedBy || superAdminUser.name,
         financialApprovedAt: existing.financialApprovedAt || nowIso,
         approvedBy: existing.approvedBy || superAdminUser.name,
         approvedAt: existing.approvedAt || nowIso,
         approvalNotes: sanitizeInput(notes),
+        gatewayProvider: provider,
         transactionId:
           existing.financialReference ||
           existing.transactionId ||
           `MANUAL-${existing.id}`,
       };
 
-      // 1. Update dedicated manual database record (retains history & ownership)
+      // 1. Authoritative Supabase RPC transaction first (strict DB truth when connected)
+      try {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_approve_manual_registration', {
+          p_id: existing.id,
+          p_admin_id: superAdminUser.id,
+          p_notes: notes,
+          p_approve_payment: true,
+        });
+        if (!rpcErr && rpcRes?.success === false) {
+          return { success: false, error: rpcRes.message || rpcRes.error || 'Approval rejected by server.' };
+        }
+        if (!rpcErr && rpcRes?.guardian_id) {
+          approvedRecord.linkedGuardianId = rpcRes.guardian_id;
+        }
+      } catch (e) {
+        console.warn('[ManualRegistrationService] rpc_approve_manual_registration notice:', e);
+      }
+
+      // 2. Update dedicated manual database record (retains history & ownership)
       const nextManual = this.getManualRegistrations().map((r) =>
         r.id.toUpperCase() === cleanId ? approvedRecord : r
       );
       writeManualStorage(nextManual);
 
-      // 2. Idempotently transfer/synchronize into Main Registration Store (AppStore -> registrations_2027)
+      // 3. Idempotently transfer/synchronize into Main Registration Store (AppStore -> registrations_2027)
       this.syncApprovedRecordToMainAndCards(approvedRecord);
-
-      // 3. Authoritative Supabase RPC transaction (updates manual_registrations & upserts into registrations_2027)
-      try {
-        await supabase.rpc('rpc_approve_manual_registration', {
-          p_registration_id: existing.id,
-          p_admin_name: superAdminUser.name,
-          p_notes: notes,
-          p_approve_payment: true,
-        });
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_approve_manual_registration notice:', e);
-      }
 
       await FinancialService.recordAuditLog({
         entity_type: 'budget',
         entity_id: existing.id,
         action: 'update',
-        updated_amount: verifiedAmount,
-        reason: `Payment verified (BDT ${verifiedAmount}) & Registration "${existing.id}" APPROVED by Super Admin ${superAdminUser.name}. Synced to Main Database & Centralized Card Management; QR activated.`,
+        updated_amount: verifiedTotal,
+        reason: `Payment verified (BDT ${verifiedTotal}) & Registration "${existing.id}" APPROVED by Super Admin ${superAdminUser.name}. Synced to Main Database & Centralized Card Management; QR activated.`,
         performed_by: superAdminUser.id,
         performed_by_name: superAdminUser.name,
       });
@@ -743,8 +1016,18 @@ export class ManualRegistrationService {
 
   /**
    * Helper: Idempotently upsert approved manual registration into AppStore & IdCardStore
+   * Standalone Guardian category (`registrationCategory === 'guardian'`) stays distinct and
+   * never inflates student Former/Current counts in AppStore.
    */
   private static syncApprovedRecordToMainAndCards(approvedRecord: RegistrationRecord): void {
+    const isStandaloneGuardian =
+      String(approvedRecord.registrationCategory || '').toLowerCase() === 'guardian' ||
+      approvedRecord.participantType === 'guardian';
+    if (isStandaloneGuardian) {
+      IdCardStore.syncWithRegistrations();
+      return;
+    }
+
     const mainList = AppStore.getRegistrations();
     const existsInMain = mainList.some(
       (r) => r.id.toUpperCase() === approvedRecord.id.toUpperCase()
@@ -758,12 +1041,12 @@ export class ManualRegistrationService {
   }
 
   /**
-   * Super Admin approves student registration.
-   * Activates QR code, transfers into Main Registration DB, and updates Centralized Card Management.
+   * Approves student/guardian registration identity ONLY (does NOT automatically mark unverified payment as paid!).
+   * Preserves existing paymentStatus & totalPaid so independent Financial Approval remains authoritative.
    */
   static async approveRegistration(
     registrationId: string,
-    superAdminUser: { id: string; name: string },
+    superAdminUser: { id: string; name: string; role?: string },
     notes: string = 'Approved by Super Admin'
   ): Promise<ManualApprovalResult> {
     try {
@@ -773,19 +1056,14 @@ export class ManualRegistrationService {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
 
-      const hasPendingOrRejectedFin =
-        Number(existing.financialAmount) > 0 &&
-        (existing.financialApprovalStatus === 'pending' || existing.financialApprovalStatus === 'rejected');
-      const paidAmt = hasPendingOrRejectedFin
-        ? 0
-        : existing.totalPaid > 0
-        ? existing.totalPaid
-        : existing.registrationFee || (existing.category === 'current' ? 500 : 1500);
+      const isAlreadyFinApproved =
+        existing.financialApprovalStatus === 'approved' && existing.paymentStatus === 'paid';
 
       const updates: Partial<RegistrationRecord> = {
         registrationApprovalStatus: 'approved',
-        paymentStatus: 'paid',
-        totalPaid: paidAmt,
+        // Preserve authoritative financial state — never mark unpaid/pending/rejected payment as 'paid'!
+        paymentStatus: isAlreadyFinApproved ? 'paid' : existing.paymentStatus || 'pending',
+        totalPaid: isAlreadyFinApproved ? existing.totalPaid : 0,
         approvedBy: superAdminUser.name,
         approvedAt: new Date().toISOString(),
         approvalNotes: sanitizeInput(notes),
@@ -793,31 +1071,37 @@ export class ManualRegistrationService {
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
 
-      // 1. Update dedicated manual storage
+      // 1. Cloud RPC first (transfers to registrations_2027 / guardian_registrations_2027)
+      try {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_approve_manual_registration', {
+          p_id: existing.id,
+          p_admin_id: superAdminUser.id,
+          p_notes: notes,
+          p_approve_payment: false,
+        });
+        if (!rpcErr && rpcRes?.success === false) {
+          return { success: false, error: rpcRes.message || rpcRes.error || 'Registration approval failed on server.' };
+        }
+        if (!rpcErr && rpcRes?.guardian_id) {
+          updatedRecord.linkedGuardianId = rpcRes.guardian_id;
+        }
+      } catch (e) {
+        console.warn('[ManualRegistrationService] rpc_approve_manual_registration notice:', e);
+      }
+
+      // 2. Update dedicated manual storage
       writeManualStorage(
         this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updatedRecord : r))
       );
 
-      // 2. Transfer into Main Registration Store + Centralized Card Store
+      // 3. Transfer into Main Registration Store + Centralized Card Store
       this.syncApprovedRecordToMainAndCards(updatedRecord);
-
-      // 3. Cloud RPC (transfers to registrations_2027)
-      try {
-        await supabase.rpc('rpc_approve_manual_registration', {
-          p_registration_id: existing.id,
-          p_admin_name: superAdminUser.name,
-          p_notes: notes,
-          p_approve_payment: false,
-        });
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_approve_manual_registration notice:', e);
-      }
 
       await FinancialService.recordAuditLog({
         entity_type: 'category',
         entity_id: existing.id,
         action: 'update',
-        reason: `Registration "${existing.id}" APPROVED by Super Admin ${superAdminUser.name}. Synced to Main DB & QR code activated.`,
+        reason: `Registration "${existing.id}" APPROVED by ${superAdminUser.name} (Payment status preserved as "${updatedRecord.paymentStatus}"). Synced & QR code activated.`,
         performed_by: superAdminUser.id,
         performed_by_name: superAdminUser.name,
       });
@@ -834,7 +1118,7 @@ export class ManualRegistrationService {
    */
   static async rejectRegistration(
     registrationId: string,
-    superAdminUser: { id: string; name: string },
+    superAdminUser: { id: string; name: string; role?: string },
     reason: string
   ): Promise<ManualApprovalResult> {
     try {
@@ -849,16 +1133,32 @@ export class ManualRegistrationService {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
 
+      const preservePaid =
+        existing.financialApprovalStatus === 'approved' && existing.paymentStatus === 'paid';
+
       const updates: Partial<RegistrationRecord> = {
         registrationApprovalStatus: 'rejected',
-        paymentStatus: 'rejected' as any,
+        paymentStatus: preservePaid ? 'paid' : ('rejected' as any),
         rejectedBy: superAdminUser.name,
         rejectedAt: new Date().toISOString(),
         rejectionReason: cleanReason,
-        totalPaid: 0,
+        totalPaid: preservePaid ? existing.totalPaid : 0,
       };
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
+
+      try {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_reject_manual_registration', {
+          p_id: existing.id,
+          p_admin_id: superAdminUser.id,
+          p_reason: cleanReason,
+        });
+        if (!rpcErr && rpcRes?.success === false) {
+          return { success: false, error: rpcRes.message || rpcRes.error || 'Rejection blocked by server.' };
+        }
+      } catch (e) {
+        console.warn('[ManualRegistrationService] rpc_reject_manual_registration notice:', e);
+      }
 
       writeManualStorage(
         this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updatedRecord : r))
@@ -871,16 +1171,6 @@ export class ManualRegistrationService {
           mainList.filter((r) => r.id.toUpperCase() !== cleanId)
         );
         IdCardStore.syncWithRegistrations();
-      }
-
-      try {
-        await supabase.rpc('rpc_reject_manual_registration', {
-          p_registration_id: existing.id,
-          p_admin_name: superAdminUser.name,
-          p_reason: cleanReason,
-        });
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_reject_manual_registration notice:', e);
       }
 
       await FinancialService.recordAuditLog({
@@ -904,35 +1194,68 @@ export class ManualRegistrationService {
    */
   static async approveFinancial(
     registrationId: string,
-    superAdminUser: { id: string; name: string },
+    superAdminUser: { id: string; name: string; role?: string },
     notes: string = 'Financial amount approved'
   ): Promise<ManualApprovalResult> {
     try {
+      if (
+        superAdminUser.role &&
+        !['super_admin', 'finance_manager'].includes(superAdminUser.role.toLowerCase())
+      ) {
+        return {
+          success: false,
+          error: 'UNAUTHORIZED: Only Super Admin or Finance Manager can approve financial amounts.',
+        };
+      }
+
       const cleanId = registrationId.trim().toUpperCase();
       const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
 
-      const amount = Number(existing.financialAmount) || 0;
+      const provider = resolveManualGatewayProvider(existing.paymentMethod, existing.gatewayProvider);
+      if (provider === 'PAYSTATION' && existing.paymentStatus !== 'paid') {
+        return {
+          success: false,
+          error: 'PAYSTATION_UNVERIFIED: PayStation payments must be verified via PayStation server verification.',
+        };
+      }
+
+      const amount = Number(existing.financialAmount) || Number(existing.registrationFee) || 0;
       if (amount <= 0) {
         return { success: false, error: 'No financial amount registered on this record.' };
       }
 
-      if (existing.financialApprovalStatus === 'approved') {
+      if (existing.financialApprovalStatus === 'approved' && existing.paymentStatus === 'paid') {
         return { success: true, registration: existing }; // Idempotent
       }
 
+      const totalPaid = amount + Number(existing.gatewayCharge || 0);
       const updates: Partial<RegistrationRecord> = {
         financialApprovalStatus: 'approved',
         financialApprovedBy: superAdminUser.name,
         financialApprovedAt: new Date().toISOString(),
         paymentStatus: 'paid',
-        totalPaid: amount,
-        transactionId: existing.financialReference || `MANUAL-${Date.now().toString(36).toUpperCase()}`,
+        totalPaid,
+        gatewayProvider: provider,
+        transactionId: existing.financialReference || existing.transactionId || `FIN-${existing.id}`,
       };
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
+
+      try {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_approve_manual_financial', {
+          p_id: existing.id,
+          p_fin_id: superAdminUser.id,
+          p_notes: notes,
+        });
+        if (!rpcErr && rpcRes?.success === false) {
+          return { success: false, error: rpcRes.message || rpcRes.error || 'Financial approval rejected by server.' };
+        }
+      } catch (e) {
+        console.warn('[ManualRegistrationService] rpc_approve_manual_financial notice:', e);
+      }
 
       writeManualStorage(
         this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updatedRecord : r))
@@ -941,16 +1264,6 @@ export class ManualRegistrationService {
       if (AppStore.getRegistrations().some((r) => r.id.toUpperCase() === cleanId)) {
         AppStore.updateRegistration(existing.id, updates, 2027);
         IdCardStore.syncWithRegistrations();
-      }
-
-      try {
-        await supabase.rpc('rpc_approve_manual_financial', {
-          p_registration_id: existing.id,
-          p_admin_name: superAdminUser.name,
-          p_notes: notes,
-        });
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_approve_manual_financial notice:', e);
       }
 
       await FinancialService.recordAuditLog({
@@ -974,7 +1287,7 @@ export class ManualRegistrationService {
    */
   static async rejectFinancial(
     registrationId: string,
-    superAdminUser: { id: string; name: string },
+    superAdminUser: { id: string; name: string; role?: string },
     reason: string = 'Rejected by Super Admin'
   ): Promise<ManualApprovalResult> {
     try {
@@ -1002,11 +1315,14 @@ export class ManualRegistrationService {
       }
 
       try {
-        await supabase.rpc('rpc_reject_manual_financial', {
-          p_registration_id: existing.id,
-          p_admin_name: superAdminUser.name,
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_reject_manual_financial', {
+          p_id: existing.id,
+          p_fin_id: superAdminUser.id,
           p_reason: reason,
         });
+        if (!rpcErr && rpcRes?.success === false) {
+          return { success: false, error: rpcRes.message || rpcRes.error || 'Financial rejection rejected by server.' };
+        }
       } catch (e) {
         console.warn('[ManualRegistrationService] rpc_reject_manual_financial notice:', e);
       }
@@ -1088,7 +1404,195 @@ export class ManualRegistrationService {
   }
 
   /**
+   * Initiate server-side PayStation checkout for a persistent pending manual registration.
+   * Reuses the existing secure `verify-payment` Edge Function without duplicate gateway logic.
+   */
+  static async initiateVenuePayStationCheckout(params: {
+    manualRecord: RegistrationRecord;
+    autoApproveRegistration?: boolean;
+  }): Promise<{ success: boolean; paymentUrl?: string; invoiceNumber?: string; gatewayCharge?: number; totalPayable?: number; error?: string }> {
+    const rec = params.manualRecord;
+    const principal = Number(rec.financialAmount) || Number(rec.registrationFee) || 0;
+    if (!Number.isFinite(principal) || principal <= 0) {
+      return { success: false, error: 'Custom registration principal must be greater than zero for PayStation checkout.' };
+    }
+    const gwCharge = calculateGatewayCharge(principal, 'paystation');
+    const totalPayable = Math.round((principal + gwCharge) * 100) / 100;
+    const invoiceNumber = `MANPS-${rec.id.replace(/[^A-Z0-9]/gi, '')}-${Date.now().toString(36).toUpperCase()}`;
+
+    PayStationService.savePendingSession({
+      type: 'registration',
+      invoiceNumber,
+      registrationId: rec.id,
+      amount: totalPayable,
+      formData: {
+        ...rec,
+        manualRegistrationId: rec.id,
+        category: rec.category,
+        registrationCategory: rec.registrationCategory || rec.category,
+        autoApproveRegistration: Boolean(params.autoApproveRegistration),
+      } as any,
+      fees: {
+        registrationFee: principal,
+        parentFee: rec.registrationCategory === 'guardian' ? principal : 0,
+        donationAmount: 0,
+        gatewayCharge: gwCharge,
+        totalPayable,
+      },
+      createdAt: new Date().toISOString(),
+    });
+
+    const returnOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    try {
+      const { data, error } = await supabase.functions.invoke('verify-payment', {
+        body: {
+          action: 'initiate-payment',
+          order: {
+            invoice_number: invoiceNumber,
+            order_type: 'manual_venue',
+            manual_registration_id: rec.id,
+            category: rec.registrationCategory || rec.category,
+            custom_principal_amount: principal,
+            registration_fee: principal,
+            gateway_charge: gwCharge,
+            payment_amount: totalPayable,
+            currency: 'BDT',
+            payment_method: 'paystation',
+            cust_name: rec.fullName,
+            cust_phone: rec.mobileNumber,
+            cust_email: rec.email || undefined,
+            cust_address: rec.address || 'Faridpur',
+            return_origin: returnOrigin,
+            reference: `Venue Desk ${rec.id}`,
+            form_data: {
+              manualRegistrationId: rec.id,
+              fullName: rec.fullName,
+              mobileNumber: rec.mobileNumber,
+              category: rec.registrationCategory || rec.category,
+              autoApproveRegistration: Boolean(params.autoApproveRegistration),
+            },
+          },
+        },
+      });
+      if (error || !data?.success || !data?.paymentUrl) {
+        return {
+          success: false,
+          error: data?.message || error?.message || 'Failed to initiate PayStation checkout.',
+        };
+      }
+
+      const nextList = this.getManualRegistrations().map((r) =>
+        r.id.toUpperCase() === rec.id.toUpperCase()
+          ? {
+              ...r,
+              paymentMethod: 'paystation' as const,
+              gatewayProvider: 'PAYSTATION',
+              gatewayInvoiceNumber: data.invoiceNumber || invoiceNumber,
+              gatewayCharge: gwCharge,
+            }
+          : r
+      );
+      writeManualStorage(nextList);
+
+      return {
+        success: true,
+        paymentUrl: data.paymentUrl,
+        invoiceNumber: data.invoiceNumber || invoiceNumber,
+        gatewayCharge: gwCharge,
+        totalPayable,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Unable to contact PayStation Edge Function.',
+      };
+    }
+  }
+
+  static async verifyBankReceipt(
+    registrationId: string,
+    verified: boolean,
+    actor: { id: string; name: string },
+    notes?: string
+  ): Promise<ManualApprovalResult> {
+    try {
+      const cleanId = registrationId.trim().toUpperCase();
+      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      if (!existing) {
+        return { success: false, error: `Registration "${cleanId}" not found.` };
+      }
+
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_manual_verify_bank_receipt', {
+        p_id: existing.id,
+        p_verified: verified,
+        p_notes: notes || null,
+      });
+      if (!rpcErr && rpcRes?.success === false) {
+        return { success: false, error: rpcRes.message || rpcRes.error || 'Bank receipt update failed.' };
+      }
+
+      const updates: Partial<RegistrationRecord> = {
+        bankReceiptVerified: verified,
+        bankReceiptVerifiedBy: verified ? actor.name : undefined,
+        bankReceiptVerifiedAt: verified ? new Date().toISOString() : undefined,
+      };
+      const updated = { ...existing, ...updates };
+      writeManualStorage(this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updated : r)));
+      if (AppStore.getRegistrations().some((r) => r.id.toUpperCase() === cleanId)) {
+        AppStore.updateRegistration(existing.id, updates, 2027);
+      }
+      return { success: true, registration: updated };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to update bank receipt verification.' };
+    }
+  }
+
+  static async recordManualRefund(
+    registrationId: string,
+    refundAmount: number,
+    reason: string,
+    actor: { id: string; name: string },
+    refundSource?: 'CASH' | 'BANK'
+  ): Promise<ManualApprovalResult> {
+    try {
+      const cleanId = registrationId.trim().toUpperCase();
+      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      if (!existing) {
+        return { success: false, error: `Registration "${cleanId}" not found.` };
+      }
+
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_manual_record_refund', {
+        p_id: existing.id,
+        p_refund_amount: refundAmount,
+        p_reason: reason,
+        p_refund_source: refundSource || null,
+      });
+      if (!rpcErr && rpcRes?.success === false) {
+        return { success: false, error: rpcRes.message || rpcRes.error || 'Refund rejected by server.' };
+      }
+
+      const nextRefund = (existing.refundAmount || 0) + refundAmount;
+      const updates: Partial<RegistrationRecord> = {
+        refundAmount: nextRefund,
+        refundReason: reason,
+        refundedBy: actor.name,
+        refundedAt: new Date().toISOString(),
+        paymentStatus: (rpcRes?.payment_status || (nextRefund >= (existing.financialAmount || existing.registrationFee) ? 'refunded' : 'partially_refunded')) as any,
+      };
+      const updated = { ...existing, ...updates };
+      writeManualStorage(this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updated : r)));
+      if (AppStore.getRegistrations().some((r) => r.id.toUpperCase() === cleanId)) {
+        AppStore.updateRegistration(existing.id, updates, 2027);
+      }
+      return { success: true, registration: updated };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to record refund.' };
+    }
+  }
+
+  /**
    * Calculate financial breakdown cleanly across online & manual databases (zero double counting)
+   * Keeps Hand Cash strictly separate from Online / Electronic Registration Payment total.
    */
   static getFinancialBreakdown(): ManualFinancialBreakdown {
     const mainRegistrations = AppStore.getRegistrations();
@@ -1097,22 +1601,31 @@ export class ManualRegistrationService {
     let onlineCollection = 0;
     for (const r of mainRegistrations) {
       if (!r.isManualRegistration && r.paymentStatus === 'paid') {
-        onlineCollection += Number(r.totalPaid) || Number(r.registrationFee) || 0;
+        onlineCollection += Math.max(0, (Number(r.registrationFee) || 0) + (Number(r.parentFee) || 0)) || Number(r.totalPaid) || 0;
       }
     }
 
     let manualApprovedCollection = 0;
+    let manualCashCollection = 0;
+    let manualElectronicCollection = 0;
     let manualPendingCollection = 0;
     let manualRejectedCollection = 0;
 
     for (const r of manualRegistrations) {
-      const amt = Number(r.financialAmount) || 0;
-      if (r.financialApprovalStatus === 'approved') {
-        manualApprovedCollection += Number(r.totalPaid) || amt;
+      const principal = Number(r.financialAmount) || Number(r.registrationFee) || 0;
+      const isCash = String(r.paymentMethod || '').toLowerCase() === 'cash';
+      if (r.financialApprovalStatus === 'approved' && r.paymentStatus === 'paid') {
+        const netCollected = Math.max(0, principal - Number(r.refundAmount || 0));
+        manualApprovedCollection += netCollected;
+        if (isCash) {
+          manualCashCollection += netCollected;
+        } else {
+          manualElectronicCollection += netCollected;
+        }
       } else if (r.financialApprovalStatus === 'pending') {
-        manualPendingCollection += amt;
+        manualPendingCollection += principal;
       } else if (r.financialApprovalStatus === 'rejected') {
-        manualRejectedCollection += amt;
+        manualRejectedCollection += principal;
       }
     }
 
@@ -1120,8 +1633,10 @@ export class ManualRegistrationService {
       totalApprovedCollection: onlineCollection + manualApprovedCollection,
       totalPendingCollection: manualPendingCollection,
       totalRejectedCollection: manualRejectedCollection,
-      totalOnlineCollection: onlineCollection,
+      totalOnlineCollection: onlineCollection + manualElectronicCollection,
       totalManualCollection: manualApprovedCollection,
+      totalManualCashCollection: manualCashCollection,
+      totalManualElectronicCollection: manualElectronicCollection,
     };
   }
 }
