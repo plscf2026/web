@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   ChevronDown,
   ChevronRight,
@@ -28,6 +29,11 @@ import {
 import { FinanceCategoryIcon } from './FinanceCategoryIcon';
 import { GlobalPagination } from '../common/GlobalPagination';
 import { FinanceDocumentViewerModal } from '../admin/finance/FinanceDocumentViewerModal';
+import {
+  CategoryExpenseLedgerModal,
+  PublicExpenseCategory,
+  PublicExpenseTx,
+} from './CategoryExpenseLedgerModal';
 import { Language } from '../../types';
 
 interface PublicFinancialTransparencySectionProps {
@@ -44,19 +50,19 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
   const isBn = language === 'bn';
   const [projection, setProjection] = useState<FinancePublicProjection | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
-  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string | null>(null);
+  const [modalCategoryId, setModalCategoryId] = useState<string | null>(null);
+  const [modalSubcategoryId, setModalSubcategoryId] = useState<string | null>(null);
   const [expandedCatIds, setExpandedCatIds] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
-  const [selectedTx, setSelectedTx] = useState<NonNullable<FinancePublicProjection['transactions']>[number] | null>(null);
+  const [selectedTx, setSelectedTx] = useState<PublicExpenseTx | null>(null);
   const [viewerDocs, setViewerDocs] = useState<FinanceExpenseDocument[]>([]);
   const [viewerOpen, setViewerOpen] = useState(false);
 
   const loadProjection = async () => {
     setLoading(true);
     const res = await CentralFinanceService.getPublicTransparency({
-      categoryId: selectedCategoryId,
-      subcategoryId: selectedSubcategoryId,
+      categoryId: null,
+      subcategoryId: null,
       page,
       pageSize: 10,
       preview: previewMode,
@@ -70,14 +76,34 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
 
   useEffect(() => {
     void loadProjection();
-  }, [selectedCategoryId, selectedSubcategoryId, page, previewMode]);
+  }, [page, previewMode]);
 
   useEffect(() => {
     if (previewMode) return;
     return CentralFinanceService.subscribeRealtime(() => {
       void loadProjection();
     });
-  }, [previewMode, selectedCategoryId, selectedSubcategoryId, page]);
+  }, [previewMode, page]);
+
+  useEffect(() => {
+    if (!modalCategoryId && !selectedTx) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [modalCategoryId, selectedTx]);
+
+  useEffect(() => {
+    if (!selectedTx) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !viewerOpen) {
+        setSelectedTx(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedTx, viewerOpen]);
 
   if (loading && !projection) {
     return null;
@@ -158,6 +184,25 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
     (sum, c) => sum + Math.max(0, Number(c.totalSpent) || 0),
     0
   );
+  const activeModalCategory: PublicExpenseCategory | null = modalCategoryId
+    ? categories.find((c) => c.id === modalCategoryId) || null
+    : null;
+  const activeModalVisual = activeModalCategory
+    ? categoryVisuals.get(activeModalCategory.id) || {
+        icon: 'Coins',
+        color: activeModalCategory.color || '#0284C7',
+      }
+    : { icon: 'Coins', color: '#0284C7' };
+
+  const openCategoryPopup = (catId: string, subcatId: string | null = null) => {
+    setModalCategoryId(catId);
+    setModalSubcategoryId(subcatId);
+  };
+
+  const closeCategoryPopup = () => {
+    setModalCategoryId(null);
+    setModalSubcategoryId(null);
+  };
 
   const toggleExpandCategory = (catId: string) => {
     setExpandedCatIds((prev) => {
@@ -261,24 +306,11 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
                       </h3>
                       <p className="text-[11px] text-slate-500">
                         {isBn
-                          ? `মোট যাচাইকৃত ব্যয়: ${formatBdtAmount(totalVerifiedSpend)} • ফিল্টার করতে খাত বা উপ-খাত নির্বাচন করুন`
-                          : `Total Verified Expenditure: ${formatBdtAmount(totalVerifiedSpend)} • Tap a card to filter or explore subcategories`}
+                          ? `মোট যাচাইকৃত ব্যয়: ${formatBdtAmount(totalVerifiedSpend)} • অনুমোদিত ব্যয় দেখতে যেকোনো খাতে ট্যাপ করুন`
+                          : `Total Verified Expenditure: ${formatBdtAmount(totalVerifiedSpend)} • Tap a category card to view its approved expense ledger`}
                       </p>
                     </div>
                   </div>
-                  {(selectedCategoryId || selectedSubcategoryId) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategoryId(null);
-                        setSelectedSubcategoryId(null);
-                        setPage(1);
-                      }}
-                      className="text-xs font-bold text-sky-700 hover:underline cursor-pointer"
-                    >
-                      {isBn ? 'সব খাত দেখান' : 'Show All Categories'}
-                    </button>
-                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 items-start">
@@ -290,24 +322,18 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
                         ? Number(((spent / totalVerifiedSpend) * 100).toFixed(1))
                         : 0;
                     const isExpanded = expandedCatIds.has(c.id);
-                    const isSelected = selectedCategoryId === c.id;
+                    const isSelected = modalCategoryId === c.id;
 
                     return (
                       <div
                         key={c.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => {
-                          setSelectedCategoryId(isSelected ? null : c.id);
-                          setSelectedSubcategoryId(null);
-                          setPage(1);
-                        }}
+                        onClick={() => openCategoryPopup(c.id, null)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelectedCategoryId(isSelected ? null : c.id);
-                            setSelectedSubcategoryId(null);
-                            setPage(1);
+                            openCategoryPopup(c.id, null);
                           }
                         }}
                         className={`rounded-2xl border p-4 transition-all duration-200 cursor-pointer space-y-3 ${
@@ -407,16 +433,8 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
                               <button
                                 key={sub.id}
                                 type="button"
-                                onClick={() => {
-                                  setSelectedCategoryId(c.id);
-                                  setSelectedSubcategoryId(selectedSubcategoryId === sub.id ? null : sub.id);
-                                  setPage(1);
-                                }}
-                                className={`w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer border transition-colors ${
-                                  selectedSubcategoryId === sub.id
-                                    ? 'bg-slate-900 text-white border-slate-900'
-                                    : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                                }`}
+                                onClick={() => openCategoryPopup(c.id, sub.id)}
+                                className="w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer border transition-colors bg-slate-50 text-slate-800 border-slate-200 hover:bg-sky-50 hover:border-sky-300"
                               >
                                 <span className="font-semibold truncate">{isBn ? sub.nameBn : sub.nameEn}</span>
                                 <span className="font-mono font-bold shrink-0">{formatBdtAmount(sub.totalSpent)}</span>
@@ -538,71 +556,148 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
         })}
       </div>
 
-      {/* Progressive Detail Modal */}
+      {/* Category-Wise Expense Ledger Popup */}
+      <CategoryExpenseLedgerModal
+        isOpen={Boolean(activeModalCategory)}
+        onClose={closeCategoryPopup}
+        category={activeModalCategory}
+        categoryVisual={activeModalVisual}
+        totalVerifiedSpend={totalVerifiedSpend}
+        initialSubcategoryId={modalSubcategoryId}
+        previewMode={previewMode}
+        transactionHistoryVisible={toggles?.transactionHistory !== false}
+        language={language}
+        isSubModalOpen={Boolean(selectedTx) || viewerOpen}
+        onSelectTransaction={(tx) => setSelectedTx(tx)}
+      />
+
+      {/* Progressive Detail Modal (stacks cleanly above Category Popup when opened from it) */}
       {selectedTx && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          aria-labelledby="expense-detail-modal-title"
+          data-testid="expense-detail-modal"
+          className="fixed inset-0 z-[60] bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setSelectedTx(null)}
         >
           <div
-            className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+            className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-              <div>
-                <span className="font-mono text-xs font-bold text-sky-700">{selectedTx.expense_code}</span>
-                <h4 className="text-base font-black text-slate-900">
+            <div className="shrink-0 px-5 pt-4 pb-3 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                {activeModalCategory && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTx(null)}
+                    className="mb-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 hover:text-sky-900 cursor-pointer min-h-[32px]"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>
+                      {isBn
+                        ? `${activeModalCategory.nameBn}-এ ফিরুন`
+                        : `Back to ${activeModalCategory.nameEn}`}
+                    </span>
+                  </button>
+                )}
+                <span className="font-mono text-xs font-bold text-sky-700 block">{selectedTx.expense_code}</span>
+                <h4 id="expense-detail-modal-title" className="text-base font-black text-slate-900">
                   {isBn && selectedTx.title_bn ? selectedTx.title_bn : selectedTx.title}
                 </h4>
               </div>
-              <button type="button" onClick={() => setSelectedTx(null)} className="p-2 text-slate-400 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setSelectedTx(null)}
+                aria-label={isBn ? 'বন্ধ করুন' : 'Close expense detail'}
+                className="p-2 text-slate-400 hover:text-slate-700 rounded-xl hover:bg-slate-100 min-w-[40px] min-h-[40px] flex items-center justify-center cursor-pointer shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-600">{isBn ? 'মোট ব্যয়' : 'Verified Amount'}</span>
-              <strong className="text-xl font-mono font-black text-slate-900">{formatBdtAmount(selectedTx.amount)}</strong>
-            </div>
-
-            <div className="space-y-1.5 text-xs text-slate-700">
-              <p><strong>{isBn ? 'খাত:' : 'Category:'}</strong> {isBn ? selectedTx.category_name_bn : selectedTx.category_name_en}</p>
-              <p><strong>{isBn ? 'তারিখ:' : 'Date:'}</strong> {selectedTx.expense_date}</p>
-              {selectedTx.vendor_name && <p><strong>{isBn ? 'সরবরাহকারী:' : 'Vendor:'}</strong> {selectedTx.vendor_name}</p>}
-              {selectedTx.responsible_name && <p><strong>{isBn ? 'দায়িত্বশীল:' : 'Responsible:'}</strong> {selectedTx.responsible_name}</p>}
-              <p className="pt-1 text-slate-800">{isBn && selectedTx.description_bn ? selectedTx.description_bn : selectedTx.description}</p>
-            </div>
-
-            {selectedTx.receipt_missing && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{isBn ? 'আনুষ্ঠানিক রসিদ ছাড়াই বিকল্প প্রমাণে অনুমোদিত।' : 'Approved under Missing Receipt verification note.'}</span>
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-600">{isBn ? 'মোট ব্যয়' : 'Verified Amount'}</span>
+                <strong className="text-xl font-mono font-black text-slate-900">{formatBdtAmount(selectedTx.amount)}</strong>
               </div>
-            )}
 
-            {toggles?.receiptPreviews && selectedTx.approved_documents.length > 0 && (
-              <div className="space-y-2">
-                <h5 className="text-xs font-black uppercase tracking-wider text-slate-700">
-                  {isBn ? 'অনুমোদিত রসিদ ও প্রমাণপত্র' : 'Approved Receipt Previews'}
-                </h5>
-                {selectedTx.approved_documents.map((d) => (
+              <div className="space-y-1.5 text-xs text-slate-700">
+                <p>
+                  <strong>{isBn ? 'খাত:' : 'Category:'}</strong>{' '}
+                  {isBn ? selectedTx.category_name_bn : selectedTx.category_name_en}
+                  {selectedTx.subcategory_name_en
+                    ? ` › ${isBn ? selectedTx.subcategory_name_bn : selectedTx.subcategory_name_en}`
+                    : ''}
+                </p>
+                <p><strong>{isBn ? 'তারিখ:' : 'Date:'}</strong> {selectedTx.expense_date}</p>
+                {selectedTx.vendor_name && <p><strong>{isBn ? 'সরবরাহকারী:' : 'Vendor:'}</strong> {selectedTx.vendor_name}</p>}
+                {selectedTx.responsible_name && <p><strong>{isBn ? 'দায়িত্বশীল:' : 'Responsible:'}</strong> {selectedTx.responsible_name}</p>}
+                <p className="pt-1 text-slate-800">{isBn && selectedTx.description_bn ? selectedTx.description_bn : selectedTx.description}</p>
+              </div>
+
+              {selectedTx.receipt_missing && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{isBn ? 'আনুষ্ঠানিক রসিদ ছাড়াই বিকল্প প্রমাণে অনুমোদিত।' : 'Approved under Missing Receipt verification note.'}</span>
+                </div>
+              )}
+
+              {toggles?.receiptPreviews && selectedTx.approved_documents.length > 0 && (
+                <div className="space-y-2">
+                  <h5 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                    {isBn ? 'অনুমোদিত রসিদ ও প্রমাণপত্র' : 'Approved Receipt Previews'}
+                  </h5>
+                  {selectedTx.approved_documents.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => openPublicReceipts(selectedTx)}
+                      className="w-full p-3 rounded-xl border border-slate-200 hover:border-sky-400 flex items-center justify-between text-xs cursor-pointer"
+                    >
+                      <span className="font-bold flex items-center gap-1.5">
+                        <FileText className="w-4 h-4 text-sky-600" />
+                        <span>{FINANCE_DOCUMENT_TYPE_LABELS[d.documentType]?.[isBn ? 'bn' : 'en'] || d.documentType}</span>
+                      </span>
+                      <span className="font-mono text-sky-700 font-bold">{isBn ? 'দেখুন' : 'Preview'}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="shrink-0 px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+              {activeModalCategory ? (
+                <>
                   <button
-                    key={d.id}
                     type="button"
-                    onClick={() => openPublicReceipts(selectedTx)}
-                    className="w-full p-3 rounded-xl border border-slate-200 hover:border-sky-400 flex items-center justify-between text-xs cursor-pointer"
+                    onClick={() => setSelectedTx(null)}
+                    className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold min-h-[42px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <span className="font-bold flex items-center gap-1.5">
-                      <FileText className="w-4 h-4 text-sky-600" />
-                      <span>{FINANCE_DOCUMENT_TYPE_LABELS[d.documentType]?.[isBn ? 'bn' : 'en'] || d.documentType}</span>
-                    </span>
-                    <span className="font-mono text-sky-700 font-bold">{isBn ? 'দেখুন' : 'Preview'}</span>
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'খাতের তালিকায় ফিরুন' : 'Back to Category'}</span>
                   </button>
-                ))}
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTx(null);
+                      closeCategoryPopup();
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold min-h-[42px] cursor-pointer"
+                  >
+                    {isBn ? 'ড্যাশবোর্ডে ফিরুন' : 'Dashboard'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTx(null)}
+                  className="w-full sm:w-auto ml-auto px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold min-h-[42px] cursor-pointer"
+                >
+                  {isBn ? 'বন্ধ করুন' : 'Close'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
