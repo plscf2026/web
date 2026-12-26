@@ -21,11 +21,13 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  FinanceRegistrationCollectionBucket,
   FinanceRevenueBreakdown,
   FinanceRevenueSourceDetailItem,
   FinanceRevenueSourceKey,
 } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
+import { RegistrationCollectionDrilldownModal } from './RegistrationCollectionDrilldownModal';
 import {
   formatBdtExact,
   toPoisa,
@@ -65,6 +67,11 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
   const [expandedSource, setExpandedSource] = useState<FinanceRevenueSourceKey | null>(null);
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [detailsMap, setDetailsMap] = useState<Partial<Record<FinanceRevenueSourceKey, SourceDetailState>>>({});
+  const [drilldownModal, setDrilldownModal] = useState<{
+    bucket: FinanceRegistrationCollectionBucket;
+    title: string;
+    subtitle: string;
+  } | null>(null);
 
   const fetchDetails = useCallback(async (source: FinanceRevenueSourceKey, offset = 0) => {
     setDetailsMap((prev) => ({
@@ -205,36 +212,48 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
     {
       key: 'ONLINE_REGISTRATION',
       group: 'COLLECTION',
-      badgeLabel: 'Gross',
+      badgeLabel: 'Electronic Reg Payment',
       badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
       icon: UserCheck,
       iconClass: 'bg-sky-100 text-sky-800',
-      title: isBn ? 'অনলাইন রেজিস্ট্রেশন' : 'Online Registrations',
+      title: isBn ? 'রেজিস্ট্রেশন পেমেন্ট (ইলেকট্রনিক ও ব্যাংক)' : 'Registration Payment (Online & Electronic)',
       subtitle: isBn
-        ? 'সফল PayStation পেমেন্ট (গেটওয়ে চার্জ ব্যতীত)'
-        : 'Verified PayStation payments (excl. gateway charges)',
+        ? 'পাবলিক অনলাইন + ভেন্যু PayStation + ডাইরেক্ট বিকাশ + যাচাইকৃত ব্যাংক (হ্যান্ড ক্যাশ ব্যতীত)'
+        : 'Public Online + Venue PayStation + Direct bKash + Verified Bank Transfer (excludes Hand Cash)',
       amount: data.onlineRegistration.net,
       amountClass: 'text-slate-900',
       count: data.onlineRegistration.count,
       subItems: [
-        { label: 'Registration Fees', value: data.onlineRegistration.baseFee },
-        { label: 'Parent / Guardian Fees', value: data.onlineRegistration.parentFee },
+        ...(data.onlineRegistration.publicOnline
+          ? [{ label: 'Public Online', value: data.onlineRegistration.publicOnline.net, note: `${data.onlineRegistration.publicOnline.count} tx` }]
+          : [{ label: 'Registration Fees', value: data.onlineRegistration.baseFee }]),
+        ...(data.onlineRegistration.venuePaystation
+          ? [{ label: 'Venue PayStation', value: data.onlineRegistration.venuePaystation.net, note: `${data.onlineRegistration.venuePaystation.count} tx` }]
+          : []),
+        ...(data.onlineRegistration.venueDirectBkash
+          ? [{ label: 'Venue Direct bKash', value: data.onlineRegistration.venueDirectBkash.net, note: `${data.onlineRegistration.venueDirectBkash.count} tx` }]
+          : []),
+        ...(data.onlineRegistration.venueVerifiedBank
+          ? [{ label: 'Verified Bank Transfer', value: data.onlineRegistration.venueVerifiedBank.net, note: `${data.onlineRegistration.venueVerifiedBank.count} tx` }]
+          : []),
+        { label: 'Included Guardian Fees', value: data.onlineRegistration.parentFee },
       ],
     },
     {
       key: 'OFFLINE_REGISTRATION',
       group: 'COLLECTION',
-      badgeLabel: 'Gross',
+      badgeLabel: 'Separate Manual Cash',
       badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       icon: Banknote,
       iconClass: 'bg-emerald-100 text-emerald-800',
-      title: isBn ? 'অফলাইন রেজিস্ট্রেশন' : 'Offline Registrations',
+      title: isBn ? '+ ম্যানুয়াল রেজিস্ট্রেশন সংগ্রহ (হ্যান্ড ক্যাশ)' : '+ Manual Registration Collection (Hand Cash)',
       subtitle: isBn
-        ? 'যাচাইকৃত হ্যান্ড ক্যাশ রসিদ'
-        : 'Verified Hand Cash registration receipts (deduplicated)',
-      amount: data.offlineRegistration.net,
-      amountClass: 'text-slate-900',
-      count: data.offlineRegistration.count,
+        ? 'ভেন্যু ডেস্ক হ্যান্ড ক্যাশ — মূল অনলাইন/ইলেকট্রনিক যোগফলের বাইরে স্বতন্ত্র এবং সরাসরি Available Cash-এ যুক্ত'
+        : 'Separate Manual Payment — NOT added to main/online Registration Payment; auto-posted to Available Cash Balance',
+      amount: data.manualRegistrationCollection?.net ?? data.offlineRegistration.net,
+      amountPrefix: '+',
+      amountClass: 'text-emerald-700',
+      count: data.manualRegistrationCollection?.count ?? data.offlineRegistration.count,
     },
     {
       key: 'ONLINE_DONATION',
@@ -631,6 +650,100 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
         </div>
       </div>
 
+      {/* Explicit Clickable Registration Separation Cards: Main/Electronic Registration Payment vs Separate Manual Hand Cash */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <button
+          type="button"
+          onClick={() =>
+            setDrilldownModal({
+              bucket: 'REGISTRATION_PAYMENT',
+              title: 'Registration Payment (Online & Electronic)',
+              subtitle: 'Public Online + Venue PayStation + Venue Direct bKash + Verified Bank Transfer (excludes Hand Cash)',
+            })
+          }
+          className="text-left rounded-2xl p-4 bg-sky-50/90 border border-sky-200 hover:border-sky-400 hover:shadow-sm transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-sky-800">
+              Registration Payment
+            </span>
+            <span className="text-[10px] font-bold text-sky-700 underline">
+              Click to inspect ({data.onlineRegistration.count})
+            </span>
+          </div>
+          <div className="text-xl font-black font-mono text-sky-950 mt-1">
+            {formatBdtExact(data.onlineRegistration.net)}
+          </div>
+          <p className="text-[10px] text-sky-700 mt-1">
+            Electronic &amp; Bank verified only (Cash kept separate)
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setDrilldownModal({
+              bucket: 'MANUAL_REGISTRATION',
+              title: '+ Manual Registration Collection (Hand Cash)',
+              subtitle: 'Venue Desk Hand Cash collections — separate from main/online total; auto-posted to Available Cash',
+            })
+          }
+          className="text-left rounded-2xl p-4 bg-emerald-50/90 border border-emerald-200 hover:border-emerald-400 hover:shadow-sm transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
+              + Manual Registration Collection
+            </span>
+            <span className="text-[10px] font-bold text-emerald-700 underline">
+              Click to inspect ({data.manualRegistrationCollection?.count ?? data.offlineRegistration.count})
+            </span>
+          </div>
+          <div className="text-xl font-black font-mono text-emerald-950 mt-1">
+            +{formatBdtExact(data.manualRegistrationCollection?.net ?? data.offlineRegistration.net)}
+          </div>
+          <p className="text-[10px] text-emerald-700 mt-1">
+            Hand Cash only · Increases Available Cash Balance
+          </p>
+        </button>
+
+        <div className="rounded-2xl p-4 bg-slate-50 border border-slate-200 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-700">
+              Total Registration Collection
+            </span>
+            <span className="text-[10px] font-mono font-bold text-slate-500">
+              Combined Grand Total
+            </span>
+          </div>
+          <div className="text-xl font-black font-mono text-slate-900 mt-1">
+            {formatBdtExact(
+              fromPoisa(
+                toPoisa(data.onlineRegistration.net) +
+                  toPoisa(data.manualRegistrationCollection?.net ?? data.offlineRegistration.net)
+              )
+            )}
+          </div>
+          <div className="flex flex-wrap gap-x-3 text-[10px] text-slate-600 mt-1">
+            <span>Electronic: {formatBdtExact(data.onlineRegistration.net)}</span>
+            <span>+ Cash: {formatBdtExact(data.manualRegistrationCollection?.net ?? data.offlineRegistration.net)}</span>
+            {(data.separateBalances?.directBkashWalletBalance ?? 0) > 0 && (
+              <span className="text-pink-700 font-bold">
+                Direct bKash Wallet: {formatBdtExact(data.separateBalances.directBkashWalletBalance!)}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Modal Drill-Down */}
+      <RegistrationCollectionDrilldownModal
+        isOpen={Boolean(drilldownModal)}
+        bucket={drilldownModal?.bucket ?? null}
+        title={drilldownModal?.title ?? ''}
+        subtitle={drilldownModal?.subtitle}
+        onClose={() => setDrilldownModal(null)}
+      />
+
       {/* Source-wise Breakdown List (Expandable Details) */}
       <div className="space-y-2">
         <div className="flex items-center justify-between px-1">
@@ -700,6 +813,50 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
                       {row.amountPrefix || ''}
                       {formatBdtExact(row.amount)}
                     </strong>
+                    {(row.key === 'ONLINE_REGISTRATION' || row.key === 'OFFLINE_REGISTRATION') && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDrilldownModal(
+                            row.key === 'ONLINE_REGISTRATION'
+                              ? {
+                                  bucket: 'REGISTRATION_PAYMENT',
+                                  title: 'Registration Payment (Online & Electronic)',
+                                  subtitle: 'Public Online + Venue PayStation + Direct bKash + Verified Bank Transfer',
+                                }
+                              : {
+                                  bucket: 'MANUAL_REGISTRATION',
+                                  title: '+ Manual Registration Collection (Hand Cash)',
+                                  subtitle: 'Venue Desk Hand Cash collections — separate from main/online total',
+                                }
+                          );
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDrilldownModal(
+                              row.key === 'ONLINE_REGISTRATION'
+                                ? {
+                                    bucket: 'REGISTRATION_PAYMENT',
+                                    title: 'Registration Payment (Online & Electronic)',
+                                    subtitle: 'Public Online + Venue PayStation + Direct bKash + Verified Bank Transfer',
+                                  }
+                                : {
+                                    bucket: 'MANUAL_REGISTRATION',
+                                    title: '+ Manual Registration Collection (Hand Cash)',
+                                    subtitle: 'Venue Desk Hand Cash collections — separate from main/online total',
+                                  }
+                            );
+                          }
+                        }}
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold border border-slate-200 cursor-pointer"
+                      >
+                        Drill-down
+                      </span>
+                    )}
                     {isOpen ? (
                       <ChevronUp className="w-4 h-4 text-slate-400" />
                     ) : (

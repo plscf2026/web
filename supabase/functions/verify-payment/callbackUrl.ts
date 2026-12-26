@@ -6,7 +6,7 @@ export interface CallbackResolutionInput {
   paystationEnv: string;
   requestedCallbackUrl?: unknown;
   requestedOrigin?: unknown;
-  orderType: 'registration' | 'donation';
+  orderType: 'registration' | 'donation' | 'manual_venue';
   invoiceNumber: string;
 }
 

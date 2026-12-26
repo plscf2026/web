@@ -6,6 +6,7 @@ import {
   getGuardianMealStatus,
   groupGuardiansByStudent,
   matchesStudentOrGuardianSearch,
+  mergeManualPendingGuardiansForAllBookings,
   resolveGuardianContact,
   resolveGuardianDisplayId,
   resolveGuardianPhotoUrl,
@@ -130,6 +131,7 @@ import {
 } from '../services/supabaseLimitsService';
 import { StudentIdService } from '../services/studentIdStore';
 import { PayStationService } from '../services/paystation';
+import { ManualRegistrationService } from '../services/manualRegistrationService';
 import { EventStore } from '../services/eventStore';
 import { IdCardStore } from '../services/idCardStore';
 import { FinancialService, aggregateTopDonors } from '../services/financialService';
@@ -1249,8 +1251,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setRegPage(1);
   };
 
-  const guardiansByStudent = groupGuardiansByStudent(guardians, selectedYear);
-  const confirmedGuardianCount = countConfirmedGuardianBookings(guardians, selectedYear);
+  const studentsByIdMap = new Map(registrationsForYear.map((r) => [r.id.trim().toUpperCase(), r]));
+  const mergedGuardians = mergeManualPendingGuardiansForAllBookings(
+    guardians,
+    ManualRegistrationService.getManualRegistrations(),
+    studentsByIdMap
+  );
+  const guardiansByStudent = groupGuardiansByStudent(mergedGuardians, selectedYear);
+  const confirmedGuardianCount = countConfirmedGuardianBookings(mergedGuardians, selectedYear);
+  const pendingManualGuardiansCount = mergedGuardians.filter(
+    (g) =>
+      g.registration_source === 'manual_venue' &&
+      String(g.registration_approval_status || 'pending').toLowerCase() === 'pending'
+  ).length;
   const linkedDonationByRegId = buildLinkedDonationByRegId(donations);
 
   // Filtered registrations for selected year with comprehensive column filters
@@ -3273,6 +3286,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </span>
                   <span className="text-[10px] text-slate-400">
                     Confirmed Guardians ({selectedYear})
+                    {pendingManualGuardiansCount > 0 ? ` · ${pendingManualGuardiansCount} Pending Venue` : ''}
                   </span>
                 </div>
 
@@ -3821,6 +3835,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         Guardian / অভিভাবক
                                       </span>
                                       <span className="font-bold text-slate-900">{g.guardian_name}</span>
+                                      {g.registration_source === 'manual_venue' && (
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[9px] font-bold uppercase">
+                                          Venue Desk
+                                        </span>
+                                      )}
+                                      {String(g.registration_approval_status || 'approved').toLowerCase() === 'pending' && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-black uppercase">
+                                          Pending Approval
+                                        </span>
+                                      )}
                                     </div>
                                     <span className="font-mono text-[10px] text-indigo-700 font-bold block mt-0.5">
                                       {gDisplayId}

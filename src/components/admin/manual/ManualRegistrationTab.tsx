@@ -46,21 +46,28 @@ import {
 import {
   Language,
   StudentCategory,
+  ManualRegistrationCategory,
   TShirtSize,
   AdminAccount,
   RegistrationRecord,
   ManualRegistrationInput,
   StudentIdVerificationResult,
 } from '../../../types';
-import { ManualRegistrationService, EVENT_MANUAL_REG_SYNC } from '../../../services/manualRegistrationService';
+import {
+  ManualRegistrationService,
+  EVENT_MANUAL_REG_SYNC,
+  StudentGuardianLookupResult,
+} from '../../../services/manualRegistrationService';
 import { AppStore } from '../../../services/store';
 import { StudentIdService } from '../../../services/studentIdStore';
 import { SynchronizedCameraCardModal } from '../../idcard/SynchronizedCameraCardModal';
 import { TicketView } from '../../TicketView';
 import {
   normalizeBangladeshiMobileNumber,
+  isValidBangladeshiMobile,
   isGuardianEligible,
   calculateTotalFee,
+  calculateGatewayCharge,
   validateRegistrationData,
   RegistrationFormData,
 } from '../../../utils/rules';
@@ -75,7 +82,7 @@ interface ManualRegistrationTabProps {
   currentAdmin: AdminAccount;
 }
 
-type ManualPaymentMethod = 'Cash' | 'bKash' | 'Bank Transfer';
+type ManualPaymentMethod = 'Cash' | 'bKash' | 'PayStation' | 'Bank Transfer';
 
 const T_SHIRT_SIZES: TShirtSize[] = ['S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'Oversize 50'];
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -149,8 +156,11 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     });
   }, [myRegistrations, deskSearch, deskStatusFilter]);
 
-  // ── Registration Form State (Matching RegistrationPage.tsx) ────────────────
-  const [category, setCategory] = useState<StudentCategory>('former');
+  // ── Registration Form State (Matching RegistrationPage.tsx + Guardian) ──
+  const [category, setCategory] = useState<ManualRegistrationCategory>('former');
+  const [linkedStudentQuery, setLinkedStudentQuery] = useState('');
+  const [guardianLookupResult, setGuardianLookupResult] = useState<StudentGuardianLookupResult | null>(null);
+  const [isLookingUpStudent, setIsLookingUpStudent] = useState(false);
   const [fullName, setFullName] = useState('');
   const [fullNameBn, setFullNameBn] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
@@ -219,15 +229,25 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     category === 'current' && idVerificationResult?.record?.className
       ? idVerificationResult.record.className
       : currentClass;
-  const isParentEligible = isGuardianEligible(category, gender, effectiveCurrentClass);
-  const effectiveHasParent = isParentEligible && hasParent;
+  const studentCategoryForRules: StudentCategory = category === 'current' ? 'current' : 'former';
+  const isParentEligible =
+    category === 'guardian' ? false : isGuardianEligible(studentCategoryForRules, gender, effectiveCurrentClass);
+  const effectiveHasParent = category !== 'guardian' && isParentEligible && hasParent;
 
-  const calculatedFees = useMemo(
-    () => calculateTotalFee(category, feeSettings, 0, effectiveHasParent),
-    [category, feeSettings, effectiveHasParent]
-  );
+  const calculatedFees = useMemo(() => {
+    if (category === 'guardian') {
+      const suggestedGuardian = Number(feeSettings.parentFee ?? 1500);
+      return {
+        registrationFee: suggestedGuardian,
+        parentFee: suggestedGuardian,
+        donationAmount: 0,
+        totalPayable: suggestedGuardian,
+      };
+    }
+    return calculateTotalFee(studentCategoryForRules, feeSettings, 0, effectiveHasParent);
+  }, [category, studentCategoryForRules, feeSettings, effectiveHasParent]);
 
-  // Keep default payment amount synced to calculated registration fee until edited
+  // Keep suggested fee synced until operator enters a custom amount (never overrides custom edits)
   const [amountManuallyEdited, setAmountManuallyEdited] = useState(false);
   useEffect(() => {
     if (!amountManuallyEdited) {
@@ -235,13 +255,28 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     }
   }, [calculatedFees.totalPayable, amountManuallyEdited]);
 
+  const parsedCustomPrincipal = useMemo(() => {
+    const num = Number(submittedAmount);
+    return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : 0;
+  }, [submittedAmount]);
+
+  const paystationGatewayChargePreview = useMemo(() => {
+    if (paymentMethod !== 'PayStation' || parsedCustomPrincipal <= 0) return 0;
+    return calculateGatewayCharge(parsedCustomPrincipal, 'paystation');
+  }, [paymentMethod, parsedCustomPrincipal]);
+
   const computedBatchName = useMemo(() => {
     if (batchNameInput.trim()) return batchNameInput.trim();
+    if (category === 'guardian') {
+      return guardianLookupResult?.student
+        ? `Guardian · ${guardianLookupResult.student.batchName}`
+        : 'Guardian';
+    }
     if (category === 'former') {
       return passingYear ? `SSC ${passingYear}` : 'Alumni';
     }
     return `${effectiveCurrentClass} (${groupOrSection || passingYear || '2026'})`;
-  }, [batchNameInput, category, passingYear, effectiveCurrentClass, groupOrSection]);
+  }, [batchNameInput, category, passingYear, effectiveCurrentClass, groupOrSection, guardianLookupResult]);
 
   // Duplicate check across BOTH Main Registration DB and Manual Registration DB
   const duplicateWarning = useMemo(() => {
@@ -328,6 +363,21 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     }
   };
 
+  const handleLookupStudentForGuardian = async () => {
+    const q = linkedStudentQuery.trim().toUpperCase();
+    if (!q) {
+      setGuardianLookupResult({ success: false, error: 'Please enter a Student Registration Number.' });
+      return;
+    }
+    setIsLookingUpStudent(true);
+    try {
+      const res = await ManualRegistrationService.lookupStudentForGuardian(q);
+      setGuardianLookupResult(res);
+    } finally {
+      setIsLookingUpStudent(false);
+    }
+  };
+
   const handleResetForm = () => {
     setFullName('');
     setFullNameBn('');
@@ -338,6 +388,8 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     setBloodGroup('');
     setStudentId('');
     setIdVerificationResult(null);
+    setLinkedStudentQuery('');
+    setGuardianLookupResult(null);
     setBatchNameInput('');
     setRollNumber('');
     setPassingYear('2015');
@@ -347,13 +399,13 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     setHasParent(false);
     setParentName('');
     setParentAge('');
-    setParentRelation('Guardian');
+    setParentRelation('');
     setParentPhone('');
     setParentPhotoUrl('');
     setParentPhotoStoragePath(null);
     setPaymentMethod('Cash');
     setAmountManuallyEdited(false);
-    setSubmittedAmount(String(calculateTotalFee(category, feeSettings, 0, false).totalPayable));
+    setSubmittedAmount(String(calculatedFees.totalPayable));
     setTransactionOrTokenId('');
     setPaymentNotes('');
     setDocumentName('');
@@ -482,7 +534,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     qrToken: 'TMP001',
     verificationUrl: '',
     cardStatus: 'ELIGIBLE',
-    category,
+    category: studentCategoryForRules,
     gender: gender || undefined,
     bloodGroup,
     hasParent: effectiveHasParent,
@@ -508,6 +560,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
       return;
     }
 
+    let customErrors: Record<string, { en: string; bn: string }> = {};
     const formData: RegistrationFormData = {
       fullName: fullName.trim(),
       photoUrl,
@@ -524,7 +577,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
       parentRelation: effectiveHasParent ? parentRelation : undefined,
       parentPhotoUrl: effectiveHasParent ? parentPhotoUrl : undefined,
       parentPhotoStoragePath: effectiveHasParent ? parentPhotoStoragePath || undefined : undefined,
-      category,
+      category: studentCategoryForRules,
       studentId: category === 'current' ? studentId.trim().toUpperCase() : undefined,
       passingYear: category === 'former' ? passingYear : undefined,
       lastClassAttended: category === 'former' ? lastClassAttended : undefined,
@@ -537,49 +590,75 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
       termsAccepted: true,
     };
 
-    const result = validateRegistrationData(formData);
-    const customErrors: Record<string, { en: string; bn: string }> = { ...result.errors };
-
-    // Current student ID database verification requirement
-    if (category === 'current') {
-      if (!studentId.trim()) {
-        customErrors.studentId = {
-          en: 'Student ID is mandatory for current students.',
-          bn: 'বর্তমান শিক্ষার্থীদের জন্য স্টুডেন্ট আইডি প্রদান আবশ্যক।',
+    if (category === 'guardian') {
+      if (!guardianLookupResult?.success || !guardianLookupResult.student || !guardianLookupResult.eligible || guardianLookupResult.alreadyHasGuardian) {
+        customErrors.linkedStudentReg = {
+          en: 'Please lookup and confirm an eligible student without an existing guardian first.',
+          bn: 'প্রথমে একজন যোগ্য শিক্ষার্থীর রেজিস্ট্রেশন নম্বর যাচাই করুন যার পূর্বে কোনো অভিভাবক নিবন্ধিত নেই।',
         };
-      } else if (!idVerificationResult?.success) {
-        const check = await StudentIdService.verifyStudentIdAsync(studentId);
-        if (!check.success || check.status !== 'AVAILABLE') {
+      }
+      if (!fullName.trim() || fullName.trim().length < 2) {
+        customErrors.fullName = { en: 'Guardian full name is required.', bn: 'অভিভাবকের পূর্ণ নাম লিখুন।' };
+      }
+      if (!['Father', 'Mother', 'Sister', 'Husband'].includes(parentRelation)) {
+        customErrors.parentRelation = {
+          en: 'Select valid relation (Father, Mother, Sister, or Husband).',
+          bn: 'সম্পর্ক নির্বাচন করুন (পিতা, মাতা, বোন বা স্বামী)।',
+        };
+      }
+      const ageNum = Number(parentAge);
+      if (!Number.isFinite(ageNum) || ageNum < 18 || ageNum > 100) {
+        customErrors.parentAge = { en: 'Valid guardian age (18-100) is required.', bn: 'অভিভাবকের সঠিক বয়স (১৮-১০০) দিন।' };
+      }
+      if (!isValidBangladeshiMobile(mobileNumber)) {
+        customErrors.mobileNumber = {
+          en: 'Valid 11-digit Bangladeshi mobile number (01XXXXXXXXX) is required.',
+          bn: 'সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (01XXXXXXXXX)।',
+        };
+      }
+      if (!gender) {
+        customErrors.gender = { en: 'Please select guardian gender.', bn: 'লিঙ্গ নির্বাচন করুন।' };
+      }
+      if (!photoUrl) {
+        customErrors.photoUrl = { en: 'Guardian portrait photo is required.', bn: 'অভিভাবকের ছবি আপলোড করুন।' };
+      }
+    } else {
+      const result = validateRegistrationData(formData);
+      customErrors = { ...result.errors };
+
+      // Current student ID database verification requirement
+      if (category === 'current') {
+        if (!studentId.trim()) {
           customErrors.studentId = {
-            en: check.messageEn || 'Please click "Verify ID" to load official student details.',
-            bn: check.messageBn || 'অফিসিয়াল তথ্য লোড করতে "আইডি যাচাই করুন" বাটনে ক্লিক করুন।',
+            en: 'Student ID is mandatory for current students.',
+            bn: 'বর্তমান শিক্ষার্থীদের জন্য স্টুডেন্ট আইডি প্রদান আবশ্যক।',
           };
+        } else if (!idVerificationResult?.success) {
+          const check = await StudentIdService.verifyStudentIdAsync(studentId);
+          if (!check.success || check.status !== 'AVAILABLE') {
+            customErrors.studentId = {
+              en: check.messageEn || 'Please click "Verify ID" to load official student details.',
+              bn: check.messageBn || 'অফিসিয়াল তথ্য লোড করতে "আইডি যাচাই করুন" বাটনে ক্লিক করুন।',
+            };
+          }
         }
       }
     }
 
-    // Manual Payment Validation (Cash vs bKash vs Bank Transfer)
-    const amtNum = Number(submittedAmount) || 0;
-    if (paymentMethod === 'Cash') {
-      if (amtNum <= 0) {
-        customErrors.paymentAmount = {
-          en: 'Please enter the cash amount received (must be > ৳0).',
-          bn: 'প্রাপ্ত নগদ টাকার পরিমাণ লিখুন (০ এর বেশি হতে হবে)।',
-        };
-      }
-    } else {
-      if (!transactionOrTokenId.trim()) {
-        customErrors.transactionId = {
-          en: `Transaction ID or Payment Token ID is mandatory for ${paymentMethod}.`,
-          bn: `${paymentMethod}-এর জন্য ট্রানজেকশন আইডি বা পেমেন্ট টোকেন আইডি প্রদান বাধ্যতামূলক।`,
-        };
-      }
-      if (amtNum <= 0) {
-        customErrors.paymentAmount = {
-          en: `Please enter the ${paymentMethod} payment amount.`,
-          bn: `${paymentMethod} পেমেন্টের পরিমাণ লিখুন।`,
-        };
-      }
+    // Strict Custom Principal & Method Validation (Hand Cash / Direct bKash / PayStation / Bank Transfer)
+    const amtNum = Number(submittedAmount);
+    if (!Number.isFinite(amtNum) || amtNum <= 0) {
+      customErrors.paymentAmount = {
+        en: 'Enter a valid positive registration amount (must be greater than ৳0).',
+        bn: 'সঠিক রেজিস্ট্রেশন ফি পরিমাণ লিখুন (৳০ এর বেশি হতে হবে)।',
+      };
+    }
+
+    if ((paymentMethod === 'bKash' || paymentMethod === 'Bank Transfer') && !transactionOrTokenId.trim()) {
+      customErrors.transactionId = {
+        en: `Transaction ID or Payment Token ID is mandatory for ${paymentMethod}.`,
+        bn: `${paymentMethod}-এর জন্য ট্রানজেকশন আইডি বা পেমেন্ট টোকেন আইডি প্রদান বাধ্যতামূলক।`,
+      };
     }
 
     if (Object.keys(customErrors).length > 0) {
@@ -593,6 +672,12 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
     setIsSubmitting(true);
 
     try {
+      const normalizedPrincipal = Math.round(amtNum * 100) / 100;
+      const gwCharge =
+        paymentMethod === 'PayStation'
+          ? calculateGatewayCharge(normalizedPrincipal, 'paystation')
+          : 0;
+
       const input: ManualRegistrationInput = {
         fullName: formData.fullName,
         fullNameBn: fullNameBn.trim() || undefined,
@@ -601,6 +686,10 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
         mobileNumber: formData.mobileNumber,
         email: formData.email,
         category,
+        linkedStudentRegId: category === 'guardian' ? guardianLookupResult?.student?.id : undefined,
+        linkedStudentName: category === 'guardian' ? guardianLookupResult?.student?.fullName : undefined,
+        linkedStudentCategory: category === 'guardian' ? guardianLookupResult?.student?.category : undefined,
+        linkedStudentBatch: category === 'guardian' ? guardianLookupResult?.student?.batchName : undefined,
         studentId: formData.studentId,
         passingYear: formData.passingYear,
         lastClassAttended: formData.lastClassAttended,
@@ -613,19 +702,34 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
         gender,
         bloodGroup,
         hasParent: effectiveHasParent,
-        parentName: formData.parentName,
-        parentAge: formData.parentAge,
-        parentRelation: formData.parentRelation,
-        parentPhone: formData.parentPhone,
-        parentPhotoUrl: formData.parentPhotoUrl,
-        parentPhotoStoragePath: formData.parentPhotoStoragePath,
-        parentFee: calculatedFees.parentFee,
-        registrationFee: calculatedFees.registrationFee,
+        parentName: category === 'guardian' ? formData.fullName : formData.parentName,
+        parentAge: category === 'guardian' ? Number(parentAge) : formData.parentAge,
+        parentRelation: category === 'guardian' ? parentRelation : formData.parentRelation,
+        parentPhone: category === 'guardian' ? formData.mobileNumber : formData.parentPhone,
+        parentPhotoUrl: category === 'guardian' ? formData.photoUrl : formData.parentPhotoUrl,
+        parentPhotoStoragePath:
+          category === 'guardian' ? formData.photoStoragePath : formData.parentPhotoStoragePath,
+        parentFee:
+          category === 'guardian'
+            ? normalizedPrincipal
+            : effectiveHasParent
+            ? calculatedFees.parentFee
+            : 0,
+        registrationFee: normalizedPrincipal,
+        gatewayProvider:
+          paymentMethod === 'PayStation'
+            ? 'PAYSTATION'
+            : paymentMethod === 'bKash'
+            ? 'MANUAL_BKASH'
+            : paymentMethod === 'Bank Transfer'
+            ? 'MANUAL_BANK'
+            : 'MANUAL_CASH',
+        gatewayCharge: gwCharge,
         notes: notes.trim() || undefined,
         documentUrl: documentUrl || undefined,
         documentName: documentName || undefined,
-        financialAmount: amtNum,
-        financialDescription: `${paymentMethod} manual registration payment at Desk`,
+        financialAmount: normalizedPrincipal,
+        financialDescription: `${paymentMethod} manual registration (${category}) at Venue Desk`,
         financialMethod: paymentMethod,
         financialReference: transactionOrTokenId.trim() || undefined,
         financialNotes: paymentNotes.trim() || undefined,
@@ -637,6 +741,23 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
       });
 
       if (res.success && res.registration) {
+        if (paymentMethod === 'PayStation') {
+          const psInit = await ManualRegistrationService.initiateVenuePayStationCheckout({
+            manualRecord: res.registration,
+            autoApproveRegistration: isSuperAdmin,
+          });
+          if (!psInit.success || !psInit.paymentUrl) {
+            setErrorMessage(
+              psInit.error ||
+                'Manual registration was saved, but PayStation checkout could not start. Retry from pending records.'
+            );
+            refreshStaffList(false);
+            return;
+          }
+          refreshStaffList(false);
+          window.location.href = psInit.paymentUrl;
+          return;
+        }
         setGeneratedRegistration(res.registration);
         setShowTicketModal(true);
         handleResetForm();
@@ -1019,12 +1140,14 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <button
                   type="button"
                   onClick={() => {
                     setCategory('former');
                     setIdVerificationResult(null);
+                    setGuardianLookupResult(null);
+                    setAmountManuallyEdited(false);
                     setValidationErrors({});
                   }}
                   className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer ${category === 'former'
@@ -1034,16 +1157,16 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-[#0F172A] text-base">
-                      {isBangla ? 'প্রাক্তন শিক্ষার্থী (Alumni)' : 'Former Student (Alumni)'}
+                      {isBangla ? 'প্রাক্তন শিক্ষার্থী (Alumni)' : 'Former Student'}
                     </span>
-                    <span className="px-3 py-1 rounded-full bg-[#0284C7] text-white font-extrabold text-xs">
-                      ৳ {feeSettings.formerStudentFee}
+                    <span className="px-2.5 py-1 rounded-full bg-[#0284C7] text-white font-extrabold text-[11px]">
+                      Suggested ৳{feeSettings.formerStudentFee}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
                     {isBangla
-                      ? '১৯৬২ থেকে ২০২৬ সাল পর্যন্ত সকল পাসের ব্যাচ'
-                      : 'All alumni batches from 1962 to 2026'}
+                      ? '১৯৬২ থেকে ২০২৬ সাল পর্যন্ত সকল ব্যাচ (কাস্টম ফি প্রযোজ্য)'
+                      : 'All alumni batches (customizable principal supported)'}
                   </p>
                 </button>
 
@@ -1051,6 +1174,8 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                   type="button"
                   onClick={() => {
                     setCategory('current');
+                    setGuardianLookupResult(null);
+                    setAmountManuallyEdited(false);
                     setValidationErrors({});
                   }}
                   className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer ${category === 'current'
@@ -1060,20 +1185,148 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-[#0F172A] text-base">
-                      {isBangla ? 'বর্তমান শিক্ষার্থী (Current Student)' : 'Current Student'}
+                      {isBangla ? 'বর্তমান শিক্ষার্থী (Current)' : 'Current Student'}
                     </span>
-                    <span className="px-3 py-1 rounded-full bg-[#0EA5E9] text-white font-extrabold text-xs">
-                      ৳ {feeSettings.currentStudentFee}
+                    <span className="px-2.5 py-1 rounded-full bg-[#0EA5E9] text-white font-extrabold text-[11px]">
+                      Suggested ৳{feeSettings.currentStudentFee}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
                     {isBangla
-                      ? 'বিদ্যালয় ও কলেজ শাখায় বর্তমানে অধ্যয়নরত শিক্ষার্থী (আইডি আবশ্যক)'
-                      : 'Currently enrolled students (School Student ID verification required)'}
+                      ? 'বর্তমানে অধ্যয়নরত শিক্ষার্থী (আইডি যাচাই আবশ্যক)'
+                      : 'Enrolled students (Student ID verification required)'}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategory('guardian');
+                    setIdVerificationResult(null);
+                    setHasParent(false);
+                    setAmountManuallyEdited(false);
+                    setValidationErrors({});
+                  }}
+                  className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer ${category === 'guardian'
+                    ? 'border-amber-600 bg-amber-50/70 shadow-xs'
+                    : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#0F172A] text-base">
+                      {isBangla ? 'অভিভাবক (Guardian)' : 'Guardian'}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-full bg-amber-600 text-white font-extrabold text-[11px]">
+                      Suggested ৳{feeSettings.parentFee ?? 1500}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {isBangla
+                      ? 'নিবন্ধিত শিক্ষার্থীর অভিভাবক পাস (রেজি. নম্বর দিয়ে যাচাই)'
+                      : 'Linked to an existing verified student registration number'}
                   </p>
                 </button>
               </div>
             </div>
+
+            {/* ── Step 1 (Guardian Category): Student Registration Number Validation ── */}
+            {category === 'guardian' && (
+              <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-xs border border-amber-200 space-y-5">
+                <div className="flex items-center justify-between border-b border-amber-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-5 h-5 text-amber-600" />
+                    <h3 className="text-base font-bold text-slate-900">
+                      {isBangla
+                        ? '১. শিক্ষার্থীর নিবন্ধন নম্বর যাচাই (Guardian Link)'
+                        : '1. Verify Linked Student Registration Number'}
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-bold text-amber-800 bg-amber-100 px-2.5 py-1 rounded-full border border-amber-200">
+                    Authoritative DB Check
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="text"
+                    value={linkedStudentQuery}
+                    onChange={(e) => {
+                      setLinkedStudentQuery(e.target.value.toUpperCase());
+                      setGuardianLookupResult(null);
+                      clearValidationError('linkedStudentReg');
+                    }}
+                    placeholder="Enter Student Reg No (e.g. PLSCF-2027-C1042 or PLSCF-2027-F8941)"
+                    className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-mono uppercase focus:outline-hidden focus:border-amber-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleLookupStudentForGuardian}
+                    disabled={isLookingUpStudent}
+                    className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isLookingUpStudent ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Search className="w-4 h-4" />
+                    )}
+                    <span>{isBangla ? 'শিক্ষার্থী খুঁজুন' : 'Lookup & Verify Student'}</span>
+                  </button>
+                </div>
+
+                {guardianLookupResult && (
+                  <div
+                    className={`p-4 rounded-2xl border text-xs space-y-2 ${
+                      guardianLookupResult.success &&
+                      guardianLookupResult.eligible &&
+                      !guardianLookupResult.alreadyHasGuardian
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                        : 'bg-rose-50 border-rose-200 text-rose-900'
+                    }`}
+                  >
+                    {!guardianLookupResult.success || !guardianLookupResult.student ? (
+                      <div className="font-bold flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{guardianLookupResult.error || 'Student registration not found.'}</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-extrabold text-sm">
+                            {guardianLookupResult.student.fullName}{' '}
+                            <span className="font-mono text-xs bg-white/80 px-2 py-0.5 rounded border border-slate-200">
+                              {guardianLookupResult.student.id}
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white border border-slate-200">
+                            {guardianLookupResult.student.category} · {guardianLookupResult.student.batchName}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                          <span>Gender: {guardianLookupResult.student.gender || 'N/A'}</span>
+                          <span>Reg Status: {guardianLookupResult.student.registrationApprovalStatus}</span>
+                          <span>Payment: {guardianLookupResult.student.paymentStatus}</span>
+                        </div>
+                        {!guardianLookupResult.eligible && (
+                          <div className="font-bold text-rose-700 pt-1">
+                            Guardian registration is restricted to Female students (Former/Current) or Current male students below Class 6.
+                          </div>
+                        )}
+                        {guardianLookupResult.alreadyHasGuardian && (
+                          <div className="font-bold text-rose-700 pt-1">
+                            Duplicate Blocked: This student already has a linked/pending Guardian ({guardianLookupResult.existingGuardianId || 'Registered'}).
+                          </div>
+                        )}
+                        {!guardianLookupResult.isApprovedInMain && (
+                          <div className="text-amber-800 font-semibold pt-1">
+                            Note: Linked student is still pending main registration approval; financial approval for the Guardian can still run first, and student must be approved before final Guardian QR activation.
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* ── Step 1 (Current Student): Database Student ID Verification & Auto-fill ── */}
             {category === 'current' && (
@@ -1237,14 +1490,23 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
               </div>
             )}
 
-            {/* ── Main Form Sections (Alumni always, Current Student once Verified) ── */}
-            {(category === 'former' || (category === 'current' && idVerificationResult?.success)) && (
+            {/* ── Main Form Sections (Alumni always, Current Student once Verified, Guardian once Eligible Student Verified) ── */}
+            {(category === 'former' ||
+              (category === 'current' && idVerificationResult?.success) ||
+              (category === 'guardian' &&
+                guardianLookupResult?.success &&
+                guardianLookupResult.eligible &&
+                !guardianLookupResult.alreadyHasGuardian)) && (
               <>
                 <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6">
                   <div className="border-b border-slate-100 pb-3 flex items-center gap-2">
                     <User className="w-5 h-5 text-[#0284C7]" />
                     <h3 className="text-base font-bold text-slate-900">
-                      {category === 'current'
+                      {category === 'guardian'
+                        ? isBangla
+                          ? '২. অভিভাবকের ব্যক্তিগত তথ্য ও ছবি'
+                          : '2. Guardian Identity, Photo & Contact Details'
+                        : category === 'current'
                         ? isBangla
                           ? '২. যোগাযোগ, ছবি ও পরিচয় বিবরণী'
                           : '2. Contact, Photo & Identity Details'
@@ -1316,11 +1578,17 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
 
                     {/* Input Fields */}
                     <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {category === 'former' && (
+                      {(category === 'former' || category === 'guardian') && (
                         <>
                           <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">
-                              {isBangla ? 'পূর্ণ নাম (ইংরেজি)' : 'Full Name (English)'}{' '}
+                              {category === 'guardian'
+                                ? isBangla
+                                  ? 'অভিভাবকের পূর্ণ নাম (ইংরেজি)'
+                                  : 'Guardian Full Name (English)'
+                                : isBangla
+                                ? 'পূর্ণ নাম (ইংরেজি)'
+                                : 'Full Name (English)'}{' '}
                               <span className="text-rose-500">*</span>
                             </label>
                             <input
@@ -1330,7 +1598,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                                 setFullName(e.target.value);
                                 clearValidationError('fullName');
                               }}
-                              placeholder="e.g. Md. Tanvir Hasan"
+                              placeholder={category === 'guardian' ? "Enter guardian's full name" : 'e.g. Md. Tanvir Hasan'}
                               className="w-full px-3.5 py-2 rounded-xl text-xs border border-slate-300 bg-white focus:border-sky-500 focus:outline-hidden"
                             />
                           </div>
@@ -1345,6 +1613,50 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                               onChange={(e) => setFullNameBn(e.target.value)}
                               placeholder="যেমন: মো: তানভীর হাসান"
                               className="w-full px-3.5 py-2 rounded-xl text-xs border border-slate-300 bg-white focus:border-sky-500 focus:outline-hidden"
+                            />
+                          </div>
+                        </>
+                      )}
+
+                      {category === 'guardian' && (
+                        <>
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                              {isBangla ? 'শিক্ষার্থীর সাথে সম্পর্ক' : 'Relation with Student'}{' '}
+                              <span className="text-rose-500">*</span>
+                            </label>
+                            <select
+                              value={parentRelation}
+                              onChange={(e) => {
+                                setParentRelation(e.target.value);
+                                clearValidationError('parentRelation');
+                              }}
+                              className="w-full px-3.5 py-2 rounded-xl text-xs border border-slate-300 bg-white font-bold"
+                            >
+                              <option value="">{isBangla ? 'সম্পর্ক নির্বাচন করুন' : 'Select Relation'}</option>
+                              <option value="Father">Father</option>
+                              <option value="Mother">Mother</option>
+                              <option value="Sister">Sister</option>
+                              <option value="Husband">Husband</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                              {isBangla ? 'অভিভাবকের বয়স (১৮-১০০)' : 'Guardian Age (18-100)'}{' '}
+                              <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                              type="number"
+                              min={18}
+                              max={100}
+                              value={parentAge}
+                              onChange={(e) => {
+                                setParentAge(e.target.value === '' ? '' : Math.max(1, parseInt(e.target.value, 10) || 0));
+                                clearValidationError('parentAge');
+                              }}
+                              placeholder="e.g. 48"
+                              className="w-full px-3.5 py-2 rounded-xl text-xs border border-slate-300 bg-white"
                             />
                           </div>
                         </>
@@ -1472,7 +1784,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                             />
                           </div>
                         </>
-                      ) : (
+                      ) : category === 'current' ? (
                         <>
                           <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1499,26 +1811,28 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                             />
                           </div>
                         </>
-                      )}
+                      ) : null}
 
-                      <div>
-                        <div className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                          <Shirt className="w-3.5 h-3.5 text-indigo-600" />
-                          <span>{isBangla ? 'টি-শার্ট সাইজ' : 'T-Shirt Size'}</span>
-                          <span className="text-rose-500">*</span>
+                      {category !== 'guardian' && (
+                        <div>
+                          <div className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
+                            <Shirt className="w-3.5 h-3.5 text-indigo-600" />
+                            <span>{isBangla ? 'টি-শার্ট সাইজ' : 'T-Shirt Size'}</span>
+                            <span className="text-rose-500">*</span>
+                          </div>
+                          <select
+                            value={tShirtSize}
+                            onChange={(e) => setTShirtSize(e.target.value as TShirtSize)}
+                            className="w-full px-3.5 py-2 rounded-xl text-xs border border-slate-300 bg-white font-bold"
+                          >
+                            {T_SHIRT_SIZES.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                        <select
-                          value={tShirtSize}
-                          onChange={(e) => setTShirtSize(e.target.value as TShirtSize)}
-                          className="w-full px-3.5 py-2 rounded-xl text-xs border border-slate-300 bg-white font-bold"
-                        >
-                          {T_SHIRT_SIZES.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      )}
 
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1687,33 +2001,40 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                       </p>
                     </div>
                     <div className="px-3.5 py-2 rounded-2xl bg-slate-900 text-white text-xs font-bold shrink-0">
-                      {isBangla ? 'প্রযোজ্য ফি:' : 'Expected Fee:'}{' '}
+                      {isBangla ? 'প্রস্তাবিত ফি:' : 'Suggested Fee:'}{' '}
                       <span className="text-amber-300 font-black">
                         ৳{calculatedFees.totalPayable.toLocaleString()}
                       </span>
+                      <span className="text-[10px] text-slate-300 ml-1.5">(Customizable)</span>
                     </div>
                   </div>
 
-                  {/* 3 Required Payment Method Buttons */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* 4 Supported Payment Method Buttons: Hand Cash, Direct bKash, PayStation Gateway, Bank Transfer */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     {(
                       [
                         {
                           id: 'Cash' as const,
-                          title: isBangla ? 'নগদ (Cash)' : 'Cash Payment',
-                          sub: isBangla ? 'নগদ টাকার পরিমাণ লিখুন' : 'Enter cash received at desk',
+                          title: isBangla ? 'হ্যান্ড ক্যাশ (Hand Cash)' : 'Hand Cash',
+                          sub: isBangla ? 'অ্যাপ্রুভালের পর সরাসরি Available Cash-এ যুক্ত' : 'Auto-posts to Available Cash · Separate Manual total',
                           icon: Banknote,
                         },
                         {
                           id: 'bKash' as const,
-                          title: 'bKash',
-                          sub: isBangla ? 'TrxID বাধ্যতামূলক • স্লিপ ঐচ্ছিক' : 'TrxID required • Slip optional',
+                          title: isBangla ? 'ডাইরেক্ট বিকাশ (Direct bKash)' : 'Direct bKash',
+                          sub: isBangla ? 'TrxID বাধ্যতামূলক • বিকাশ ওয়ালেটে সংরক্ষিত' : 'TrxID required · Direct bKash Wallet',
                           icon: Smartphone,
                         },
                         {
+                          id: 'PayStation' as const,
+                          title: 'PayStation Gateway',
+                          sub: isBangla ? 'অনলাইন গেটওয়ে (+২% চার্জ প্রযোজ্য)' : 'Live Gateway Checkout (+GW charge)',
+                          icon: CreditCard,
+                        },
+                        {
                           id: 'Bank Transfer' as const,
-                          title: isBangla ? 'ব্যাংক ট্রান্সফার (Bank Transfer)' : 'Bank Transfer',
-                          sub: isBangla ? 'Trx/Token ID বাধ্যতামূলক • স্লিপ ঐচ্ছিক' : 'Trx/Token ID required • Slip optional',
+                          title: isBangla ? 'ব্যাংক ট্রান্সফার' : 'Bank Transfer',
+                          sub: isBangla ? 'স্লিপ/রেফারেন্স • যাচাইয়ের পর ব্যাংকে যুক্ত' : 'Ref required · Verified Bank Receipt',
                           icon: Building2,
                         },
                       ] as const
@@ -1729,25 +2050,38 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                             clearValidationError('transactionId');
                             clearValidationError('paymentAmount');
                           }}
-                          className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${active
+                          className={`p-3.5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-2.5 ${active
                             ? 'border-emerald-600 bg-emerald-50/60 shadow-xs'
                             : 'border-slate-200 hover:border-slate-300 bg-white'
                             }`}
                         >
                           <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${active ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${active ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
                               }`}
                           >
                             <Icon className="w-4 h-4" />
                           </div>
                           <div>
                             <div className="text-xs font-black text-slate-900">{m.title}</div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">{m.sub}</div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">{m.sub}</div>
                           </div>
                         </button>
                       );
                     })}
                   </div>
+
+                  {paymentMethod === 'PayStation' && (
+                    <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 text-xs text-sky-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        <strong>PayStation Live Checkout:</strong> Principal{' '}
+                        <strong className="font-mono">৳{parsedCustomPrincipal.toLocaleString()}</strong> + Gateway Charge{' '}
+                        <strong className="font-mono">৳{paystationGatewayChargePreview.toLocaleString()}</strong>
+                      </span>
+                      <span className="font-black text-sky-950 font-mono">
+                        Total Payable: ৳{(parsedCustomPrincipal + paystationGatewayChargePreview).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Method-Specific Payment Inputs */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200">
@@ -1756,16 +2090,16 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                         {paymentMethod === 'Cash'
                           ? isBangla
                             ? 'প্রাপ্ত নগদ টাকার পরিমাণ (BDT) *'
-                            : 'Cash Amount Received (BDT) *'
+                            : 'Hand Cash Amount (BDT — Custom Principal) *'
                           : isBangla
-                            ? 'প্রদানকৃত টাকার পরিমাণ (BDT) *'
-                            : 'Submitted Payment Amount (BDT) *'}
+                            ? 'নিবন্ধন মূল টাকা (BDT — Custom Principal) *'
+                            : 'Registration Principal Amount (BDT — Custom) *'}
                       </label>
                       <div className="relative">
                         <span className="absolute left-3 top-2 text-xs font-bold text-slate-400">৳</span>
                         <input
                           type="number"
-                          min={1}
+                          step="any"
                           value={submittedAmount}
                           onChange={(e) => {
                             setAmountManuallyEdited(true);
@@ -1778,7 +2112,7 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                       </div>
                     </div>
 
-                    {paymentMethod !== 'Cash' ? (
+                    {paymentMethod === 'bKash' || paymentMethod === 'Bank Transfer' ? (
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">
                           {isBangla
@@ -1796,6 +2130,15 @@ export const ManualRegistrationTab: React.FC<ManualRegistrationTabProps> = ({
                           className="w-full px-3 py-2 rounded-xl text-xs border border-slate-300 bg-white font-mono"
                           required
                         />
+                      </div>
+                    ) : paymentMethod === 'PayStation' ? (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          PayStation Verification Mode
+                        </label>
+                        <div className="px-3 py-2 rounded-xl text-xs border border-sky-200 bg-sky-50 text-sky-900 font-semibold">
+                          Server-verified callback &amp; IPN (auto-generates invoice)
+                        </div>
                       </div>
                     ) : (
                       <div>

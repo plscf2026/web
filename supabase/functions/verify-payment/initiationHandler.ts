@@ -115,6 +115,7 @@ export async function executeInitiatePayment(
     gender: order.gender ?? rawFormObj.gender,
     currentClass: order.current_class ?? order.currentClass ?? rawFormObj.currentClass ?? rawFormObj.current_class,
     hasParent: order.has_parent ?? order.hasParent,
+    customPrincipal: order.custom_principal_amount ?? order.customPrincipalAmount ?? order.registration_fee ?? order.registrationFee,
     donationAmount: order.donation_amount ?? order.donationAmount ?? 0,
     paymentMethod: order.payment_method ?? 'bkash',
     payWithCharge: order.pay_with_charge ?? 0,
@@ -184,7 +185,7 @@ export async function executeInitiatePayment(
   let guardianRegistrationId: string | undefined;
 
   if (feeEval.orderType === 'registration') {
-    const regEval = validateAndBuildPendingRegistrationData(order, feeEval.category!, Boolean(feeEval.hasParent));
+    const regEval = validateAndBuildPendingRegistrationData(order, (feeEval.category === 'current' ? 'current' : 'former'), Boolean(feeEval.hasParent));
     if (!regEval.valid || !regEval.data) {
       return {
         status: 400,
@@ -201,6 +202,33 @@ export async function executeInitiatePayment(
     customerEmail = regEval.data.email;
     registrationId = regEval.data.registrationId;
     guardianRegistrationId = regEval.data.guardianRegistrationId || undefined;
+  } else if (feeEval.orderType === 'manual_venue') {
+    const manualRegId = String(order.manual_registration_id ?? rawFormObj.manualRegistrationId ?? '').trim();
+    const venueName = String(order.cust_name ?? rawFormObj.fullName ?? '').trim().slice(0, 120);
+    const venuePhone = normalizePhoneDigits(order.cust_phone ?? rawFormObj.mobileNumber);
+    if (!manualRegId || venueName.length < 2 || !/^01[3-9][0-9]{8}$/.test(venuePhone)) {
+      return {
+        status: 400,
+        body: {
+          success: false,
+          error: 'INVALID_VENUE_ORDER_DATA',
+          message: 'Valid manualRegistrationId, full name, and 11-digit Bangladeshi mobile number are required for Venue PayStation checkout.',
+        },
+      };
+    }
+    customerName = venueName;
+    customerPhone = venuePhone;
+    customerEmail = order.cust_email ? String(order.cust_email).trim().slice(0, 160) : null;
+    registrationId = manualRegId;
+    authoritativeFormData = {
+      ...rawFormObj,
+      manualRegistrationId: manualRegId,
+      fullName: venueName,
+      mobileNumber: venuePhone,
+      category: feeEval.category,
+      customPrincipalAmount: feeEval.registrationFee,
+      autoApproveRegistration: Boolean(rawFormObj.autoApproveRegistration),
+    };
   } else {
     const donorName = String(order.cust_name ?? '').trim().slice(0, 120);
     const donorPhone = normalizePhoneDigits(order.cust_phone);
@@ -271,6 +299,13 @@ export async function executeInitiatePayment(
     gateway_status: 'initiated',
     payment_failure_reason: null,
     is_deleted: false,
+    ...(feeEval.orderType === 'manual_venue' && registrationId
+      ? {
+          is_manual_registration: true,
+          manual_registration_id: registrationId,
+          custom_principal_amount: feeEval.registrationFee!,
+        }
+      : {}),
     ...(parentBookingInvoice ? { parent_booking_invoice: parentBookingInvoice } : {}),
     ...(retryCount > 0 ? { gateway_retry_count: retryCount } : {}),
     ...(docUrl ? { document_url: docUrl, document_name: docName, document_storage_path: docStoragePath } : {}),

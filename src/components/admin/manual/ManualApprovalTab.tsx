@@ -224,7 +224,7 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
 
     const res = await ManualRegistrationService.verifyPaymentAndApproveRegistration(
       rec.id,
-      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
+      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
       `Payment (${methodLabel} ৳${amt}) verified & registration approved by Super Admin ${currentAdmin.fullName || currentAdmin.username}`
     );
 
@@ -251,8 +251,8 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
 
     const res = await ManualRegistrationService.approveRegistration(
       rec.id,
-      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
-      `Approved by Super Admin ${currentAdmin.fullName || currentAdmin.username}`
+      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
+      `Approved by ${currentAdmin.fullName || currentAdmin.username}`
     );
 
     if (res.success) {
@@ -283,7 +283,7 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
     try {
       const res = await ManualRegistrationService.rejectRegistration(
         rejectingRecord.id,
-        { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
+        { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
         rejectionReason.trim()
       );
 
@@ -316,8 +316,8 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
 
     const res = await ManualRegistrationService.approveFinancial(
       rec.id,
-      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
-      `Financial amount approved by Super Admin ${currentAdmin.fullName || currentAdmin.username}`
+      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
+      `Financial amount approved by ${currentAdmin.fullName || currentAdmin.username}`
     );
 
     if (res.success) {
@@ -340,7 +340,7 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
     try {
       const res = await ManualRegistrationService.rejectFinancial(
         rejectingFinRecord.id,
-        { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
+        { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
         financialRejectionReason.trim() || 'Rejected by Super Admin'
       );
 
@@ -789,12 +789,18 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
                         )}
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                            rec.category === 'current'
+                            rec.registrationCategory === 'guardian' || rec.participantType === 'guardian'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                              : rec.category === 'current'
                               ? 'bg-blue-50 text-blue-700 border border-blue-200'
                               : 'bg-purple-50 text-purple-700 border border-purple-200'
                           }`}
                         >
-                          {rec.category === 'current'
+                          {rec.registrationCategory === 'guardian' || rec.participantType === 'guardian'
+                            ? language === 'bn'
+                              ? 'অভিভাবক'
+                              : 'Guardian'
+                            : rec.category === 'current'
                             ? language === 'bn'
                               ? 'বর্তমান'
                               : 'Current'
@@ -802,6 +808,12 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
                             ? 'প্রাক্তন'
                             : 'Former'}
                         </span>
+
+                        {rec.linkedStudentRegId && (
+                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            Student: {rec.linkedStudentRegId}{rec.linkedStudentName ? ` (${rec.linkedStudentName})` : ''}
+                          </span>
+                        )}
 
                         <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                           {rec.id}
@@ -1023,21 +1035,24 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
                     {/* Registration Approval Actions */}
                     {regStatus === 'pending' && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyPaymentAndApprove(rec)}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
-                          title={
-                            language === 'bn'
-                              ? 'পেমেন্ট যাচাই, নিবন্ধন অনুমোদন, মূল ডাটাবেজ ও QR সক্রিয় করুন'
-                              : 'Verify Payment, Approve Registration, Sync to Main DB & Activate QR'
-                          }
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>
-                            {language === 'bn' ? 'পেমেন্ট ও নিবন্ধন অনুমোদন' : 'Verify Pay & Approve'}
-                          </span>
-                        </button>
+                        {currentAdmin.role === 'super_admin' &&
+                          !(String(rec.gatewayProvider || '').toUpperCase() === 'PAYSTATION' && rec.paymentStatus !== 'paid') && (
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyPaymentAndApprove(rec)}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
+                            title={
+                              language === 'bn'
+                                ? 'পেমেন্ট যাচাই, নিবন্ধন অনুমোদন, মূল ডাটাবেজ ও QR সক্রিয় করুন'
+                                : 'Verify Payment, Approve Registration, Sync to Main DB & Activate QR'
+                            }
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {language === 'bn' ? 'পেমেন্ট ও নিবন্ধন অনুমোদন' : 'Verify Pay & Approve'}
+                            </span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -1061,30 +1076,65 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
                       </div>
                     )}
 
-                    {/* Financial Approval Actions (Independent!) */}
+                    {/* Financial Approval Actions (Independent — Never allow manual approval on unverified PayStation!) */}
                     {finAmount > 0 && finStatus === 'pending' && (
-                      <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
-                        <button
-                          type="button"
-                          onClick={() => handleApproveFinancial(rec)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
-                          title={language === 'bn' ? 'টাকা অনুমোদন করে অফিসিয়াল ফান্ডে যোগ করুন' : 'Approve Financial Entry into Official Treasury'}
-                        >
-                          <DollarSign className="w-3.5 h-3.5" />
-                          <span>{language === 'bn' ? '৳ অনুমোদন' : 'Approve ৳'}</span>
-                        </button>
+                      String(rec.gatewayProvider || '').toUpperCase() === 'PAYSTATION' && rec.paymentStatus !== 'paid' ? (
+                        <span className="px-2.5 py-1.5 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
+                          Awaiting PayStation Gateway Callback
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => handleApproveFinancial(rec)}
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                            title={language === 'bn' ? 'টাকা অনুমোদন করে অফিসিয়াল ফান্ডে যোগ করুন' : 'Approve Financial Entry into Official Treasury'}
+                          >
+                            <DollarSign className="w-3.5 h-3.5" />
+                            <span>{language === 'bn' ? '৳ অনুমোদন' : 'Approve ৳'}</span>
+                          </button>
 
+                          <button
+                            type="button"
+                            onClick={() => setRejectingFinRecord(rec)}
+                            className="flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
+                            title={language === 'bn' ? 'আর্থিক এন্ট্রি বাতিল করুন' : 'Reject Financial Entry'}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>{language === 'bn' ? '৳ বাতিল' : 'Reject ৳'}</span>
+                          </button>
+                        </div>
+                      )
+                    )}
+
+                    {/* Direct Bank Transfer Receipt Verification Action */}
+                    {(String(rec.gatewayProvider || '').toUpperCase() === 'MANUAL_BANK' ||
+                      rec.paymentMethod === 'bank_transfer') &&
+                      finStatus === 'approved' &&
+                      !rec.bankReceiptVerified && (
                         <button
                           type="button"
-                          onClick={() => setRejectingFinRecord(rec)}
-                          className="flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
-                          title={language === 'bn' ? 'আর্থিক এন্ট্রি বাতিল করুন' : 'Reject Financial Entry'}
+                          onClick={async () => {
+                            const verifyRes = await ManualRegistrationService.verifyBankReceipt(
+                              rec.id,
+                              true,
+                              { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
+                              'Verified against bank statement'
+                            );
+                            if (verifyRes.success) {
+                              showNotification('Bank transfer receipt verified! Added to Available Bank Balance.');
+                              handleRefresh();
+                            } else {
+                              showNotification(verifyRes.error || 'Failed to verify bank receipt.', true);
+                            }
+                          }}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
+                          title="Confirm receipt on bank statement to credit Available Bank Balance"
                         >
-                          <X className="w-3.5 h-3.5" />
-                          <span>{language === 'bn' ? '৳ বাতিল' : 'Reject ৳'}</span>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Verify Bank Receipt</span>
                         </button>
-                      </div>
-                    )}
+                      )}
                   </div>
                 </div>
               );

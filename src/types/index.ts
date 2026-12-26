@@ -1,10 +1,12 @@
 export type StudentCategory = 'former' | 'current';
 
+export type ManualRegistrationCategory = 'former' | 'current' | 'guardian';
+
 export type TShirtSize = 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'XXXL' | 'Oversize 50';
 
-export type PaymentMethod = 'paystation' | 'bkash' | 'nagad' | 'rocket' | 'card' | 'amex' | 'cash';
+export type PaymentMethod = 'paystation' | 'bkash' | 'nagad' | 'rocket' | 'card' | 'amex' | 'cash' | 'bank_transfer';
 
-export type PaymentStatus = 'paid' | 'pending' | 'failed' | 'refunded';
+export type PaymentStatus = 'paid' | 'pending' | 'failed' | 'refunded' | 'partially_refunded' | 'rejected' | 'paid_duplicate';
 
 export type Language = 'en' | 'bn';
 
@@ -35,6 +37,21 @@ export interface RegistrationRecord {
   paymentMethod: PaymentMethod;
   gatewayInvoiceNumber?: string;
   gatewayProvider?: string;
+  gatewayEnvironment?: string;
+  registrationCategory?: ManualRegistrationCategory;
+  linkedStudentRegId?: string;
+  linkedStudentCategory?: string;
+  linkedStudentBatch?: string;
+  linkedGuardianId?: string;
+  bankReceiptVerified?: boolean;
+  bankReceiptVerifiedBy?: string;
+  bankReceiptVerifiedAt?: string;
+  financePostingStatus?: string;
+  financeHandCashCollectionId?: string;
+  refundAmount?: number;
+  refundReason?: string;
+  refundedBy?: string;
+  refundedAt?: string;
   registeredAt: string;
   qrToken: string;
   cardSerialNumber?: number | null; // Global 5-digit sequential Card Serial No. (00450+)
@@ -108,7 +125,14 @@ export interface ManualRegistrationInput {
   photoStoragePath?: string;
   mobileNumber: string;
   email?: string;
-  category: StudentCategory;
+  category: ManualRegistrationCategory;
+  linkedStudentRegId?: string;
+  linkedStudentName?: string;
+  linkedStudentCategory?: string;
+  linkedStudentBatch?: string;
+  gatewayProvider?: string;
+  gatewayCharge?: number;
+  gatewayInvoiceNumber?: string;
   studentId?: string;
   passingYear?: string;
   lastClassAttended?: string;

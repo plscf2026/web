@@ -1351,4 +1351,81 @@ export class CentralFinanceService {
       return { success: false, error: formatSupabaseError(err, 'Audit logging failed.') };
     }
   }
+
+  static async getRegistrationCollectionDetails(
+    bucket: import('../types/centralFinance').FinanceRegistrationCollectionBucket,
+    filters?: {
+      search?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      category?: string;
+      paymentMethod?: string;
+      page?: number;
+      pageSize?: number;
+    }
+  ): Promise<import('../types/centralFinance').FinanceRegistrationCollectionDetailsResponse> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_get_registration_collection_details', {
+        p_bucket: bucket,
+        p_filters: filters || {},
+      });
+      if (error || !data?.success) {
+        return {
+          success: false,
+          bucket,
+          totalCount: 0,
+          filteredTotalAmount: 0,
+          page: filters?.page || 1,
+          pageSize: filters?.pageSize || 25,
+          items: [],
+          error: formatSupabaseError(error || data?.message, 'Failed to load registration collection details.'),
+        };
+      }
+      return data as import('../types/centralFinance').FinanceRegistrationCollectionDetailsResponse;
+    } catch (err: any) {
+      return {
+        success: false,
+        bucket,
+        totalCount: 0,
+        filteredTotalAmount: 0,
+        page: filters?.page || 1,
+        pageSize: filters?.pageSize || 25,
+        items: [],
+        error: formatSupabaseError(err, 'Failed to load registration collection details.'),
+      };
+    }
+  }
+
+  static async previewManualReconciliation(): Promise<{
+    data?: import('../types/centralFinance').FinanceManualReconciliationPreview;
+    error?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_preview_manual_reconciliation');
+      if (error || !data?.success) {
+        return { error: formatSupabaseError(error || data?.message, 'Failed to preview historical reconciliation.') };
+      }
+      return { data: data as import('../types/centralFinance').FinanceManualReconciliationPreview };
+    } catch (err: any) {
+      return { error: formatSupabaseError(err, 'Failed to preview historical reconciliation.') };
+    }
+  }
+
+  static async applyManualReconciliation(
+    dryRun = true,
+    includeUnmatchedCash = false
+  ): Promise<{ data?: any; error?: string }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_finance_apply_manual_reconciliation', {
+        p_dry_run: dryRun,
+        p_include_unmatched_cash: includeUnmatchedCash,
+      });
+      if (error || !data?.success) {
+        return { error: formatSupabaseError(error || data?.message, 'Reconciliation operation failed.') };
+      }
+      return { data };
+    } catch (err: any) {
+      return { error: formatSupabaseError(err, 'Reconciliation operation failed.') };
+    }
+  }
 }

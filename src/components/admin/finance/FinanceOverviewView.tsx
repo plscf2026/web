@@ -26,12 +26,14 @@ import {
   FinanceAdminDashboardSnapshot,
   FinanceOverviewTransactionFilter,
   FinanceOverviewTransactionItem,
+  FinanceRegistrationCollectionBucket,
   FinanceRevenueBreakdown,
 } from '../../../types/centralFinance';
 import { CentralFinanceService } from '../../../services/centralFinanceService';
 import { formatBdtAmount } from '../../../utils/centralFinanceRules';
 import { FinanceAccountHistoryModal } from './FinanceAccountHistoryModal';
 import { RevenueCollectionBreakdown } from './RevenueCollectionBreakdown';
+import { RegistrationCollectionDrilldownModal } from './RegistrationCollectionDrilldownModal';
 import { OfficialFinancialReportModal } from './OfficialFinancialReportModal';
 import { Language } from '../../../types';
 
@@ -83,6 +85,11 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
   const [showFormulaDetail, setShowFormulaDetail] = useState<string | null>(null);
   const [showCategoryBreakdown, setShowCategoryBreakdown] = useState(false);
   const [historyBucket, setHistoryBucket] = useState<FinanceAccountBucket | null>(null);
+  const [drilldownModal, setDrilldownModal] = useState<{
+    bucket: FinanceRegistrationCollectionBucket;
+    title: string;
+    subtitle: string;
+  } | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
   // Database-driven Financial Transaction History state
@@ -542,7 +549,7 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
               <div>
                 <h3 className="text-sm font-black text-slate-900">Total Registration Collection</h3>
                 <p className="text-[11px] text-slate-500">
-                  Formula: Online Registration + Offline Registration
+                  Formula: Registration Payment + Manual Registration Collection (Cash kept separate)
                 </p>
               </div>
             </div>
@@ -552,25 +559,49 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-            <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200">
+            <button
+              type="button"
+              onClick={() =>
+                setDrilldownModal({
+                  bucket: 'REGISTRATION_PAYMENT',
+                  title: 'Registration Payment (Online & Electronic)',
+                  subtitle: 'Public Online + Venue PayStation + Direct bKash + Verified Bank Transfer',
+                })
+              }
+              className="text-left p-3 rounded-2xl bg-sky-50 border border-sky-200 hover:border-sky-400 transition cursor-pointer"
+            >
               <span className="text-[10px] font-bold uppercase text-blue-800 block">
-                Online Registration
+                Registration Payment
               </span>
               <strong className="text-base font-mono font-black text-blue-950 mt-0.5 block">
                 {formatBdtAmount(onlineReg)}
               </strong>
-              <span className="text-[10px] text-blue-700">Successful PayStation payments</span>
-            </div>
+              <span className="text-[10px] text-blue-700 underline">
+                Click to inspect Electronic &amp; Bank
+              </span>
+            </button>
 
-            <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+            <button
+              type="button"
+              onClick={() =>
+                setDrilldownModal({
+                  bucket: 'MANUAL_REGISTRATION',
+                  title: '+ Manual Registration Collection (Hand Cash)',
+                  subtitle: 'Venue Desk Hand Cash only — separate from main/online total',
+                })
+              }
+              className="text-left p-3 rounded-2xl bg-emerald-50 border border-emerald-200 hover:border-emerald-400 transition cursor-pointer"
+            >
               <span className="text-[10px] font-bold uppercase text-emerald-800 block">
-                Offline Registration
+                + Manual Registration Collection
               </span>
               <strong className="text-base font-mono font-black text-emerald-950 mt-0.5 block">
-                {formatBdtAmount(offlineReg)}
+                +{formatBdtAmount(offlineReg)}
               </strong>
-              <span className="text-[10px] text-emerald-700">Verified Hand Cash receipts</span>
-            </div>
+              <span className="text-[10px] text-emerald-700 underline">
+                Click to inspect Hand Cash receipts
+              </span>
+            </button>
 
             <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
               <span className="text-[10px] font-bold uppercase text-slate-600 block">
@@ -581,9 +612,18 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
               </strong>
               <span className="text-[10px] text-slate-500">
                 Adj: {formatBdtAmount(m.breakdown.registrationCollection.additions - m.breakdown.registrationCollection.deductions)}
+                {(m.directBkashWalletBalance ?? 0) > 0 ? ` • bKash Wallet: ${formatBdtAmount(m.directBkashWalletBalance!)}` : ''}
               </span>
             </div>
           </div>
+
+          <RegistrationCollectionDrilldownModal
+            isOpen={Boolean(drilldownModal)}
+            bucket={drilldownModal?.bucket ?? null}
+            title={drilldownModal?.title ?? ''}
+            subtitle={drilldownModal?.subtitle}
+            onClose={() => setDrilldownModal(null)}
+          />
         </section>
 
         {/* Donation Collection */}

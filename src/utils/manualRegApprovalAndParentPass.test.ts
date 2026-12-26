@@ -70,7 +70,7 @@ test('Manual Registration Cross-Device Persistence, Deactivated QR & Parent Pass
     );
   });
 
-  await t.test('3. Super Admin approves registration -> Sets status APPROVED & PAID', async () => {
+  await t.test('3. Super Admin approves registration -> Sets status APPROVED while preserving unverified payment status', async () => {
     const approveRes = await ManualRegistrationService.approveRegistration(
       manualRegId,
       superUser,
@@ -80,8 +80,8 @@ test('Manual Registration Cross-Device Persistence, Deactivated QR & Parent Pass
     assert.equal(approveRes.success, true);
     assert.ok(approveRes.registration);
     assert.equal(approveRes.registration.registrationApprovalStatus, 'approved');
-    assert.equal(approveRes.registration.paymentStatus, 'paid');
-    assert.ok(approveRes.registration.totalPaid > 0);
+    assert.equal(approveRes.registration.paymentStatus, 'pending');
+    assert.equal(approveRes.registration.totalPaid, 0);
   });
 
   await t.test('4. Approved student ticket QR is now VERIFIED and active in Scanner', async () => {

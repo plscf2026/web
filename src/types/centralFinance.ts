@@ -409,6 +409,13 @@ export interface FinanceKpiMetrics {
   totalDonationCollection: number;
   gatewayRegistrationCollection?: number;
   cashRegistrationCollection?: number;
+  manualRegistrationCollection?: number;
+  publicOnlineReg?: number;
+  venuePaystationReg?: number;
+  venueDirectBkashReg?: number;
+  venueVerifiedBankReg?: number;
+  venueUnverifiedBankReg?: number;
+  directBkashWalletBalance?: number;
   gatewayDonationCollection?: number;
   cashDonationCollection?: number;
   totalOnlineCollection?: number;
@@ -771,8 +778,16 @@ export interface FinanceRevenueBreakdown {
     parentFee: number;
     net: number;
     count: number;
+    publicOnline?: { net: number; count: number };
+    venuePaystation?: { net: number; count: number };
+    venueDirectBkash?: { net: number; count: number };
+    venueVerifiedBank?: { net: number; count: number };
   };
   offlineRegistration: {
+    net: number;
+    count: number;
+  };
+  manualRegistrationCollection?: {
     net: number;
     count: number;
   };
@@ -847,9 +862,79 @@ export interface FinanceRevenueBreakdown {
     availableBankBalance: number;
     totalAvailableBalance: number;
     pendingGatewaySettlement: number;
+    directBkashWalletBalance?: number;
+    venueUnverifiedBankReg?: number;
     totalBankSettlement: number;
     totalApprovedExpenses: number;
   };
+}
+
+export type FinanceRegistrationCollectionBucket =
+  | 'REGISTRATION_PAYMENT'
+  | 'MANUAL_REGISTRATION'
+  | 'PUBLIC_ONLINE_REG'
+  | 'VENUE_PAYSTATION_REG'
+  | 'VENUE_DIRECT_BKASH_REG'
+  | 'VENUE_BANK_TRANSFER_REG'
+  | 'MANUAL_CASH_REG';
+
+export interface FinanceRegistrationCollectionDetailItem {
+  registration_number: string;
+  participant_name: string;
+  category: string;
+  source_label: string;
+  resolved_provider: string;
+  linked_student_reg_id?: string | null;
+  linked_student_name?: string | null;
+  linked_student_category?: string | null;
+  approved_amount: number;
+  gateway_charge: number;
+  payment_method: string;
+  transaction_reference?: string | null;
+  paid_at: string;
+  paid_date: string;
+  registration_approval_status: string;
+  financial_approval_status: string;
+  approved_by?: string | null;
+  settlement_status: string;
+}
+
+export interface FinanceRegistrationCollectionDetailsResponse {
+  success: boolean;
+  bucket: string;
+  totalCount: number;
+  filteredTotalAmount: number;
+  page: number;
+  pageSize: number;
+  items: FinanceRegistrationCollectionDetailItem[];
+  error?: string;
+}
+
+export interface FinanceManualReconciliationPreview {
+  success: boolean;
+  openingCashBalance: number;
+  openingBankBalance: number;
+  existingRegistrationAdjustmentNet: number;
+  existingCashAdjustmentNet: number;
+  approvedManualCash: {
+    totalCount: number;
+    totalAmount: number;
+    alreadyLinkedHcsCount: number;
+    alreadyLinkedHcsAmount: number;
+    missingHcsCount: number;
+    missingHcsAmount: number;
+  };
+  misclassifiedNonPaystation: {
+    directBkashCount: number;
+    directBkashAmount: number;
+    bankTransferCount: number;
+    bankTransferAmount: number;
+  };
+  quarantinedExceptions: {
+    count: number;
+    items: Array<Record<string, unknown>>;
+  };
+  unmatchedCashSample: Array<Record<string, unknown>>;
 }
 
 export interface FinanceRevenueSourceDetailItem {
