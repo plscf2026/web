@@ -142,9 +142,15 @@ const TRANSACTIONS = [
 
 async function installPublicTransparencyMocks(
   page: Page,
-  options: { failCategoryFilterOnce?: boolean } = {}
+  options: {
+    failCategoryFilterOnce?: boolean;
+    transactionHistory?: boolean;
+    popupTransactionHistory?: boolean;
+  } = {}
 ) {
   let categoryFilterCalls = 0;
+  const homepageLedgerEnabled = options.transactionHistory ?? true;
+  const popupLedgerEnabled = options.popupTransactionHistory ?? true;
 
   await page.routeWebSocket('wss://hnthoszbkhvygoowtvau.supabase.co/**', () => {});
   await page.route('https://api.fontshare.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
@@ -172,11 +178,15 @@ async function installPublicTransparencyMocks(
         }
       }
 
-      const filtered = TRANSACTIONS.filter((tx) => {
-        if (pCategoryId && tx.category_id !== pCategoryId) return false;
-        if (pSubcategoryId && tx.subcategory_id !== pSubcategoryId) return false;
-        return true;
-      });
+      const isPopupRequest = Boolean(pCategoryId || pSubcategoryId);
+      const ledgerAllowed = isPopupRequest ? popupLedgerEnabled : homepageLedgerEnabled;
+      const filtered = ledgerAllowed
+        ? TRANSACTIONS.filter((tx) => {
+            if (pCategoryId && tx.category_id !== pCategoryId) return false;
+            if (pSubcategoryId && tx.subcategory_id !== pSubcategoryId) return false;
+            return true;
+          })
+        : [];
       const offset = (pPage - 1) * pPageSize;
       const paged = filtered.slice(offset, offset + pPageSize);
 
@@ -195,7 +205,8 @@ async function installPublicTransparencyMocks(
             availableBankBalance: false,
             lastUpdatedDate: true,
             categoryCards: true,
-            transactionHistory: true,
+            transactionHistory: homepageLedgerEnabled,
+            popupTransactionHistory: popupLedgerEnabled,
             responsiblePersonNames: true,
             receiptPreviews: true,
           },
@@ -390,5 +401,39 @@ test.describe('Category-Wise Expense Ledger Popup Navigation', () => {
     await expect(categoryModal.getByRole('alert')).toHaveCount(0);
     await expect(categoryModal.locator('table').getByText('Software Making')).toBeVisible();
     await expect(categoryModal.locator('table').getByText('Wi-Fi Routers')).toBeVisible();
+  });
+
+  test('controls homepage ledger and popup ledger independently via separate Super Admin toggles', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Case 1: Homepage ledger OFF, Popup ledger ON
+    await installPublicTransparencyMocks(page, {
+      transactionHistory: false,
+      popupTransactionHistory: true,
+    });
+    await page.goto('/');
+    await switchToEnglishIfBangla(page);
+
+    await expect(page.getByRole('heading', { name: 'Approved Individual Expense Ledger' })).toHaveCount(0);
+    await page.getByRole('button', { name: /IT & Technology.*৳54,000/i }).click();
+    const categoryModal = page.getByTestId('category-expense-ledger-modal');
+    await expect(categoryModal).toBeVisible();
+    await expect(categoryModal.locator('table').getByText('Software Making')).toBeVisible();
+    await categoryModal.getByRole('button', { name: 'Close popup' }).click();
+    await expect(categoryModal).toBeHidden();
+
+    // Case 2: Homepage ledger ON, Popup ledger OFF
+    await installPublicTransparencyMocks(page, {
+      transactionHistory: true,
+      popupTransactionHistory: false,
+    });
+    await page.reload();
+    await switchToEnglishIfBangla(page);
+
+    await expect(page.getByRole('heading', { name: 'Approved Individual Expense Ledger' })).toBeVisible();
+    await page.getByRole('button', { name: /IT & Technology.*৳54,000/i }).click();
+    await expect(categoryModal).toBeVisible();
+    await expect(categoryModal.getByTestId('category-modal-total')).toHaveText('৳54,000');
+    await expect(categoryModal.getByText('Individual Transaction Ledger Is Restricted')).toBeVisible();
   });
 });

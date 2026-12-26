@@ -497,6 +497,7 @@ export interface FinanceVisibilityToggles {
   categoryCards: boolean;
   charts: boolean;
   transactionHistory: boolean;
+  popupTransactionHistory?: boolean;
   receiptPreviews: boolean;
   responsiblePersonNames: boolean;
   lastUpdatedDate: boolean;

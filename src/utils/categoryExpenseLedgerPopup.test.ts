@@ -51,3 +51,41 @@ test('3. Responsive desktop modal and full-screen mobile overlay plus stacked na
   assert.ok(publicSectionSrc.includes('Back to ${activeModalCategory.nameEn}'), 'Detail modal top action names the parent category');
   assert.ok(publicSectionSrc.includes('isSubModalOpen={Boolean(selectedTx) || viewerOpen}'), 'Prevents Escape from closing parent modal while detail or document modal is open');
 });
+
+test('4. Super Admin provides two independent controls for Homepage and Popup Approved Individual Expense Ledger', () => {
+  const controlPanelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/finance/FinancialTransparencyControlPanel.tsx'),
+    'utf8'
+  );
+  const typesSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/types/centralFinance.ts'),
+    'utf8'
+  );
+  const migrationSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20270602000000_finance_popup_ledger_toggle.sql'),
+    'utf8'
+  );
+
+  assert.ok(typesSrc.includes('popupTransactionHistory?: boolean;'), 'FinanceVisibilityToggles defines popupTransactionHistory');
+  assert.ok(
+    controlPanelSrc.includes("{ key: 'transactionHistory', label: 'Approved Individual Expense Ledger' }"),
+    'Super Admin exposes homepage Approved Individual Expense Ledger control'
+  );
+  assert.ok(
+    controlPanelSrc.includes("{ key: 'popupTransactionHistory', label: 'Popup Approved Individual Expense Ledger' }"),
+    'Super Admin exposes Popup Approved Individual Expense Ledger control'
+  );
+  assert.ok(
+    publicSectionSrc.includes("if (secKey === 'transactions' && toggles?.transactionHistory)"),
+    'Homepage ledger uses toggles.transactionHistory'
+  );
+  assert.ok(
+    publicSectionSrc.includes('transactionHistoryVisible={toggles?.popupTransactionHistory !== false}'),
+    'Category popup modal uses toggles.popupTransactionHistory independently'
+  );
+  assert.ok(
+    migrationSrc.includes("v_toggles->>'popupTransactionHistory'") &&
+      migrationSrc.includes("v_toggles->>'transactionHistory'"),
+    'Supabase RPC enforces transactionHistory and popupTransactionHistory independently'
+  );
+});

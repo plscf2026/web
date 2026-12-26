@@ -45,6 +45,21 @@ const POSITION_OPTIONS: Array<{ value: FinanceHomepagePosition; label: string }>
   { value: 'BEFORE_FOOTER', label: 'Before Footer' },
 ];
 
+const DEFAULT_VISIBILITY_TOGGLES: FinanceVisibilityToggles = {
+  registrationCollection: true,
+  donationCollection: true,
+  bankSettlement: true,
+  totalExpenses: true,
+  availableBankBalance: true,
+  categoryCards: true,
+  charts: true,
+  transactionHistory: true,
+  popupTransactionHistory: true,
+  receiptPreviews: false,
+  responsiblePersonNames: false,
+  lastUpdatedDate: true,
+};
+
 export const FinancialTransparencyControlPanel: React.FC<FinancialTransparencyControlPanelProps> = ({
   language = 'en',
   isSuperAdmin = false,
@@ -68,19 +83,7 @@ export const FinancialTransparencyControlPanel: React.FC<FinancialTransparencyCo
   const [homepagePosition, setHomepagePosition] = useState<FinanceHomepagePosition>('REPLACE_FINANCIALS_SLOT');
   const [publishStartDhaka, setPublishStartDhaka] = useState('');
   const [unpublishDhaka, setUnpublishDhaka] = useState('');
-  const [toggles, setToggles] = useState<FinanceVisibilityToggles>({
-    registrationCollection: true,
-    donationCollection: true,
-    bankSettlement: true,
-    totalExpenses: true,
-    availableBankBalance: true,
-    categoryCards: true,
-    charts: true,
-    transactionHistory: true,
-    receiptPreviews: false,
-    responsiblePersonNames: false,
-    lastUpdatedDate: true,
-  });
+  const [toggles, setToggles] = useState<FinanceVisibilityToggles>(DEFAULT_VISIBILITY_TOGGLES);
   const [widthMode, setWidthMode] = useState<FinanceLayoutWidth>('FULL_WIDTH');
   const [alignment, setAlignment] = useState<FinanceLayoutAlignment>('CENTER');
   const [density, setDensity] = useState<FinanceLayoutDensity>('EXPANDED');
@@ -111,7 +114,14 @@ export const FinancialTransparencyControlPanel: React.FC<FinancialTransparencyCo
       setHomepagePosition(d.publicationSettings.homepage_position);
       setPublishStartDhaka(d.publicationSettings.publish_start_at_dhaka || '');
       setUnpublishDhaka(d.publicationSettings.unpublish_at_dhaka || '');
-      if (d.publicationSettings.visibility_toggles) setToggles(d.publicationSettings.visibility_toggles);
+      if (d.publicationSettings.visibility_toggles) {
+        setToggles({
+          ...DEFAULT_VISIBILITY_TOGGLES,
+          ...d.publicationSettings.visibility_toggles,
+          popupTransactionHistory:
+            d.publicationSettings.visibility_toggles.popupTransactionHistory ?? true,
+        });
+      }
       setWidthMode(d.homepageLayout.width_mode);
       setAlignment(d.homepageLayout.alignment);
       setDensity(d.homepageLayout.density);
@@ -398,7 +408,8 @@ export const FinancialTransparencyControlPanel: React.FC<FinancialTransparencyCo
                   { key: 'availableBankBalance', label: 'Available Bank Balance' },
                   { key: 'categoryCards', label: 'Category Cards & Drilldown' },
                   { key: 'charts', label: 'Distribution Charts' },
-                  { key: 'transactionHistory', label: 'Approved Transaction History' },
+                  { key: 'transactionHistory', label: 'Approved Individual Expense Ledger' },
+                  { key: 'popupTransactionHistory', label: 'Popup Approved Individual Expense Ledger' },
                   { key: 'receiptPreviews', label: 'Approved Receipt Previews' },
                   { key: 'responsiblePersonNames', label: 'Responsible Person Names' },
                   { key: 'lastUpdatedDate', label: 'Last Updated Date' },

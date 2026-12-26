@@ -565,7 +565,7 @@ export const PublicFinancialTransparencySection: React.FC<PublicFinancialTranspa
         totalVerifiedSpend={totalVerifiedSpend}
         initialSubcategoryId={modalSubcategoryId}
         previewMode={previewMode}
-        transactionHistoryVisible={toggles?.transactionHistory !== false}
+        transactionHistoryVisible={toggles?.popupTransactionHistory !== false}
         language={language}
         isSubModalOpen={Boolean(selectedTx) || viewerOpen}
         onSelectTransaction={(tx) => setSelectedTx(tx)}
