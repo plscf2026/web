@@ -1,10 +1,17 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ManualRegistrationService } from '../services/manualRegistrationService';
 import { AppStore } from '../services/store';
+import { supabase } from '../services/supabase';
 import { AdminAccount } from '../types';
 
 test('Manual Registration Cross-Device Persistence, Deactivated QR & Parent Pass Verification', async (t) => {
+  mock.method(supabase, 'rpc', async (fn: string) =>
+    fn.includes('manual')
+      ? { data: { success: true }, error: null }
+      : { data: null, error: { message: 'offline test fallback' } }
+  );
+  t.after(() => mock.restoreAll());
   const superAdmin: AdminAccount = {
     id: 'ADM-SUPER-01',
     username: 'superadmin',

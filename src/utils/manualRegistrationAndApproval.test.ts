@@ -19,12 +19,13 @@
  * 14. Verify that existing online registrations and tickets remain unaffected.
  */
 
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ManualRegistrationService } from '../services/manualRegistrationService';
 import { AppStore } from '../services/store';
 import { EventStore } from '../services/eventStore';
 import { FinancialService } from '../services/financialService';
+import { supabase } from '../services/supabase';
 import { isValidSixCharToken } from './tokenGenerator';
 import { RegistrationRecord, StaffAccount } from '../types';
 
@@ -132,6 +133,13 @@ const initialOnlineFixtures: RegistrationRecord[] = [
 AppStore.saveRegistrations(initialOnlineFixtures);
 
 test('Master Prompt Verification: 14 Scenarios for Manual Registration & Super Admin Approval', async (t) => {
+  mock.method(supabase, 'rpc', async (fn: string) =>
+    fn.includes('manual')
+      ? { data: { success: true }, error: null }
+      : { data: null, error: { message: 'offline test fallback' } }
+  );
+  t.after(() => mock.restoreAll());
+
   // Snapshot initial online registrations for Scenario 14 baseline check
   const initialOnlineCount = AppStore.getRegistrations().filter((r) => !r.isManualRegistration).length;
   assert.ok(initialOnlineCount > 0, 'Existing online registrations fixture must exist');

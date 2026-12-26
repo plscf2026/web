@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +26,7 @@ if (!(globalThis as any).localStorage) {
 
 import { ManualRegistrationService } from '../services/manualRegistrationService';
 import { AppStore, INITIAL_FEE_SETTINGS } from '../services/store';
+import { supabase } from '../services/supabase';
 import {
   calculateFinancialSummary,
   calculateTotalFee,
@@ -72,6 +73,15 @@ function resetStores() {
 }
 
 test('Venue Desk & Central Finance Integration Suite', async (t) => {
+  let rpcBehavior: (fn: string, params?: Record<string, any>) => Promise<{ data: any; error: any }> = async (
+    fn: string
+  ) =>
+    fn === 'rpc_lookup_student_for_manual_guardian' || !fn.includes('manual')
+      ? { data: null, error: { message: 'offline test fallback' } }
+      : { data: { success: true }, error: null };
+  mock.method(supabase, 'rpc', (fn: string, params?: Record<string, any>) => rpcBehavior(fn, params));
+  t.after(() => mock.restoreAll());
+
   await t.test('1. Fully customizable registration principal without category default override', async () => {
     resetStores();
 
@@ -543,5 +553,117 @@ test('Venue Desk & Central Finance Integration Suite', async (t) => {
     assert.match(mig3, /rpc_finance_preview_manual_reconciliation/);
     assert.match(mig3, /rpc_finance_apply_manual_reconciliation/);
     assert.match(rollback, /DROP FUNCTION IF EXISTS public\.rpc_finance_get_registration_collection_details/);
+  });
+
+  await t.test('7. Phase 2 Fail-Closed Persistence (Zero Phantom Local Rows) + BDT 1 Custom Cash + Hotfix SQL Invariants', async () => {
+    resetStores();
+    const initialManualCount = ManualRegistrationService.getManualRegistrations().length;
+
+    // Force DB RPC failure -> must return { success: false } and NEVER write localStorage phantoms
+    rpcBehavior = async () => ({
+      data: null,
+      error: { message: 'column "manual_registration_id" of relation "manual_registration_audit_logs" does not exist' },
+    });
+
+    const createFail = await ManualRegistrationService.createManualRegistration(
+      {
+        fullName: 'Phantom Guard Tester',
+        mobileNumber: '01755667788',
+        category: 'former',
+        gender: 'male',
+        batchName: 'SSC 2009',
+        tShirtSize: 'L',
+        financialAmount: 1,
+        financialMethod: 'Hand Cash',
+      },
+      deskStaff
+    );
+    assert.equal(createFail.success, false);
+    assert.match(createFail.error || '', /manual_registration_audit_logs/);
+    assert.equal(
+      ManualRegistrationService.getManualRegistrations().length,
+      initialManualCount,
+      'Must leave zero localStorage phantoms on DB failure'
+    );
+    assert.equal(
+      ManualRegistrationService.getManualRegistrations().some((r) => r.fullName === 'Phantom Guard Tester'),
+      false
+    );
+
+    // Switch back to healthy DB RPC and verify BDT 1 Hand Cash lifecycle
+    rpcBehavior = async (fn: string) =>
+      fn === 'rpc_lookup_student_for_manual_guardian'
+        ? { data: null, error: { message: 'offline test fallback' } }
+        : { data: { success: true }, error: null };
+    const createOne = await ManualRegistrationService.createManualRegistration(
+      {
+        fullName: 'One Taka Verified Cash',
+        mobileNumber: '01755667789',
+        category: 'former',
+        gender: 'male',
+        batchName: 'SSC 2009',
+        tShirtSize: 'L',
+        financialAmount: 1,
+        financialMethod: 'Hand Cash',
+      },
+      deskStaff
+    );
+    assert.equal(createOne.success, true);
+    const idOne = createOne.registration!.id;
+
+    // Simulate RPC error during approval, financial approval, rejection, bank verify, refund, staff edit
+    rpcBehavior = async () => ({ data: null, error: { message: 'simulated db constraint failure' } });
+    assert.equal((await ManualRegistrationService.approveRegistration(idOne, superAdmin)).success, false);
+    assert.equal((await ManualRegistrationService.approveFinancial(idOne, superAdmin)).success, false);
+    assert.equal((await ManualRegistrationService.verifyPaymentAndApproveRegistration(idOne, superAdmin)).success, false);
+    assert.equal((await ManualRegistrationService.rejectRegistration(idOne, superAdmin, 'Test reason')).success, false);
+    assert.equal((await ManualRegistrationService.rejectFinancial(idOne, superAdmin, 'Test reason')).success, false);
+    assert.equal((await ManualRegistrationService.verifyBankReceipt(idOne, true, superAdmin)).success, false);
+    assert.equal((await ManualRegistrationService.recordManualRefund(idOne, 1, 'Test refund', superAdmin)).success, false);
+    assert.equal(
+      (await ManualRegistrationService.staffUpdateStudentDetails(idOne, { fullName: 'Edited Name' }, superAdmin)).success,
+      false
+    );
+    assert.equal(
+      ManualRegistrationService.getManualRegistrations().find((r) => r.id === idOne)?.registrationApprovalStatus,
+      'pending',
+      'Local status must remain untouched after failed RPC'
+    );
+
+    // Restore healthy RPC and approve BDT 1 Hand Cash
+    rpcBehavior = async () => ({ data: { success: true }, error: null });
+    const okOne = await ManualRegistrationService.verifyPaymentAndApproveRegistration(idOne, superAdmin);
+    assert.equal(okOne.success, true);
+    assert.equal(okOne.registration?.totalPaid, 1);
+
+    const b = ManualRegistrationService.getFinancialBreakdown();
+    const manualCash = b.totalManualCashCollection ?? 0;
+    assert.ok(manualCash >= 1);
+    assert.equal(
+      b.totalApprovedCollection,
+      b.totalOnlineCollection + manualCash,
+      'Cash stays strictly separate from totalOnlineCollection and is counted once in totalApprovedCollection'
+    );
+
+    // Verify hotfix migration SQL structure & absence of broken audit column names
+    const hotfixSql = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/migrations/20270605000000_hotfix_audit_columns_reporting_and_guardian_rls.sql'),
+      'utf8'
+    );
+    const hotfixRollback = fs.readFileSync(
+      path.resolve(process.cwd(), 'supabase/rollback/20270605000000_rollback.sql'),
+      'utf8'
+    );
+
+    assert.equal(/\bafter_data\b/.test(hotfixSql), false, 'Hotfix must not reference nonexistent after_data column');
+    assert.equal(/\baction_type\b/.test(hotfixSql), false, 'Hotfix must not reference nonexistent action_type column');
+    assert.equal(/INSERT INTO public\.manual_registration_audit_logs\s*\(\s*manual_registration_id/.test(hotfixSql), false);
+    assert.match(hotfixSql, /INSERT INTO public\.manual_registration_audit_logs \(\s*registration_id, actor_id, actor_name, actor_role, action, details, previous_data, new_data/s);
+    assert.match(hotfixSql, /INSERT INTO public\.finance_audit_logs \(\s*entity_type, entity_id, action, previous_values, new_values, reason, performed_by, performed_by_name/s);
+    assert.match(hotfixSql, /CREATE OR REPLACE FUNCTION public\.rpc_finance_get_official_report_data[\s\S]*v_finance_authoritative_reg_collections/);
+    assert.match(hotfixSql, /CREATE OR REPLACE FUNCTION public\.rpc_finance_get_revenue_source_details[\s\S]*v_finance_authoritative_reg_collections/);
+    assert.match(hotfixSql, /CREATE OR REPLACE FUNCTION public\.rpc_finance_get_account_history[\s\S]*v_finance_authoritative_reg_collections/);
+    assert.match(hotfixSql, /DROP POLICY IF EXISTS "guardian_reg_anon_all" ON public\.guardian_registrations_2027/);
+    assert.match(hotfixRollback, /BEGIN;/);
   });
 });

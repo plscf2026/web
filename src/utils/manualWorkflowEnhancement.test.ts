@@ -1,10 +1,17 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ManualRegistrationService } from '../services/manualRegistrationService';
 import { AppStore } from '../services/store';
 import { IdCardStore } from '../services/idCardStore';
+import { supabase } from '../services/supabase';
 
 test('Enhanced Manual Registration, Staff Ownership, Financial Protection, QR Lifecycle & Centralized Cards', async (t) => {
+  mock.method(supabase, 'rpc', async (fn: string) =>
+    fn.includes('manual')
+      ? { data: { success: true }, error: null }
+      : { data: null, error: { message: 'offline test fallback' } }
+  );
+  t.after(() => mock.restoreAll());
   const staffA = { id: 'STF-DESK-A', name: 'Desk Staff Alpha', role: 'registration_officer' };
   const staffB = { id: 'STF-DESK-B', name: 'Desk Staff Beta', role: 'registration_officer' };
   const superAdmin = { id: 'ADM-SUPER-MAIN', name: 'Principal Super Admin', role: 'super_admin' };

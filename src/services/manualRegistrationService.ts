@@ -31,6 +31,39 @@ import { IdCardStore } from './idCardStore';
 export const MANUAL_REG_STORAGE_KEY = 'plscf_manual_registrations_v1';
 export const EVENT_MANUAL_REG_SYNC = 'plscf_manual_registrations_synced';
 
+/**
+ * Execute an authoritative Supabase RPC and fail closed on any transport, SQL,
+ * RLS, or business-rule error so callers never create localStorage-only phantoms.
+ */
+async function executeAuthoritativeRpc<
+  T extends { success?: boolean; error?: string; message?: string } = Record<string, any>
+>(
+  fnName: string,
+  params: Record<string, any>
+): Promise<{ ok: true; data: T | null } | { ok: false; error: string }> {
+  try {
+    const { data, error } = await supabase.rpc(fnName, params);
+    if (error) {
+      return {
+        ok: false,
+        error: error.message || `Database RPC "${fnName}" failed.`,
+      };
+    }
+    if (data && typeof data === 'object' && (data as T).success === false) {
+      return {
+        ok: false,
+        error: (data as T).message || (data as T).error || `Server rejected "${fnName}".`,
+      };
+    }
+    return { ok: true, data: (data as T) ?? null };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || `Failed to execute database RPC "${fnName}".`,
+    };
+  }
+}
+
 const PROTECTED_FINANCIAL_OR_APPROVAL_FIELDS = [
   'registrationFee',
   'parentFee',
@@ -712,75 +745,80 @@ export class ManualRegistrationService {
         documentName: input.documentName ? sanitizeInput(input.documentName).trim() : undefined,
       };
 
-      // 8. Save ONLY to dedicated Manual Registrations storage (NOT AppStore/registrations_2027!)
-      const currentManualList = readManualStorage();
-      writeManualStorage([newRecord, ...currentManualList]);
+      // 8. Persist authoritatively to Supabase FIRST — never write localStorage-only phantom rows if DB fails
+      const rpcOutcome = await executeAuthoritativeRpc<{
+        success?: boolean;
+        id?: string;
+        qr_token?: string;
+        data?: Record<string, any>;
+      }>('rpc_create_manual_registration', {
+        p_payload: {
+          id: newRecord.id,
+          qr_token: newRecord.qrToken,
+          full_name: newRecord.fullName,
+          full_name_bn: newRecord.fullNameBn,
+          photo_url: newRecord.photoUrl,
+          photo_storage_path: newRecord.photoStoragePath,
+          mobile_number: newRecord.mobileNumber,
+          email: newRecord.email,
+          address: newRecord.address,
+          category: newRecord.registrationCategory || newRecord.category,
+          student_id: newRecord.studentId,
+          passing_year: newRecord.passingYear,
+          last_class_attended: newRecord.lastClassAttended,
+          current_class: newRecord.currentClass,
+          batch_name: newRecord.batchName,
+          group_or_section: newRecord.groupOrSection,
+          roll_number: newRecord.rollNumber,
+          t_shirt_size: newRecord.tShirtSize,
+          gender: newRecord.gender,
+          blood_group: newRecord.bloodGroup,
+          has_parent: newRecord.hasParent,
+          parent_name: newRecord.parentName,
+          parent_age: newRecord.parentAge ? String(newRecord.parentAge) : null,
+          parent_phone: newRecord.parentPhone,
+          parent_relation: newRecord.parentRelation,
+          parent_photo_url: newRecord.parentPhotoUrl,
+          parent_photo_storage_path: newRecord.parentPhotoStoragePath,
+          parent_fee: newRecord.parentFee || 0,
+          registration_fee: newRecord.registrationFee,
+          payment_method: newRecord.paymentMethod,
+          gateway_provider: newRecord.gatewayProvider,
+          gateway_charge: newRecord.gatewayCharge || 0,
+          gateway_invoice_number: newRecord.gatewayInvoiceNumber,
+          linked_student_reg_id: newRecord.linkedStudentRegId,
+          notes: newRecord.notes,
+          registration_type: newRecord.registrationType,
+          created_by_admin_id: newRecord.createdByAdminId,
+          created_by_admin_name: newRecord.createdByAdminName,
+          financial_amount: newRecord.financialAmount,
+          financial_description: newRecord.financialDescription,
+          financial_method: newRecord.financialMethod || 'Hand Cash',
+          financial_reference: newRecord.financialReference || '',
+          financial_notes: newRecord.financialNotes,
+          document_url: newRecord.documentUrl,
+          document_name: newRecord.documentName,
+        },
+      });
 
-      // 9. Persist ONLY to Supabase `manual_registrations` via SECURITY DEFINER RPC (exact `p_payload` param)
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_create_manual_registration', {
-          p_payload: {
-            id: newRecord.id,
-            qr_token: newRecord.qrToken,
-            full_name: newRecord.fullName,
-            full_name_bn: newRecord.fullNameBn,
-            photo_url: newRecord.photoUrl,
-            photo_storage_path: newRecord.photoStoragePath,
-            mobile_number: newRecord.mobileNumber,
-            email: newRecord.email,
-            address: newRecord.address,
-            category: newRecord.registrationCategory || newRecord.category,
-            student_id: newRecord.studentId,
-            passing_year: newRecord.passingYear,
-            last_class_attended: newRecord.lastClassAttended,
-            current_class: newRecord.currentClass,
-            batch_name: newRecord.batchName,
-            group_or_section: newRecord.groupOrSection,
-            roll_number: newRecord.rollNumber,
-            t_shirt_size: newRecord.tShirtSize,
-            gender: newRecord.gender,
-            blood_group: newRecord.bloodGroup,
-            has_parent: newRecord.hasParent,
-            parent_name: newRecord.parentName,
-            parent_age: newRecord.parentAge ? String(newRecord.parentAge) : null,
-            parent_phone: newRecord.parentPhone,
-            parent_relation: newRecord.parentRelation,
-            parent_photo_url: newRecord.parentPhotoUrl,
-            parent_photo_storage_path: newRecord.parentPhotoStoragePath,
-            parent_fee: newRecord.parentFee || 0,
-            registration_fee: newRecord.registrationFee,
-            payment_method: newRecord.paymentMethod,
-            gateway_provider: newRecord.gatewayProvider,
-            gateway_charge: newRecord.gatewayCharge || 0,
-            gateway_invoice_number: newRecord.gatewayInvoiceNumber,
-            linked_student_reg_id: newRecord.linkedStudentRegId,
-            notes: newRecord.notes,
-            registration_type: newRecord.registrationType,
-            created_by_admin_id: newRecord.createdByAdminId,
-            created_by_admin_name: newRecord.createdByAdminName,
-            financial_amount: newRecord.financialAmount,
-            financial_description: newRecord.financialDescription,
-            financial_method: newRecord.financialMethod || 'Hand Cash',
-            financial_reference: newRecord.financialReference || '',
-            financial_notes: newRecord.financialNotes,
-            document_url: newRecord.documentUrl,
-            document_name: newRecord.documentName,
-          },
-        });
-        if (!rpcErr && rpcRes?.success === false) {
-          return { success: false, error: rpcRes.message || rpcRes.error || 'Server rejected manual registration.' };
-        }
-        if (rpcErr) {
-          console.warn('[ManualRegistrationService] Cloud save notice:', rpcErr.message);
-        }
-      } catch (err) {
-        console.warn('[ManualRegistrationService] Supabase cloud sync notice:', err);
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
       }
+
+      const persistedRecord: RegistrationRecord = {
+        ...newRecord,
+        ...(rpcOutcome.data?.id ? { id: String(rpcOutcome.data.id) } : {}),
+        ...(rpcOutcome.data?.qr_token ? { qrToken: String(rpcOutcome.data.qr_token) } : {}),
+      };
+
+      // 9. Update dedicated Manual Registrations cache only after confirmed server persistence
+      const currentManualList = readManualStorage();
+      writeManualStorage([persistedRecord, ...currentManualList]);
 
       // 10. Record Audit Log
       await FinancialService.recordAuditLog({
         entity_type: 'expense',
-        entity_id: regId,
+        entity_id: persistedRecord.id,
         action: 'create',
         updated_amount: finAmt,
         reason: `Manual registration created by ${adminUser.name} (${adminUser.id}). Stored in Manual Database with PENDING_APPROVAL. Payment: ${methodLabel || 'N/A'} BDT ${finAmt} (${finStatus}).`,
@@ -788,7 +826,7 @@ export class ManualRegistrationService {
         performed_by_name: adminUser.name,
       });
 
-      return { success: true, registration: newRecord };
+      return { success: true, registration: persistedRecord };
     } catch (error: any) {
       console.error('[ManualRegistrationService] Error creating registration:', error);
       return { success: false, error: error.message || 'Failed to create manual registration.' };
@@ -870,7 +908,20 @@ export class ManualRegistrationService {
         mobileNumber: normalizedMobile,
       };
 
-      // Update dedicated manual storage
+      // Persist via authoritative backend RPC first (fail closed on RPC error)
+      const rpcOutcome = await executeAuthoritativeRpc('rpc_staff_update_manual_registration', {
+        p_registration_id: existing.id,
+        p_staff_id: actor.id,
+        p_staff_role: actor.role || 'registration_officer',
+        p_full_name: cleanName,
+        p_mobile_number: normalizedMobile,
+        p_full_name_bn: cleanNameBn || null,
+      });
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
+      }
+
+      // Update dedicated manual storage only after confirmed server write
       const list = this.getManualRegistrations().map((r) =>
         r.id.toUpperCase() === cleanId ? nextRecord : r
       );
@@ -880,23 +931,6 @@ export class ManualRegistrationService {
       if (AppStore.getRegistrations().some((r) => r.id.toUpperCase() === cleanId)) {
         AppStore.updateRegistration(existing.id, { fullName: cleanName, fullNameBn: cleanNameBn, mobileNumber: normalizedMobile }, 2027);
         IdCardStore.syncWithRegistrations();
-      }
-
-      // Enforce backend RPC
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_staff_update_manual_registration', {
-          p_registration_id: existing.id,
-          p_staff_id: actor.id,
-          p_staff_role: actor.role || 'registration_officer',
-          p_full_name: cleanName,
-          p_mobile_number: normalizedMobile,
-          p_full_name_bn: cleanNameBn || null,
-        });
-        if (!rpcErr && rpcRes?.success === false) {
-          return { success: false, error: rpcRes.error || 'Server rejected update.' };
-        }
-      } catch (err) {
-        console.warn('[ManualRegistrationService] rpc_staff_update_manual_registration notice:', err);
       }
 
       await FinancialService.recordAuditLog({
@@ -971,22 +1005,25 @@ export class ManualRegistrationService {
           `MANUAL-${existing.id}`,
       };
 
-      // 1. Authoritative Supabase RPC transaction first (strict DB truth when connected)
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_approve_manual_registration', {
-          p_id: existing.id,
-          p_admin_id: superAdminUser.id,
-          p_notes: notes,
-          p_approve_payment: true,
-        });
-        if (!rpcErr && rpcRes?.success === false) {
-          return { success: false, error: rpcRes.message || rpcRes.error || 'Approval rejected by server.' };
-        }
-        if (!rpcErr && rpcRes?.guardian_id) {
-          approvedRecord.linkedGuardianId = rpcRes.guardian_id;
-        }
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_approve_manual_registration notice:', e);
+      // 1. Authoritative Supabase RPC transaction first (fail closed on RPC error)
+      const rpcOutcome = await executeAuthoritativeRpc<{
+        success?: boolean;
+        guardian_id?: string;
+        card_serial_number?: number;
+      }>('rpc_approve_manual_registration', {
+        p_id: existing.id,
+        p_admin_id: superAdminUser.id,
+        p_notes: notes,
+        p_approve_payment: true,
+      });
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
+      }
+      if (rpcOutcome.data?.guardian_id) {
+        approvedRecord.linkedGuardianId = rpcOutcome.data.guardian_id;
+      }
+      if (typeof rpcOutcome.data?.card_serial_number === 'number') {
+        approvedRecord.cardSerialNumber = rpcOutcome.data.card_serial_number;
       }
 
       // 2. Update dedicated manual database record (retains history & ownership)
@@ -1071,22 +1108,25 @@ export class ManualRegistrationService {
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
 
-      // 1. Cloud RPC first (transfers to registrations_2027 / guardian_registrations_2027)
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_approve_manual_registration', {
-          p_id: existing.id,
-          p_admin_id: superAdminUser.id,
-          p_notes: notes,
-          p_approve_payment: false,
-        });
-        if (!rpcErr && rpcRes?.success === false) {
-          return { success: false, error: rpcRes.message || rpcRes.error || 'Registration approval failed on server.' };
-        }
-        if (!rpcErr && rpcRes?.guardian_id) {
-          updatedRecord.linkedGuardianId = rpcRes.guardian_id;
-        }
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_approve_manual_registration notice:', e);
+      // 1. Cloud RPC first (fail closed on RPC error)
+      const rpcOutcome = await executeAuthoritativeRpc<{
+        success?: boolean;
+        guardian_id?: string;
+        card_serial_number?: number;
+      }>('rpc_approve_manual_registration', {
+        p_id: existing.id,
+        p_admin_id: superAdminUser.id,
+        p_notes: notes,
+        p_approve_payment: false,
+      });
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
+      }
+      if (rpcOutcome.data?.guardian_id) {
+        updatedRecord.linkedGuardianId = rpcOutcome.data.guardian_id;
+      }
+      if (typeof rpcOutcome.data?.card_serial_number === 'number') {
+        updatedRecord.cardSerialNumber = rpcOutcome.data.card_serial_number;
       }
 
       // 2. Update dedicated manual storage
@@ -1147,17 +1187,13 @@ export class ManualRegistrationService {
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
 
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_reject_manual_registration', {
-          p_id: existing.id,
-          p_admin_id: superAdminUser.id,
-          p_reason: cleanReason,
-        });
-        if (!rpcErr && rpcRes?.success === false) {
-          return { success: false, error: rpcRes.message || rpcRes.error || 'Rejection blocked by server.' };
-        }
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_reject_manual_registration notice:', e);
+      const rpcOutcome = await executeAuthoritativeRpc('rpc_reject_manual_registration', {
+        p_id: existing.id,
+        p_admin_id: superAdminUser.id,
+        p_reason: cleanReason,
+      });
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
       }
 
       writeManualStorage(
@@ -1244,17 +1280,13 @@ export class ManualRegistrationService {
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
 
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_approve_manual_financial', {
-          p_id: existing.id,
-          p_fin_id: superAdminUser.id,
-          p_notes: notes,
-        });
-        if (!rpcErr && rpcRes?.success === false) {
-          return { success: false, error: rpcRes.message || rpcRes.error || 'Financial approval rejected by server.' };
-        }
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_approve_manual_financial notice:', e);
+      const rpcOutcome = await executeAuthoritativeRpc('rpc_approve_manual_financial', {
+        p_id: existing.id,
+        p_fin_id: superAdminUser.id,
+        p_notes: notes,
+      });
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
       }
 
       writeManualStorage(
@@ -1306,25 +1338,21 @@ export class ManualRegistrationService {
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
 
+      const rpcOutcome = await executeAuthoritativeRpc('rpc_reject_manual_financial', {
+        p_id: existing.id,
+        p_fin_id: superAdminUser.id,
+        p_reason: reason,
+      });
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
+      }
+
       writeManualStorage(
         this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updatedRecord : r))
       );
 
       if (AppStore.getRegistrations().some((r) => r.id.toUpperCase() === cleanId)) {
         AppStore.updateRegistration(existing.id, updates, 2027);
-      }
-
-      try {
-        const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_reject_manual_financial', {
-          p_id: existing.id,
-          p_fin_id: superAdminUser.id,
-          p_reason: reason,
-        });
-        if (!rpcErr && rpcRes?.success === false) {
-          return { success: false, error: rpcRes.message || rpcRes.error || 'Financial rejection rejected by server.' };
-        }
-      } catch (e) {
-        console.warn('[ManualRegistrationService] rpc_reject_manual_financial notice:', e);
       }
 
       await FinancialService.recordAuditLog({
@@ -1363,6 +1391,24 @@ export class ManualRegistrationService {
       }
 
       const updatedRecord: RegistrationRecord = { ...existing, ...updates };
+      const { error: updateErr } = await supabase
+        .from('manual_registrations')
+        .update({
+          full_name: updatedRecord.fullName,
+          mobile_number: updatedRecord.mobileNumber,
+          email: updatedRecord.email,
+          batch_name: updatedRecord.batchName,
+          student_id: updatedRecord.studentId,
+          t_shirt_size: updatedRecord.tShirtSize,
+          notes: updatedRecord.notes,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existing.id);
+
+      if (updateErr) {
+        return { success: false, error: updateErr.message || 'Failed to update registration in database.' };
+      }
+
       writeManualStorage(
         this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updatedRecord : r))
       );
@@ -1371,22 +1417,6 @@ export class ManualRegistrationService {
         AppStore.updateRegistration(existing.id, updates, 2027);
         IdCardStore.syncWithRegistrations();
       }
-
-      try {
-        await supabase
-          .from('manual_registrations')
-          .update({
-            full_name: updatedRecord.fullName,
-            mobile_number: updatedRecord.mobileNumber,
-            email: updatedRecord.email,
-            batch_name: updatedRecord.batchName,
-            student_id: updatedRecord.studentId,
-            t_shirt_size: updatedRecord.tShirtSize,
-            notes: updatedRecord.notes,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', existing.id);
-      } catch {}
 
       await FinancialService.recordAuditLog({
         entity_type: 'category',
@@ -1522,13 +1552,13 @@ export class ManualRegistrationService {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
 
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_manual_verify_bank_receipt', {
+      const rpcOutcome = await executeAuthoritativeRpc('rpc_manual_verify_bank_receipt', {
         p_id: existing.id,
         p_verified: verified,
         p_notes: notes || null,
       });
-      if (!rpcErr && rpcRes?.success === false) {
-        return { success: false, error: rpcRes.message || rpcRes.error || 'Bank receipt update failed.' };
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
       }
 
       const updates: Partial<RegistrationRecord> = {
@@ -1561,14 +1591,17 @@ export class ManualRegistrationService {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
 
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_manual_record_refund', {
+      const rpcOutcome = await executeAuthoritativeRpc<{
+        success?: boolean;
+        payment_status?: string;
+      }>('rpc_manual_record_refund', {
         p_id: existing.id,
         p_refund_amount: refundAmount,
         p_reason: reason,
         p_refund_source: refundSource || null,
       });
-      if (!rpcErr && rpcRes?.success === false) {
-        return { success: false, error: rpcRes.message || rpcRes.error || 'Refund rejected by server.' };
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
       }
 
       const nextRefund = (existing.refundAmount || 0) + refundAmount;
@@ -1577,7 +1610,7 @@ export class ManualRegistrationService {
         refundReason: reason,
         refundedBy: actor.name,
         refundedAt: new Date().toISOString(),
-        paymentStatus: (rpcRes?.payment_status || (nextRefund >= (existing.financialAmount || existing.registrationFee) ? 'refunded' : 'partially_refunded')) as any,
+        paymentStatus: (rpcOutcome.data?.payment_status || (nextRefund >= (existing.financialAmount || existing.registrationFee) ? 'refunded' : 'partially_refunded')) as any,
       };
       const updated = { ...existing, ...updates };
       writeManualStorage(this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updated : r)));
