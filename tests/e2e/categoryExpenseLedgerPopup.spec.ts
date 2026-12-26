@@ -403,37 +403,79 @@ test.describe('Category-Wise Expense Ledger Popup Navigation', () => {
     await expect(categoryModal.locator('table').getByText('Wi-Fi Routers')).toBeVisible();
   });
 
-  test('controls homepage ledger and popup ledger independently via separate Super Admin toggles', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+  const toggleMatrix = [
+    { popup: true, main: true, label: 'Popup ON + Main ON' },
+    { popup: true, main: false, label: 'Popup ON + Main OFF' },
+    { popup: false, main: true, label: 'Popup OFF + Main ON' },
+    { popup: false, main: false, label: 'Popup OFF + Main OFF' },
+  ] as const;
 
-    // Case 1: Homepage ledger OFF, Popup ledger ON
-    await installPublicTransparencyMocks(page, {
-      transactionHistory: false,
-      popupTransactionHistory: true,
+  for (const combo of toggleMatrix) {
+    test(`desktop toggle matrix (${combo.label}) operates independently`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await installPublicTransparencyMocks(page, {
+        transactionHistory: combo.main,
+        popupTransactionHistory: combo.popup,
+      });
+      await page.goto('/');
+      await switchToEnglishIfBangla(page);
+
+      const mainLedgerHeading = page.getByRole('heading', { name: 'Approved Individual Expense Ledger' });
+      if (combo.main) {
+        await expect(mainLedgerHeading).toBeVisible();
+      } else {
+        await expect(mainLedgerHeading).toHaveCount(0);
+      }
+
+      await page.getByRole('button', { name: /IT & Technology.*৳54,000/i }).click();
+      const categoryModal = page.getByTestId('category-expense-ledger-modal');
+      await expect(categoryModal).toBeVisible();
+      await expect(categoryModal.getByRole('heading', { name: 'IT & Technology' })).toBeVisible();
+      await expect(categoryModal.getByTestId('category-modal-total')).toHaveText('৳54,000');
+
+      if (combo.popup) {
+        await expect(categoryModal.locator('table').getByText('Software Making')).toBeVisible();
+        await expect(categoryModal.locator('table').getByText('Wi-Fi Routers')).toBeVisible();
+      } else {
+        await expect(categoryModal.locator('table')).toHaveCount(0);
+        await expect(categoryModal.getByText('Individual Transaction Ledger Is Restricted')).toBeVisible();
+      }
+
+      await categoryModal.getByRole('button', { name: 'Close popup' }).click();
+      await expect(categoryModal).toBeHidden();
     });
-    await page.goto('/');
-    await switchToEnglishIfBangla(page);
 
-    await expect(page.getByRole('heading', { name: 'Approved Individual Expense Ledger' })).toHaveCount(0);
-    await page.getByRole('button', { name: /IT & Technology.*৳54,000/i }).click();
-    const categoryModal = page.getByTestId('category-expense-ledger-modal');
-    await expect(categoryModal).toBeVisible();
-    await expect(categoryModal.locator('table').getByText('Software Making')).toBeVisible();
-    await categoryModal.getByRole('button', { name: 'Close popup' }).click();
-    await expect(categoryModal).toBeHidden();
+    test(`mobile toggle matrix (${combo.label}) operates independently`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await installPublicTransparencyMocks(page, {
+        transactionHistory: combo.main,
+        popupTransactionHistory: combo.popup,
+      });
+      await page.goto('/');
 
-    // Case 2: Homepage ledger ON, Popup ledger OFF
-    await installPublicTransparencyMocks(page, {
-      transactionHistory: true,
-      popupTransactionHistory: false,
+      const mainLedgerHeading = page.getByRole('heading', { name: 'অনুমোদিত একক ব্যয় বিবরণী' });
+      if (combo.main) {
+        await expect(mainLedgerHeading).toBeVisible();
+      } else {
+        await expect(mainLedgerHeading).toHaveCount(0);
+      }
+
+      await page.getByRole('button', { name: /আইটি ও প্রযুক্তি.*৳54,000/i }).click();
+      const categoryModal = page.getByTestId('category-expense-ledger-modal');
+      await expect(categoryModal).toBeVisible();
+      await expect(categoryModal.getByRole('heading', { name: 'আইটি ও প্রযুক্তি' })).toBeVisible();
+      await expect(categoryModal.getByTestId('category-modal-total')).toHaveText('৳54,000');
+
+      if (combo.popup) {
+        await expect(categoryModal.getByRole('button', { name: /সফটওয়্যার তৈরি/i })).toBeVisible();
+        await expect(categoryModal.getByRole('button', { name: /ওয়াই-ফাই রাউটার/i })).toBeVisible();
+      } else {
+        await expect(categoryModal.getByRole('button', { name: /সফটওয়্যার তৈরি/i })).toHaveCount(0);
+        await expect(categoryModal.getByText('একক ব্যয়ের তালিকা প্রশাসক কর্তৃক গোপন রাখা হয়েছে')).toBeVisible();
+      }
+
+      await categoryModal.getByRole('button', { name: 'ড্যাশবোর্ডে ফিরুন' }).first().click();
+      await expect(categoryModal).toBeHidden();
     });
-    await page.reload();
-    await switchToEnglishIfBangla(page);
-
-    await expect(page.getByRole('heading', { name: 'Approved Individual Expense Ledger' })).toBeVisible();
-    await page.getByRole('button', { name: /IT & Technology.*৳54,000/i }).click();
-    await expect(categoryModal).toBeVisible();
-    await expect(categoryModal.getByTestId('category-modal-total')).toHaveText('৳54,000');
-    await expect(categoryModal.getByText('Individual Transaction Ledger Is Restricted')).toBeVisible();
-  });
+  }
 });

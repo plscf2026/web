@@ -68,6 +68,13 @@ export const CategoryExpenseLedgerModal: React.FC<CategoryExpenseLedgerModalProp
     }
   }, [isOpen, category?.id, initialSubcategoryId]);
 
+  useEffect(() => {
+    if (!transactionHistoryVisible) {
+      setTransactions([]);
+      setTransactionsTotal(0);
+    }
+  }, [transactionHistoryVisible]);
+
   const loadCategoryExpenses = useCallback(async () => {
     if (!isOpen || !category || !transactionHistoryVisible) return;
     const seq = ++fetchSeqRef.current;
