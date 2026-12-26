@@ -29,6 +29,7 @@ import {
 import { syncDocumentSeo } from './utils/seo';
 import { SupabaseService } from './services/supabase';
 import { PendingBookingService } from './services/pendingBookingService';
+import { formatPayStationGatewayFailureMessage } from './utils/paystationErrorMessages';
 import { subscribeToAuthSync } from './services/authSync';
 import { AboutContactService } from './services/aboutContactService';
 import {
@@ -365,18 +366,9 @@ export default function App() {
                   ? 'পেমেন্ট ব্যর্থ: বিকাশ স্যান্ডবক্স টেস্ট নম্বরে ব্যালেন্স অপ্রতুল ("Insufficient balance")। অনুগ্রহ করে পর্যাপ্ত ব্যালেন্সযুক্ত সক্রিয় টেস্ট ওয়ালেট 01929918378 বা 01770618576 ব্যবহার করুন (OTP: 123456, PIN: 12121)। আপনার পূরণকৃত সব তথ্য সংরক্ষিত রয়েছে।'
                   : 'Payment Failed: The test bKash wallet has insufficient sandbox mock balance. Please use active test wallet 01929918378 or 01770618576 (OTP: 123456, PIN: 12121). All your entered data is preserved.'
               );
-            } else if (rawReasonOriginal) {
-              setPaymentModalError(
-                language === 'bn'
-                  ? `PayStation গেটওয়েতে পেমেন্ট সম্পন্ন হয়নি (${rawReasonOriginal})। আপনার পূরণকৃত সব তথ্য সংরক্ষিত রয়েছে — অনুগ্রহ করে আবার চেষ্টা করুন।`
-                  : `Payment was not completed on PayStation gateway (${rawReasonOriginal}). All your entered details are preserved — please try again.`
-              );
             } else {
-              setPaymentModalError(
-                language === 'bn'
-                  ? 'PayStation গেটওয়েতে পেমেন্ট সম্পন্ন হয়নি বা বাতিল হয়েছে। আপনার পূরণকৃত সব তথ্য সংরক্ষিত রয়েছে — অনুগ্রহ করে আবার চেষ্টা করুন।'
-                  : 'Payment was not completed or was cancelled on PayStation gateway. All your entered details are preserved — please try again.'
-              );
+              const outcome: 'failed' | 'cancelled' = statusParam.includes('cancel') ? 'cancelled' : 'failed';
+              setPaymentModalError(formatPayStationGatewayFailureMessage(rawReasonOriginal, language, outcome));
             }
           } else {
             // Success or pending callback: immediately verify the transaction
@@ -599,6 +591,9 @@ export default function App() {
     // Keep preserved registration data intact so the registration form does NOT lose any user input
     if (pendingRegistrationData) {
       setPreservedRegistrationData(pendingRegistrationData);
+    }
+    if (paymentModalStep === 'failed') {
+      PayStationService.clearPendingSession();
     }
     setIsPaymentModalOpen(false);
     setPaymentModalError('');

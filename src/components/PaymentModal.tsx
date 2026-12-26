@@ -20,6 +20,7 @@ import { IdCardStore } from '../services/idCardStore';
 import { AppStore } from '../services/store';
 import { StudentPhotoStorageService, isBase64DataUrl, extractStoragePathFromPublicUrl } from '../services/studentPhotoStorageService';
 import { PendingBookingService } from '../services/pendingBookingService';
+import { formatPayStationGatewayFailureMessage } from '../utils/paystationErrorMessages';
 import { AppleCheckoutNotice } from './AppleCheckoutNotice';
 
 export interface PaymentModalProps {
@@ -98,7 +99,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const invoiceRef = useRef(initialInv);
   const amountRef = useRef(initialAmt);
   const previousInvoiceRef = useRef<string | null>(pendingSession?.invoiceNumber || null);
-  const retryCountRef = useRef<number>(0);
+  const retryCountRef = useRef<number>(pendingSession?.retryCount ?? 0);
   const isFinalizingRef = useRef(false);
   const hasAutoStartedRef = useRef(false);
 
@@ -200,12 +201,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     });
     PayStationService.clearPendingSession();
     setPollingTimedOut(false);
-    setErrorMessage(
-      detailMsg ||
-        (isBangla
-          ? 'PayStation গেটওয়েতে পেমেন্ট সম্পন্ন হয়নি বা বাতিল হয়েছে। আপনার নিবন্ধন তথ্য সংরক্ষিত রয়েছে।'
-          : `PayStation reported ${outcomeStatus}. Your registration details remain safely saved.`)
-    );
+    setErrorMessage(formatPayStationGatewayFailureMessage(detailMsg, language, outcomeStatus));
     setStep('failed');
   };
 
@@ -484,7 +480,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         ...(previousInvoiceRef.current && previousInvoiceRef.current !== invoiceRef.current
           ? {
               parent_booking_invoice: previousInvoiceRef.current,
-              gateway_retry_count: retryCountRef.current || 1,
+              gateway_retry_count: Math.max(1, retryCountRef.current),
             }
           : {}),
         form_data: {
@@ -581,6 +577,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         createdAt: new Date().toISOString(),
         registrationId: pendingRecord.id,
         qrToken: pendingRecord.qrToken,
+        retryCount: retryCountRef.current,
       });
 
       // Redirect in the current window to the genuine PayStation Hosted Checkout page

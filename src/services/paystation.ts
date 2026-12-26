@@ -182,6 +182,7 @@ export interface PendingPaymentSession {
   createdAt: string;
   registrationId?: string;
   qrToken?: string;
+  retryCount?: number;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

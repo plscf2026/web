@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PayStationService, PayStationPaymentResult } from '../services/paystation';
+import { formatPayStationGatewayFailureMessage } from './paystationErrorMessages';
 import { RegistrationFormData } from './rules';
 import { AppStore } from '../services/store';
 import { supabase } from '../services/supabase';
@@ -703,6 +704,68 @@ test('PayStation recoverOrderByInvoice promotes cross-browser return without loc
       Object.defineProperty(supabase, 'functions', origFunctionsDesc);
     } else {
       delete (supabase as any).functions;
+    }
+  }
+});
+
+test('formatPayStationGatewayFailureMessage returns clear bilingual guidance for duplicate, expired, and fallback failures', () => {
+  const dupEn = formatPayStationGatewayFailureMessage('Duplicate for All Transactions', 'en', 'failed');
+  assert.match(dupEn, /no money was charged/i);
+  assert.match(dupEn, /30–60 seconds/i);
+  assert.match(dupEn, /Try Again/i);
+
+  const dupBn = formatPayStationGatewayFailureMessage('Duplicate for All Transactions', 'bn', 'failed');
+  assert.match(dupBn, /৩০–৬০ সেকেন্ড/);
+  assert.match(dupBn, /আবার চেষ্টা করুন/);
+
+  const expEn = formatPayStationGatewayFailureMessage('Payment session expired on gateway', 'en', 'expired');
+  assert.match(expEn, /session expired/i);
+  assert.match(expEn, /no money was charged/i);
+
+  const cancelEn = formatPayStationGatewayFailureMessage(null, 'en', 'cancelled');
+  assert.match(cancelEn, /Payment was cancelled on PayStation gateway/i);
+
+  const rawPassthroughEn = formatPayStationGatewayFailureMessage('Bank server maintenance window', 'en', 'failed');
+  assert.match(rawPassthroughEn, /Bank server maintenance window/);
+});
+
+test('PayStationService persists retryCount in PendingPaymentSession and clears cleanly on clearPendingSession', () => {
+  const memoryStorage = new Map<string, string>();
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = {
+    localStorage: {
+      getItem: (k: string) => memoryStorage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memoryStorage.set(k, v);
+      },
+      removeItem: (k: string) => {
+        memoryStorage.delete(k);
+      },
+    },
+  };
+
+  try {
+    PayStationService.savePendingSession({
+      type: 'registration',
+      invoiceNumber: 'PLSCF27-RETRY-01',
+      amount: 1500,
+      formData: { fullName: 'Test User' } as any,
+      createdAt: new Date().toISOString(),
+      retryCount: 2,
+    });
+
+    const loaded = PayStationService.getPendingSession();
+    assert.ok(loaded);
+    assert.equal(loaded?.invoiceNumber, 'PLSCF27-RETRY-01');
+    assert.equal(loaded?.retryCount, 2);
+
+    PayStationService.clearPendingSession();
+    assert.equal(PayStationService.getPendingSession(), null);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as any).window;
+    } else {
+      (globalThis as any).window = prevWindow;
     }
   }
 });
