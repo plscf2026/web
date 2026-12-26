@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  ArrowUpRight,
+  CalendarRange,
 } from 'lucide-react';
 import { RegistrationRecord, Language } from '../../types';
 import { AppStore } from '../../services/store';
@@ -27,27 +29,69 @@ import {
   exportCompleteRegistrationPdf,
   PdfExportProgress,
 } from '../../services/registrationPdfExportService';
+import { DailyAnalyticsModalTrigger } from '../../utils/dailyAnalyticsModal';
+import { DailyAnalyticsRegistrationsModal } from './DailyAnalyticsRegistrationsModal';
 
 interface DailyAnalyticsTabProps {
   language?: Language;
   registrations?: RegistrationRecord[];
   currentAdminRole?: string | null;
   selectedYear?: number;
+  adminUser?: { id?: string; fullName?: string; username?: string; role?: string };
+  tshirtSizes?: readonly string[];
+  isRefreshingDashboard?: boolean;
+  onRefreshDashboard?: () => Promise<void> | void;
+  onRegistrationUpdated?: (updated: RegistrationRecord) => void;
+  onSelectTicket?: (reg: RegistrationRecord) => void;
+  onManagePhoto?: (reg: RegistrationRecord) => void;
+  onRequestDelete?: (reg: RegistrationRecord) => void;
+  onToggleTShirt?: (regId: string, current: boolean) => Promise<void> | void;
+  onToggleGate?: (reg: RegistrationRecord, currentGateStatus: 'NOT_ENTERED' | 'ENTRY' | 'BACK') => Promise<void> | void;
+  onToggleFood?: (reg: RegistrationRecord, mealType: 'breakfast' | 'lunch' | 'dinner') => Promise<void> | void;
+  isTShirtGiven?: (reg: RegistrationRecord) => boolean;
+  getStudentGateStatus?: (reg: RegistrationRecord) => 'NOT_ENTERED' | 'ENTRY' | 'BACK';
+  isMealCollected?: (reg: RegistrationRecord, mealType: 'breakfast' | 'lunch' | 'dinner') => boolean;
 }
 
 export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
-  language: _language = 'en',
+  language = 'en',
   registrations: passedRegistrations,
   currentAdminRole = null,
   selectedYear = 2027,
+  adminUser,
+  tshirtSizes,
+  isRefreshingDashboard = false,
+  onRefreshDashboard,
+  onRegistrationUpdated,
+  onSelectTicket,
+  onManagePhoto,
+  onRequestDelete,
+  onToggleTShirt,
+  onToggleGate,
+  onToggleFood,
+  isTShirtGiven,
+  getStudentGateStatus,
+  isMealCollected,
 }) => {
-  const registrations = passedRegistrations || AppStore.getRegistrations();
+  const [standaloneRegistrations, setStandaloneRegistrations] = useState<RegistrationRecord[]>(() =>
+    AppStore.getRegistrations()
+  );
+
+  useEffect(() => {
+    if (passedRegistrations) return;
+    const syncFromStore = () => setStandaloneRegistrations(AppStore.getRegistrations());
+    window.addEventListener('plscf_registration_updated', syncFromStore);
+    return () => window.removeEventListener('plscf_registration_updated', syncFromStore);
+  }, [passedRegistrations]);
+
+  const registrations = passedRegistrations || standaloneRegistrations;
   const [activeSubTab, setActiveSubTab] = useState<'registrations' | 'payments'>('registrations');
   const [targetDate, setTargetDate] = useState<string>(() => getDhakaDateString());
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [graduationYearFilter, setGraduationYearFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [modalTrigger, setModalTrigger] = useState<DailyAnalyticsModalTrigger | null>(null);
 
   // PDF Export State (Batch-wise & Complete Directory)
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
@@ -361,7 +405,7 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
         </div>
 
         {/* Date Selector for Asia/Dhaka reference (Requirements 6 & 7) */}
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-bold text-slate-600 flex items-center gap-1">
             <Clock className="w-3.5 h-3.5 text-emerald-600" />
             <span>Asia/Dhaka Reference Date:</span>
@@ -372,63 +416,157 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
             onChange={(e) => setTargetDate(e.target.value)}
             className="px-3 py-1.5 rounded-xl border border-slate-300 font-mono text-xs font-bold"
           />
+          <button
+            type="button"
+            onClick={() =>
+              setModalTrigger({
+                preset: 'custom',
+                title: 'Custom Date Range Analytics',
+                subtitle: 'Filter and manage registrations across any Asia/Dhaka date range',
+                customStartDate: startDate || targetDate,
+                customEndDate: endDate || targetDate,
+              })
+            }
+            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <CalendarRange className="w-3.5 h-3.5 text-amber-400" />
+            <span>Date Range Explorer</span>
+          </button>
         </div>
       </div>
 
       {/* 1. DAILY REGISTRATION ANALYTICS SUBTAB (Part 6) */}
       {activeSubTab === 'registrations' && (
         <div className="space-y-6">
-          {/* 5 Top KPI Cards */}
+          {/* 5 Top KPI Cards — Clickable to open interactive registration manager */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-emerald-800 tracking-wider">
-                TODAY'S REGISTRATIONS
-              </span>
+            <button
+              type="button"
+              data-testid="daily-card-today"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'today',
+                  title: "Today's Registrations",
+                  subtitle: `Registrations recorded on ${targetDate} (Asia/Dhaka)`,
+                })
+              }
+              className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 hover:border-emerald-400 hover:shadow-md hover:-translate-y-0.5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-emerald-800 tracking-wider">
+                  TODAY'S REGISTRATIONS
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600 opacity-60 group-hover:opacity-100 transition-opacity shrink-0" />
+              </div>
               <div className="text-2xl font-black text-emerald-950 font-mono">
                 {regAnalytics.todayCount}
               </div>
-              <span className="text-[10px] text-emerald-700 block">{targetDate}</span>
-            </div>
+              <span className="text-[10px] text-emerald-700 block">{targetDate} • Click to manage</span>
+            </button>
 
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-                YESTERDAY'S
-              </span>
+            <button
+              type="button"
+              data-testid="daily-card-yesterday"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'yesterday',
+                  title: "Yesterday's Registrations",
+                  subtitle: 'Previous day registrations (Asia/Dhaka)',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-emerald-400 hover:bg-white hover:shadow-md hover:-translate-y-0.5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                  YESTERDAY'S
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600 transition-colors shrink-0" />
+              </div>
               <div className="text-2xl font-black text-slate-900 font-mono">
                 {regAnalytics.yesterdayCount}
               </div>
-              <span className="text-[10px] text-slate-400 block">Previous day</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-                THIS WEEK'S
+              <span className="text-[10px] text-slate-400 group-hover:text-emerald-700 block transition-colors">
+                Previous day • Click to manage
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="daily-card-week"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'this_week',
+                  title: "This Week's Registrations",
+                  subtitle: 'Trailing 7 days registrations (Asia/Dhaka)',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-emerald-400 hover:bg-white hover:shadow-md hover:-translate-y-0.5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                  THIS WEEK'S
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600 transition-colors shrink-0" />
+              </div>
               <div className="text-2xl font-black text-slate-900 font-mono">
                 {regAnalytics.weekCount}
               </div>
-              <span className="text-[10px] text-slate-400 block">Trailing 7 days</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-                THIS MONTH'S
+              <span className="text-[10px] text-slate-400 group-hover:text-emerald-700 block transition-colors">
+                Trailing 7 days • Click to manage
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="daily-card-month"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'this_month',
+                  title: "This Month's Registrations",
+                  subtitle: 'Trailing 30 days registrations (Asia/Dhaka)',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-emerald-400 hover:bg-white hover:shadow-md hover:-translate-y-0.5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                  THIS MONTH'S
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600 transition-colors shrink-0" />
+              </div>
               <div className="text-2xl font-black text-slate-900 font-mono">
                 {regAnalytics.monthCount}
               </div>
-              <span className="text-[10px] text-slate-400 block">Trailing 30 days</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                TOTAL REGISTRATIONS
+              <span className="text-[10px] text-slate-400 group-hover:text-emerald-700 block transition-colors">
+                Trailing 30 days • Click to manage
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="daily-card-total"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'all',
+                  title: 'Total Registrations',
+                  subtitle: 'Complete registration directory across all dates',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-900 hover:border-amber-400 hover:shadow-md hover:-translate-y-0.5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-400 transition-all text-left text-white space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                  TOTAL REGISTRATIONS
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 opacity-75 group-hover:opacity-100 transition-opacity shrink-0" />
+              </div>
               <div className="text-2xl font-black text-amber-400 font-mono">
                 {regAnalytics.totalCount.toLocaleString()}
               </div>
-              <span className="text-[10px] text-slate-400 block">Grand Total</span>
-            </div>
+              <span className="text-[10px] text-slate-400 group-hover:text-amber-300 block transition-colors">
+                Grand Total • Click to manage
+              </span>
+            </button>
           </div>
 
           {/* Breakdown Table Grouped by Graduation Year (Requirement 6) */}
@@ -546,7 +684,28 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
                 return (
                   <div
                     key={item.year}
-                    className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2.5 hover:border-slate-300 transition-colors"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setModalTrigger({
+                        preset: 'all',
+                        title: `Batch ${item.year} Registrations`,
+                        subtitle: `All registrations grouped under ${item.year}`,
+                        yearGroupFilter: item.year,
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setModalTrigger({
+                          preset: 'all',
+                          title: `Batch ${item.year} Registrations`,
+                          subtitle: `All registrations grouped under ${item.year}`,
+                          yearGroupFilter: item.year,
+                        });
+                      }
+                    }}
+                    className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2.5 hover:border-emerald-400 hover:bg-white hover:shadow-md transition-all cursor-pointer"
                   >
                     <div className="flex justify-between items-start gap-2">
                       <div className="min-w-0">
@@ -566,7 +725,10 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
                     {isAuthorizedForPdfExport && (
                       <div className="pt-2 border-t border-slate-200/70 flex justify-end">
                         <button
-                          onClick={() => handleExportBatchPDF(item.year)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleExportBatchPDF(item.year);
+                          }}
                           disabled={isExportingPdf}
                           aria-label={`Download PDF for ${item.year}`}
                           title={`Download photo-based PDF directory for ${item.year} (${item.count} students)`}
@@ -592,57 +754,132 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
       {/* 2. DAILY PAYMENT ANALYTICS SUBTAB (Part 7) */}
       {activeSubTab === 'payments' && (
         <div className="space-y-6">
-          {/* Top Payment KPI Cards */}
+          {/* Top Payment KPI Cards — Clickable to open paid registrations for that period */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
-            <div className="p-4 rounded-2xl bg-teal-50 border border-teal-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-teal-800 tracking-wider">
-                TODAY'S SUCCESSFUL
-              </span>
+            <button
+              type="button"
+              data-testid="payment-card-today"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'today',
+                  title: "Today's Verified Payments",
+                  subtitle: `Paid registrations on ${targetDate} (Asia/Dhaka)`,
+                  paymentStatusFilter: 'paid',
+                })
+              }
+              className="p-4 rounded-2xl bg-teal-50 border border-teal-200 hover:border-teal-400 hover:shadow-md hover:-translate-y-0.5 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-teal-800 tracking-wider">
+                  TODAY'S SUCCESSFUL
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-teal-600 opacity-60 group-hover:opacity-100 shrink-0" />
+              </div>
               <div className="text-2xl font-black text-teal-950 font-mono">
                 {payAnalytics.todayPaymentsCount}
               </div>
               <span className="text-[10px] text-teal-700 block">Verified Payments</span>
-            </div>
+            </button>
 
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-                YESTERDAY'S
-              </span>
+            <button
+              type="button"
+              data-testid="payment-card-yesterday"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'yesterday',
+                  title: "Yesterday's Verified Payments",
+                  subtitle: 'Previous day paid registrations (Asia/Dhaka)',
+                  paymentStatusFilter: 'paid',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-teal-400 hover:bg-white hover:shadow-md hover:-translate-y-0.5 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                  YESTERDAY'S
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-600 shrink-0" />
+              </div>
               <div className="text-2xl font-black text-slate-900 font-mono">
                 {payAnalytics.yesterdayPaymentsCount}
               </div>
               <span className="text-[10px] text-slate-400 block">Previous Day</span>
-            </div>
+            </button>
 
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-                THIS WEEK'S
-              </span>
+            <button
+              type="button"
+              data-testid="payment-card-week"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'this_week',
+                  title: "This Week's Verified Payments",
+                  subtitle: 'Trailing 7 days paid registrations (Asia/Dhaka)',
+                  paymentStatusFilter: 'paid',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-teal-400 hover:bg-white hover:shadow-md hover:-translate-y-0.5 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                  THIS WEEK'S
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-600 shrink-0" />
+              </div>
               <div className="text-2xl font-black text-slate-900 font-mono">
                 {payAnalytics.weekPaymentsCount}
               </div>
               <span className="text-[10px] text-slate-400 block">Trailing 7 days</span>
-            </div>
+            </button>
 
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-                TOTAL SUCCESSFUL
-              </span>
+            <button
+              type="button"
+              data-testid="payment-card-total-count"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'all',
+                  title: 'All Successful Payments',
+                  subtitle: 'Gateway verified paid registrations across all dates',
+                  paymentStatusFilter: 'paid',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-teal-400 hover:bg-white hover:shadow-md hover:-translate-y-0.5 transition-all text-left space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                  TOTAL SUCCESSFUL
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-600 shrink-0" />
+              </div>
               <div className="text-2xl font-black text-teal-800 font-mono">
                 {payAnalytics.totalSuccessfulPayments}
               </div>
               <span className="text-[10px] text-teal-700 block">Gateway Verified</span>
-            </div>
+            </button>
 
-            <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                TOTAL AMOUNT COLLECTED
-              </span>
+            <button
+              type="button"
+              data-testid="payment-card-total-amount"
+              onClick={() =>
+                setModalTrigger({
+                  preset: 'all',
+                  title: 'Total Revenue — Paid Registrations',
+                  subtitle: 'All gateway-verified paid registrations contributing to revenue',
+                  paymentStatusFilter: 'paid',
+                })
+              }
+              className="p-4 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-900 hover:border-amber-400 hover:shadow-md hover:-translate-y-0.5 transition-all text-left text-white space-y-1 cursor-pointer group"
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                  TOTAL AMOUNT COLLECTED
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-amber-400 opacity-75 group-hover:opacity-100 shrink-0" />
+              </div>
               <div className="text-2xl font-black text-amber-400 font-mono">
                 BDT {payAnalytics.totalAmountCollected.toLocaleString()}
               </div>
               <span className="text-[10px] text-slate-400 block">Authoritative Total</span>
-            </div>
+            </button>
           </div>
 
           {/* Payment Breakdown by Graduation Year (Requirement 7) */}
@@ -668,9 +905,19 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
               {payAnalytics.paymentByYear.map((item) => (
-                <div
+                <button
                   key={item.year}
-                  className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex justify-between items-center"
+                  type="button"
+                  onClick={() =>
+                    setModalTrigger({
+                      preset: 'all',
+                      title: `Paid Registrations — ${item.year}`,
+                      subtitle: `Verified payments for graduation batch ${item.year}`,
+                      paymentStatusFilter: 'paid',
+                      yearGroupFilter: item.year,
+                    })
+                  }
+                  className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 hover:border-teal-400 hover:bg-white hover:shadow-md transition-all flex justify-between items-center text-left cursor-pointer"
                 >
                   <div>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Graduation Batch</span>
@@ -682,7 +929,7 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
                       BDT {item.amount.toLocaleString()}
                     </span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -853,6 +1100,39 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
           onPageSizeChange={setPageSize}
         />
       </div>
+
+      {/* Interactive Registration Management Modal */}
+      <DailyAnalyticsRegistrationsModal
+        isOpen={Boolean(modalTrigger)}
+        onClose={() => setModalTrigger(null)}
+        trigger={modalTrigger}
+        referenceDate={targetDate}
+        registrations={registrations}
+        language={language}
+        selectedYear={selectedYear}
+        currentAdminRole={currentAdminRole}
+        adminUser={adminUser}
+        tshirtSizes={tshirtSizes}
+        isRefreshing={isRefreshingDashboard}
+        onRefreshData={onRefreshDashboard}
+        onRegistrationUpdated={(updatedReg) => {
+          if (!passedRegistrations) {
+            setStandaloneRegistrations((prev) =>
+              prev.map((r) => (r.id === updatedReg.id ? updatedReg : r))
+            );
+          }
+          onRegistrationUpdated?.(updatedReg);
+        }}
+        onSelectTicket={onSelectTicket}
+        onManagePhoto={onManagePhoto}
+        onRequestDelete={onRequestDelete}
+        onToggleTShirt={onToggleTShirt}
+        onToggleGate={onToggleGate}
+        onToggleFood={onToggleFood}
+        isTShirtGiven={isTShirtGiven}
+        getStudentGateStatus={getStudentGateStatus}
+        isMealCollected={isMealCollected}
+      />
     </div>
   );
 };

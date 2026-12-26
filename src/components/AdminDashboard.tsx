@@ -2890,6 +2890,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               registrations={registrations}
               currentAdminRole={adminSession?.role || effectiveAdmin.role}
               selectedYear={selectedYear}
+              adminUser={effectiveAdmin}
+              tshirtSizes={tshirtSizes}
+              isRefreshingDashboard={isRefreshingDashboard}
+              onRefreshDashboard={refreshAll}
+              onRegistrationUpdated={(updatedReg) => {
+                setRegistrations((prev) =>
+                  prev.map((r) => (r.id === updatedReg.id ? updatedReg : r))
+                );
+                void refreshAll();
+              }}
+              onSelectTicket={onSelectTicket}
+              onManagePhoto={(reg) => setSelectedStudentForPhoto(reg)}
+              onRequestDelete={(reg) => {
+                setBookingToDelete(reg);
+                setDeleteReason('');
+              }}
+              onToggleTShirt={handleToggleTShirtCollected}
+              onToggleGate={handleToggleGateAttendance}
+              onToggleFood={handleToggleFoodDistribution}
+              isTShirtGiven={isTShirtGiven}
+              getStudentGateStatus={getStudentGateStatus}
+              isMealCollected={isMealCollected}
             />
           )}
 

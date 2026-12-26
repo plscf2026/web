@@ -506,9 +506,11 @@ export function calculateCentralBudgetOverview(
  */
 export function getDhakaDateString(isoDateString?: string): string {
   const date = isoDateString ? new Date(isoDateString) : new Date();
-  // Adjust to UTC+6
-  const utc = date.getTime() + date.getTimezoneOffset() * 60000;
-  const dhakaTime = new Date(utc + 3600000 * 6);
+  if (Number.isNaN(date.getTime())) {
+    const now = new Date();
+    return new Date(now.getTime() + 3600000 * 6).toISOString().split('T')[0];
+  }
+  const dhakaTime = new Date(date.getTime() + 3600000 * 6);
   return dhakaTime.toISOString().split('T')[0];
 }
 
@@ -537,18 +539,11 @@ export function aggregateRegistrationAnalytics(
 ) {
   const safeList = Array.isArray(registrations) ? registrations : [];
   const todayDhaka = targetDateStr || getDhakaDateString();
-  const d = new Date(todayDhaka);
-  const yesterdayDate = new Date(d);
-  yesterdayDate.setDate(d.getDate() - 1);
-  const yesterdayDhaka = yesterdayDate.toISOString().split('T')[0];
-
-  const sevenDaysAgo = new Date(d);
-  sevenDaysAgo.setDate(d.getDate() - 7);
-  const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
-
-  const thirtyDaysAgo = new Date(d);
-  thirtyDaysAgo.setDate(d.getDate() - 30);
-  const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().split('T')[0];
+  const safeRefDate = /^\d{4}-\d{2}-\d{2}$/.test(todayDhaka) ? todayDhaka : getDhakaDateString();
+  const [refY, refM, refDay] = safeRefDate.split('-').map(Number);
+  const yesterdayDhaka = new Date(Date.UTC(refY, refM - 1, refDay - 1)).toISOString().split('T')[0];
+  const sevenDaysAgoStr = new Date(Date.UTC(refY, refM - 1, refDay - 7)).toISOString().split('T')[0];
+  const thirtyDaysAgoStr = new Date(Date.UTC(refY, refM - 1, refDay - 30)).toISOString().split('T')[0];
 
   let todayCount = 0;
   let yesterdayCount = 0;
@@ -589,18 +584,11 @@ export function aggregatePaymentAnalytics(
 ) {
   const safeList = Array.isArray(registrations) ? registrations : [];
   const todayDhaka = targetDateStr || getDhakaDateString();
-  const d = new Date(todayDhaka);
-  const yesterdayDate = new Date(d);
-  yesterdayDate.setDate(d.getDate() - 1);
-  const yesterdayDhaka = yesterdayDate.toISOString().split('T')[0];
-
-  const sevenDaysAgo = new Date(d);
-  sevenDaysAgo.setDate(d.getDate() - 7);
-  const sevenDaysAgoStr = sevenDaysAgo.toISOString().split('T')[0];
-
-  const thirtyDaysAgo = new Date(d);
-  thirtyDaysAgo.setDate(d.getDate() - 30);
-  const thirtyDaysAgoStr = thirtyDaysAgo.toISOString().split('T')[0];
+  const safeRefDate = /^\d{4}-\d{2}-\d{2}$/.test(todayDhaka) ? todayDhaka : getDhakaDateString();
+  const [refY, refM, refDay] = safeRefDate.split('-').map(Number);
+  const yesterdayDhaka = new Date(Date.UTC(refY, refM - 1, refDay - 1)).toISOString().split('T')[0];
+  const sevenDaysAgoStr = new Date(Date.UTC(refY, refM - 1, refDay - 7)).toISOString().split('T')[0];
+  const thirtyDaysAgoStr = new Date(Date.UTC(refY, refM - 1, refDay - 30)).toISOString().split('T')[0];
 
   let todayPaymentsCount = 0;
   let yesterdayPaymentsCount = 0;
