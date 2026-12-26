@@ -193,3 +193,35 @@ test('7. Additive SQL migration is strictly read-only with Super Admin guard', (
     'Migration must not contain any destructive or mutating statements'
   );
 });
+
+test('8. Migration 20270606000000 fixes totalDeductions and offline/outside-portal reconciliation variance', () => {
+  const sql = fs.readFileSync(
+    path.resolve('supabase/migrations/20270606000000_fix_revenue_breakdown_deductions_and_reconciliation.sql'),
+    'utf8'
+  );
+  assert.ok(/STABLE/i.test(sql));
+  assert.ok(/finance_require_super_admin\(\)/i.test(sql));
+  assert.ok(/v_total_deductions := v_gw_on_reg \+ v_gw_on_stl \+ v_applied_adj_ded;/i.test(sql));
+  assert.ok(/v_explained_diff :=\s*v_exp_standalone_don\s*\+\s*v_exp_offline_don\s*\+\s*v_exp_offline_reg\s*\+\s*v_exp_online_outside_reg/i.test(sql));
+  assert.ok(/REVOKE ALL ON FUNCTION public\.rpc_finance_get_revenue_breakdown\(\) FROM PUBLIC, anon;/i.test(sql));
+
+  // Verify live production figures (405,501 online reg + 1 cash reg + 80,001 donations + 8,177.04 gw fee)
+  const prod = computeRevenueReconciliationSummary({
+    onlineRegBase: 405501,
+    onlineRegParent: 0,
+    offlineReg: 1,
+    onlineDonRegLinked: 6501,
+    onlineDonStandalone: 2000,
+    offlineDon: 71500,
+    otherVerifiedIncome: 0,
+    gatewayChargesOnRegistrations: 8177.04,
+    gatewayChargesOnSettlements: 0,
+    operatingMode: 'AUTO_SYNC',
+    legacyRegPortalTotalPaid: 420179.04,
+  });
+  assert.equal(prod.grossInclGateway, 493680.04);
+  assert.equal(prod.totalDeductions, 8177.04);
+  assert.equal(prod.netVerifiedRevenue, 485503);
+  assert.equal(prod.unresolvedDifference, 0);
+  assert.equal(prod.isFullyReconciled, true);
+});

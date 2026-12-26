@@ -645,6 +645,9 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
           </strong>
           <span className="text-[10px] text-amber-800">
             Gateway fees {formatBdtExact(data.gatewayCharges.total)}
+            {data.operatingMode !== 'AUTO_SYNC' && data.adjustments.deductions > 0
+              ? ` • Adj ded ${formatBdtExact(data.adjustments.deductions)}`
+              : ''}
             {data.refunds.total > 0 ? ` • Refunded ${formatBdtExact(data.refunds.total)}` : ''}
           </span>
         </div>
@@ -988,6 +991,15 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
                 </span>
               </div>
             )}
+            {Math.abs(r.plusOutsidePortalElectronicDiff ?? 0) > 0 && (
+              <div className="flex justify-between gap-2 text-emerald-800">
+                <span>+ Approved Guardian / Venue Electronic Registrations (outside main table)</span>
+                <span className="font-mono font-bold tabular-nums">
+                  {(r.plusOutsidePortalElectronicDiff ?? 0) >= 0 ? '+' : ''}
+                  {formatBdtExact(r.plusOutsidePortalElectronicDiff ?? 0)}
+                </span>
+              </div>
+            )}
             {Math.abs(r.plusOtherVerifiedIncome) > 0 && (
               <div className="flex justify-between gap-2 text-emerald-800">
                 <span>+ Other Verified Income (non-transfer cash receipts)</span>
@@ -1002,6 +1014,14 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
                 {formatBdtExact(r.lessGatewayChargesInLegacy)}
               </span>
             </div>
+            {Math.abs(r.lessSettlementGatewayFees ?? 0) > 0 && (
+              <div className="flex justify-between gap-2 text-amber-800">
+                <span>− Gateway Fees Deducted on Bank Settlements</span>
+                <span className="font-mono font-bold tabular-nums">
+                  {formatBdtExact(r.lessSettlementGatewayFees ?? 0)}
+                </span>
+              </div>
+            )}
             {Math.abs(r.plusOperatingModeAndAdjDiff) > 0 && (
               <div className="flex justify-between gap-2 text-slate-700">
                 <span>+ Approved Revenue Adjustments / Operating Mode Delta</span>

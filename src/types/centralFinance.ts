@@ -850,8 +850,10 @@ export interface FinanceRevenueBreakdown {
     plusStandaloneOnlineDonations: number;
     plusOfflineDonations: number;
     plusOfflineRegistrationsDiff: number;
+    plusOutsidePortalElectronicDiff?: number;
     plusOtherVerifiedIncome: number;
     lessGatewayChargesInLegacy: number;
+    lessSettlementGatewayFees?: number;
     plusOperatingModeAndAdjDiff: number;
     explainedDifference: number;
     unresolvedDifference: number;
