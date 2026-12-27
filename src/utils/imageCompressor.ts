@@ -20,6 +20,17 @@ export async function compressImageTo200KB(
   input: File | Blob | string,
   maxSizeBytes = 200 * 1024
 ): Promise<CompressionResult> {
+  // Fast, low-memory path for Blob/File inputs via createImageBitmap
+  if (typeof input !== 'string' && typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(input);
+      return compressCanvasSourceToTarget(bitmap, bitmap.width, bitmap.height, maxSizeBytes);
+    } finally {
+      bitmap?.close();
+    }
+  }
+
   const dataUrl = typeof input === 'string' ? input : await fileToDataUrl(input);
 
   return new Promise((resolve, reject) => {
@@ -27,68 +38,11 @@ export async function compressImageTo200KB(
     img.crossOrigin = 'anonymous';
 
     img.onload = () => {
-      let { width, height } = img;
-      const maxDimension = 1200;
-
-      // Scale down if dimensions are excessively large
-      if (width > maxDimension || height > maxDimension) {
-        if (width > height) {
-          height = Math.round((height * maxDimension) / width);
-          width = maxDimension;
-        } else {
-          width = Math.round((width * maxDimension) / height);
-          height = maxDimension;
-        }
+      try {
+        resolve(compressCanvasSourceToTarget(img, img.naturalWidth || img.width, img.naturalHeight || img.height, maxSizeBytes));
+      } catch (err) {
+        reject(err);
       }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        return reject(new Error('Failed to create canvas context for compression.'));
-      }
-
-      // Draw with white background to handle transparent PNGs gracefully
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-
-      // Binary search / iterative quality adjustment to hit <= 200KB
-      let quality = 0.88;
-      let outputDataUrl = canvas.toDataURL('image/jpeg', quality);
-      let sizeBytes = estimateDataUrlBytes(outputDataUrl);
-
-      // If still too large, step down quality
-      const qualitySteps = [0.82, 0.74, 0.65, 0.55, 0.45, 0.35];
-      let stepIndex = 0;
-
-      while (sizeBytes > maxSizeBytes && stepIndex < qualitySteps.length) {
-        quality = qualitySteps[stepIndex];
-        outputDataUrl = canvas.toDataURL('image/jpeg', quality);
-        sizeBytes = estimateDataUrlBytes(outputDataUrl);
-        stepIndex++;
-      }
-
-      // If still over 200KB, downscale canvas dimensions
-      if (sizeBytes > maxSizeBytes) {
-        canvas.width = Math.round(width * 0.75);
-        canvas.height = Math.round(height * 0.75);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        outputDataUrl = canvas.toDataURL('image/jpeg', 0.6);
-        sizeBytes = estimateDataUrlBytes(outputDataUrl);
-      }
-
-      resolve({
-        dataUrl: outputDataUrl,
-        sizeBytes,
-        sizeKb: Math.round(sizeBytes / 1024),
-        width: canvas.width,
-        height: canvas.height,
-      });
     };
 
     img.onerror = () => {
@@ -97,6 +51,77 @@ export async function compressImageTo200KB(
 
     img.src = dataUrl;
   });
+}
+
+function compressCanvasSourceToTarget(
+  source: CanvasImageSource,
+  srcWidth: number,
+  srcHeight: number,
+  maxSizeBytes: number
+): CompressionResult {
+  let width = srcWidth;
+  let height = srcHeight;
+  const maxDimension = 1200;
+
+  if (width > maxDimension || height > maxDimension) {
+    if (width >= height) {
+      height = Math.max(1, Math.round((height * maxDimension) / width));
+      width = maxDimension;
+    } else {
+      width = Math.max(1, Math.round((width * maxDimension) / height));
+      height = maxDimension;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Failed to create canvas context for compression.');
+  }
+
+  const qualitySteps = [0.88, 0.80, 0.72, 0.62, 0.52, 0.42, 0.34];
+  let scale = 1;
+  let outputDataUrl = '';
+  let sizeBytes = Infinity;
+
+  for (let dimPass = 0; dimPass < 5; dimPass++) {
+    const targetW = Math.max(200, Math.round(width * scale));
+    const targetH = Math.max(200, Math.round(height * scale));
+    canvas.width = targetW;
+    canvas.height = targetH;
+
+    // Draw with white background to handle transparent PNGs gracefully
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+
+    for (const quality of qualitySteps) {
+      outputDataUrl = canvas.toDataURL('image/jpeg', quality);
+      sizeBytes = estimateDataUrlBytes(outputDataUrl);
+      if (sizeBytes <= maxSizeBytes) {
+        return {
+          dataUrl: outputDataUrl,
+          sizeBytes,
+          sizeKb: Math.round(sizeBytes / 1024),
+          width: targetW,
+          height: targetH,
+        };
+      }
+    }
+
+    if (targetW <= 200 && targetH <= 200) {
+      break;
+    }
+    scale *= 0.75;
+  }
+
+  return {
+    dataUrl: outputDataUrl,
+    sizeBytes,
+    sizeKb: Math.round(sizeBytes / 1024),
+    width: canvas.width,
+    height: canvas.height,
+  };
 }
 
 function fileToDataUrl(file: File | Blob): Promise<string> {
@@ -112,4 +137,3 @@ function estimateDataUrlBytes(dataUrl: string): number {
   const base64Str = dataUrl.split(',')[1] || '';
   return Math.round((base64Str.length * 3) / 4);
 }
-

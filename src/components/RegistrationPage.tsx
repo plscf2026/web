@@ -466,7 +466,6 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
       setModalInitialImage(validDataUrl);
       setIsCameraModalOpen(true);
     } catch (error) {
-      e.target.value = '';
       const message =
         error instanceof Error ? error.message : 'Unable to validate the selected image.';
       setValidationErrors((current) => ({
@@ -477,6 +476,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
         },
       }));
     } finally {
+      e.target.value = '';
       setIsCompressingPhoto(false);
     }
   };
@@ -615,7 +615,6 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
       const compressed = await compressImageTo200KB(validDataUrl);
       await handleParentPhotoConfirmed(compressed.dataUrl, compressed.sizeKb);
     } catch (error: any) {
-      e.target.value = '';
       const message =
         error instanceof Error ? error.message : 'Unable to validate the selected guardian image.';
       setValidationErrors((current) => ({
@@ -626,6 +625,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
         },
       }));
     } finally {
+      e.target.value = '';
       setIsCompressingParentPhoto(false);
     }
   };

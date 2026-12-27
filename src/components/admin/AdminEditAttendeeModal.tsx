@@ -109,9 +109,9 @@ export const AdminEditAttendeeModal: React.FC<AdminEditAttendeeModalProps> = ({
     setErrorMsg('');
 
     try {
-      const check = await validateStudentImage(file);
+      const check = await validateStudentImage(file, { allowOversizedForCompression: true });
       if (!check.valid) {
-        setErrorMsg(check.error || 'Invalid image file. Use JPEG, PNG, or WebP up to 5MB.');
+        setErrorMsg(check.error || 'Invalid image file. Use JPEG, PNG, or WebP.');
         return;
       }
       const compressed = await compressStudentPhoto(file);
@@ -230,6 +230,7 @@ export const AdminEditAttendeeModal: React.FC<AdminEditAttendeeModalProps> = ({
           category: form.category,
           currentClass: form.currentClass,
           isParent: false,
+          skipCompression: true,
         });
         if (!uploadRes.success || !uploadRes.publicUrl) {
           setErrorMsg(uploadRes.error || 'Failed to upload updated student photo.');
@@ -254,6 +255,7 @@ export const AdminEditAttendeeModal: React.FC<AdminEditAttendeeModalProps> = ({
           category: form.category,
           currentClass: form.currentClass,
           isParent: true,
+          skipCompression: true,
         });
         if (!uploadGuardRes.success || !uploadGuardRes.publicUrl) {
           setErrorMsg(uploadGuardRes.error || 'Failed to upload updated guardian photo.');

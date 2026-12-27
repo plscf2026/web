@@ -1461,6 +1461,7 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
       {/* Student Photo Inspection & Supabase Storage Management Modal */}
       {selectedStudentForPhoto && (
         <AdminStudentPhotoModal
+          key={selectedStudentForPhoto.id}
           isOpen={Boolean(selectedStudentForPhoto)}
           onClose={() => setSelectedStudentForPhoto(null)}
           registration={selectedStudentForPhoto}

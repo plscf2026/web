@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   X,
   Camera,
@@ -59,6 +59,20 @@ export const AdminStudentPhotoModal: React.FC<AdminStudentPhotoModalProps> = ({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    setCurrentPhotoUrl(registration?.photoUrl || '');
+    setCurrentStoragePath(registration?.photoStoragePath || null);
+    setPendingPreviewUrl(null);
+    setPendingBlob(null);
+    setPendingSizeKb(null);
+    setStatusMessage(null);
+    if (!isOpen && mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+      setIsCapturingCamera(false);
+    }
+  }, [isOpen, registration?.id, registration?.photoUrl, registration?.photoStoragePath]);
+
   if (!isOpen || !registration) return null;
 
   const isBn = language === 'bn';
@@ -90,8 +104,8 @@ export const AdminStudentPhotoModal: React.FC<AdminStudentPhotoModalProps> = ({
     setIsLoading(true);
 
     try {
-      // 1. Validate file format and size
-      const validation = await validateStudentImage(file);
+      // 1. Validate file format and auto-resize up to 25 MB camera/gallery images
+      const validation = await validateStudentImage(file, { allowOversizedForCompression: true });
       if (!validation.valid) {
         setStatusMessage({
           type: 'error',
@@ -441,11 +455,15 @@ export const AdminStudentPhotoModal: React.FC<AdminStudentPhotoModalProps> = ({
                 {isBn ? 'বর্তমান সক্রিয় ছবি' : 'Current Active Photo'}
               </span>
               <div className="relative w-40 h-40 rounded-xl overflow-hidden border-2 border-slate-300 shadow-xs bg-slate-100 flex items-center justify-center">
-                <img
-                  src={currentPhotoUrl}
-                  alt={registration.fullName}
-                  className="w-full h-full object-cover"
-                />
+                {currentPhotoUrl ? (
+                  <img
+                    src={currentPhotoUrl}
+                    alt={registration.fullName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <User className="w-12 h-12 text-slate-300" />
+                )}
               </div>
               <div className="mt-2 text-center">
                 <span className="text-[10px] text-slate-400 block font-mono">

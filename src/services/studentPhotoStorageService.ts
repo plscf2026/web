@@ -13,12 +13,14 @@
  * 8. Scales seamlessly for 10,000+ student registrations via batch sharding.
  */
 
-import { supabase, isNetworkException } from './supabase';
+import { supabase, isNetworkException, SupabaseService } from './supabase';
 import { AppStore } from './store';
+import { IdCardStore } from './idCardStore';
 import { RegistrationRecord } from '../types';
 
 export const STUDENT_PHOTOS_BUCKET = 'student-photos';
 export const MAX_RAW_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_RESIZABLE_RAW_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB raw limit before client auto-resize
 export const TARGET_MAX_COMPRESSED_BYTES = 150 * 1024; // 150 KB
 export const TARGET_MAX_DIMENSION = 800; // 800x800 px max
 export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
@@ -131,7 +133,8 @@ export function isBase64DataUrl(str: unknown): boolean {
  * Validates raw image file/blob against size, MIME type, and magic bytes.
  */
 export async function validateStudentImage(
-  fileOrBlob: File | Blob
+  fileOrBlob: File | Blob,
+  options?: { allowOversizedForCompression?: boolean; maxBytes?: number }
 ): Promise<PhotoValidationResult> {
   if (!fileOrBlob || !(fileOrBlob instanceof Blob)) {
     return { valid: false, error: 'No image file provided or invalid blob format.' };
@@ -141,16 +144,22 @@ export async function validateStudentImage(
     return { valid: false, error: 'Selected image file is empty (0 bytes).' };
   }
 
-  if (fileOrBlob.size > MAX_RAW_IMAGE_BYTES) {
+  const effectiveMaxBytes =
+    options?.maxBytes ??
+    (options?.allowOversizedForCompression ? MAX_RESIZABLE_RAW_IMAGE_BYTES : MAX_RAW_IMAGE_BYTES);
+
+  if (fileOrBlob.size > effectiveMaxBytes) {
     const sizeMb = (fileOrBlob.size / (1024 * 1024)).toFixed(1);
+    const limitMb = Math.round(effectiveMaxBytes / (1024 * 1024));
     return {
       valid: false,
       sizeBytes: fileOrBlob.size,
-      error: `Image size (${sizeMb} MB) exceeds maximum allowed limit of 5 MB.`,
+      error: `Image size (${sizeMb} MB) exceeds maximum allowed limit of ${limitMb} MB.`,
     };
   }
 
-  const mime = fileOrBlob.type.toLowerCase();
+  const rawMime = (fileOrBlob.type || '').toLowerCase().trim();
+  const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
   if (!mime || !ALLOWED_MIME_TYPES.includes(mime as any)) {
     return {
       valid: false,
@@ -260,10 +269,9 @@ export async function compressStudentPhoto(
   const maxBytes = options.maxBytes || TARGET_MAX_COMPRESSED_BYTES;
   const preferredMime = options.preferredMime || 'image/webp';
 
-  const dataUrl = await toDataUrl(input);
-
   // In Node / non-browser test environment where Image or document is undefined:
   if (typeof window === 'undefined' || typeof document === 'undefined') {
+    const dataUrl = await toDataUrl(input);
     const fallbackBlob = dataUrlToBlob(dataUrl);
     return {
       blob: fallbackBlob,
@@ -275,89 +283,110 @@ export async function compressStudentPhoto(
     };
   }
 
+  const compressCanvasSource = (
+    source: CanvasImageSource,
+    srcWidth: number,
+    srcHeight: number
+  ): PhotoCompressionResult => {
+    let width = srcWidth;
+    let height = srcHeight;
+
+    if (width > maxDimension || height > maxDimension) {
+      if (width >= height) {
+        height = Math.max(1, Math.round((height * maxDimension) / width));
+        width = maxDimension;
+      } else {
+        width = Math.max(1, Math.round((width * maxDimension) / height));
+        height = maxDimension;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context creation failed.');
+    }
+
+    const getBytes = (dUrl: string) => {
+      const b64 = dUrl.split(',')[1] || '';
+      return Math.round((b64.length * 3) / 4);
+    };
+
+    let outputMime = preferredMime;
+    let outputDataUrl = '';
+    let sizeBytes = Infinity;
+    let scale = 1;
+    const qualitySteps = [0.84, 0.75, 0.65, 0.55, 0.45, 0.36];
+
+    for (let dimPass = 0; dimPass < 5; dimPass++) {
+      const targetW = Math.max(180, Math.round(width * scale));
+      const targetH = Math.max(180, Math.round(height * scale));
+      canvas.width = targetW;
+      canvas.height = targetH;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(source, 0, 0, targetW, targetH);
+
+      for (const quality of qualitySteps) {
+        outputDataUrl = canvas.toDataURL(outputMime, quality);
+        if (!outputDataUrl.startsWith(`data:${outputMime}`)) {
+          outputMime = 'image/jpeg';
+          outputDataUrl = canvas.toDataURL(outputMime, quality);
+        }
+        sizeBytes = getBytes(outputDataUrl);
+        if (sizeBytes <= maxBytes) {
+          const finalBlob = dataUrlToBlob(outputDataUrl);
+          return {
+            blob: finalBlob,
+            dataUrl: outputDataUrl,
+            width: targetW,
+            height: targetH,
+            sizeBytes: finalBlob.size,
+            mimeType: outputMime,
+          };
+        }
+      }
+
+      if (targetW <= 180 && targetH <= 180) {
+        break;
+      }
+      scale *= 0.75;
+    }
+
+    const finalBlob = dataUrlToBlob(outputDataUrl);
+    return {
+      blob: finalBlob,
+      dataUrl: outputDataUrl,
+      width: canvas.width,
+      height: canvas.height,
+      sizeBytes: finalBlob.size,
+      mimeType: outputMime,
+    };
+  };
+
+  if (typeof input !== 'string' && typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(input);
+      return compressCanvasSource(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap?.close();
+    }
+  }
+
+  const dataUrl = await toDataUrl(input);
+
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
 
     img.onload = () => {
-      let { width, height } = img;
-
-      // Scale to fit maxDimension (800px)
-      if (width > maxDimension || height > maxDimension) {
-        if (width >= height) {
-          height = Math.round((height * maxDimension) / width);
-          width = maxDimension;
-        } else {
-          width = Math.round((width * maxDimension) / height);
-          height = maxDimension;
-        }
+      try {
+        resolve(compressCanvasSource(img, img.naturalWidth || img.width, img.naturalHeight || img.height));
+      } catch (err) {
+        reject(err);
       }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        return reject(new Error('Canvas 2D context creation failed.'));
-      }
-
-      // Smooth background for transparency handling
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-
-      // Attempt WebP export, test if supported
-      let outputMime = preferredMime;
-      let quality = 0.82;
-      let outputDataUrl = canvas.toDataURL(outputMime, quality);
-
-      if (!outputDataUrl.startsWith(`data:${outputMime}`)) {
-        outputMime = 'image/jpeg';
-        outputDataUrl = canvas.toDataURL(outputMime, quality);
-      }
-
-      // Helper to calculate byte length of data URL
-      const getBytes = (dUrl: string) => {
-        const b64 = dUrl.split(',')[1] || '';
-        return Math.round((b64.length * 3) / 4);
-      };
-
-      let sizeBytes = getBytes(outputDataUrl);
-
-      // Quality step-down loop if size > 150KB
-      const qualitySteps = [0.75, 0.65, 0.55, 0.45];
-      let stepIdx = 0;
-      while (sizeBytes > maxBytes && stepIdx < qualitySteps.length) {
-        quality = qualitySteps[stepIdx];
-        outputDataUrl = canvas.toDataURL(outputMime, quality);
-        sizeBytes = getBytes(outputDataUrl);
-        stepIdx++;
-      }
-
-      // If still exceeding 150KB, scale down dimensions by 25%
-      if (sizeBytes > maxBytes) {
-        const scaledW = Math.round(width * 0.75);
-        const scaledH = Math.round(height * 0.75);
-        canvas.width = scaledW;
-        canvas.height = scaledH;
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, scaledW, scaledH);
-        ctx.drawImage(img, 0, 0, scaledW, scaledH);
-        outputDataUrl = canvas.toDataURL(outputMime, 0.6);
-        sizeBytes = getBytes(outputDataUrl);
-      }
-
-      const finalBlob = dataUrlToBlob(outputDataUrl);
-
-      resolve({
-        blob: finalBlob,
-        dataUrl: outputDataUrl,
-        width: canvas.width,
-        height: canvas.height,
-        sizeBytes: finalBlob.size,
-        mimeType: outputMime,
-      });
     };
 
     img.onerror = () => {
@@ -411,9 +440,12 @@ export const StudentPhotoStorageService = {
     } = params;
 
     try {
-      // 1. Validation (if File or Blob)
+      // 1. Validation (if File or Blob). When skipCompression=false, allow up to 25 MB raw
+      // camera photos and auto-resize/compress them down to <= 150 KB before storage upload.
       if (typeof fileOrDataUrl !== 'string') {
-        const val = await validateStudentImage(fileOrDataUrl);
+        const val = await validateStudentImage(fileOrDataUrl, {
+          allowOversizedForCompression: !skipCompression,
+        });
         if (!val.valid) {
           return {
             success: false,
@@ -578,7 +610,7 @@ export const StudentPhotoStorageService = {
 
     // 2. Invoke RPC or DB Update
     try {
-      const { error: rpcError } = await supabase.rpc(
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
         'rpc_update_student_photo',
         {
           p_registration_id: registrationId,
@@ -587,6 +619,13 @@ export const StudentPhotoStorageService = {
           p_admin_name: adminName || 'Admin',
         }
       );
+
+      if (!rpcError && rpcData && rpcData.success === false) {
+        return {
+          success: false,
+          error: rpcData.message || rpcData.error || 'Database rejected student photo update.',
+        };
+      }
 
       if (rpcError) {
         // Fallback: direct table update if RPC function has not yet been executed
@@ -603,13 +642,24 @@ export const StudentPhotoStorageService = {
 
         if (directError && !isNetworkException(directError)) {
           console.error('[StudentPhotoStorage] Direct table update failed:', directError);
+          return {
+            success: false,
+            error: directError.message || rpcError.message || 'Failed to update student photo in database.',
+          };
         }
       }
     } catch (dbErr: any) {
+      if (!isNetworkException(dbErr)) {
+        return {
+          success: false,
+          error: dbErr?.message || 'Database error while updating student photo.',
+        };
+      }
       console.warn('[StudentPhotoStorage] DB update exception (mock or offline):', dbErr.message);
     }
 
-    // 3. Update in-memory AppStore for immediate UI reflection
+    // 3. Clear Supabase read cache & update in-memory AppStore for immediate UI reflection
+    SupabaseService.clearRegistrationCache();
     const regs = AppStore.getRegistrations();
     const target = regs.find((r: RegistrationRecord) => r.id === registrationId);
     if (target) {
@@ -619,6 +669,7 @@ export const StudentPhotoStorageService = {
       target.photoUpdatedBy = adminName || 'Admin';
       AppStore.saveRegistrations(regs);
     }
+    IdCardStore.syncWithRegistrations();
 
     return {
       success: true,
@@ -663,7 +714,7 @@ export const StudentPhotoStorageService = {
     }
 
     try {
-      await supabase
+      const { error: resetErr } = await supabase
         .from('registrations_2027')
         .update({
           photo_storage_path: null,
@@ -672,10 +723,14 @@ export const StudentPhotoStorageService = {
           photo_updated_by: adminName || 'Admin',
         })
         .eq('id', registrationId);
+      if (resetErr && !isNetworkException(resetErr)) {
+        return { success: false, error: resetErr.message };
+      }
     } catch (err: any) {
       console.warn('[StudentPhotoStorage] Reset DB update warning:', err.message);
     }
 
+    SupabaseService.clearRegistrationCache();
     const regs = AppStore.getRegistrations();
     const target = regs.find((r: RegistrationRecord) => r.id === registrationId);
     if (target) {
@@ -685,6 +740,7 @@ export const StudentPhotoStorageService = {
       target.photoUpdatedBy = adminName || 'Admin';
       AppStore.saveRegistrations(regs);
     }
+    IdCardStore.syncWithRegistrations();
 
     return { success: true };
   },

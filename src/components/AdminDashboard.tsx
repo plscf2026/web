@@ -6618,6 +6618,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* MODAL: STUDENT PHOTO INSPECTION & SUPABASE STORAGE MANAGEMENT */}
       {selectedStudentForPhoto && (
         <AdminStudentPhotoModal
+          key={selectedStudentForPhoto.id}
           isOpen={Boolean(selectedStudentForPhoto)}
           onClose={() => setSelectedStudentForPhoto(null)}
           registration={selectedStudentForPhoto}
@@ -6626,6 +6627,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           onPhotoUpdated={(updatedReg) => {
             setRegistrations((prev) => prev.map((r) => (r.id === updatedReg.id ? updatedReg : r)));
             setSelectedStudentForPhoto(updatedReg);
+            IdCardStore.syncWithRegistrations();
             refreshAll();
           }}
         />

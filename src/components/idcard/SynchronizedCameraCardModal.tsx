@@ -16,6 +16,7 @@ import { Language } from '../../types';
 import { OfficialCardBadge } from './OfficialCardBadge';
 import { CardType } from '../../utils/officialCardTemplates';
 import { compressImageTo200KB } from '../../utils/imageCompressor';
+import { readValidatedImage } from '../../utils/fileValidation';
 
 // Standard Physical ID Card Photo Area: 15.5 mm x 18.0 mm (Aspect Ratio: 31 / 36 = 0.861111)
 export const CARD_PHOTO_ASPECT_RATIO = 15.5 / 18.0;
@@ -248,50 +249,56 @@ export const SynchronizedCameraCardModal: React.FC<SynchronizedCameraCardModalPr
   };
 
   // Upload an alternative photo file directly inside modal
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setCameraError(null);
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      if (dataUrl) {
-        const img = new Image();
-        img.onload = () => {
-          const imgW = img.naturalWidth || img.width;
-          const imgH = img.naturalHeight || img.height;
-          const targetRatio = CARD_PHOTO_ASPECT_RATIO;
-          let cropW: number;
-          let cropH: number;
+    try {
+      const dataUrl = await readValidatedImage(file);
+      const img = new Image();
+      img.onload = () => {
+        const imgW = img.naturalWidth || img.width;
+        const imgH = img.naturalHeight || img.height;
+        const targetRatio = CARD_PHOTO_ASPECT_RATIO;
+        let cropW: number;
+        let cropH: number;
 
-          if (imgW / imgH > targetRatio) {
-            cropH = imgH;
-            cropW = cropH * targetRatio;
-          } else {
-            cropW = imgW;
-            cropH = cropW / targetRatio;
-          }
+        if (imgW / imgH > targetRatio) {
+          cropH = imgH;
+          cropW = cropH * targetRatio;
+        } else {
+          cropW = imgW;
+          cropH = cropW / targetRatio;
+        }
 
-          const sx = Math.max(0, (imgW - cropW) / 2);
-          const sy = Math.max(0, (imgH - cropH) / 2);
+        const sx = Math.max(0, (imgW - cropW) / 2);
+        const sy = Math.max(0, (imgH - cropH) / 2);
 
-          const canvas = document.createElement('canvas');
-          canvas.width = OUTPUT_CANVAS_WIDTH;
-          canvas.height = OUTPUT_CANVAS_HEIGHT;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, OUTPUT_CANVAS_WIDTH, OUTPUT_CANVAS_HEIGHT);
-            const croppedUrl = canvas.toDataURL('image/jpeg', 0.95);
-            stopCameraStream();
-            setCapturedImageSrc(croppedUrl);
-            setLiveCroppedPhotoUrl(croppedUrl);
-            setMode('preview');
-          }
-        };
-        img.src = dataUrl;
-      }
-    };
-    reader.readAsDataURL(file);
+        const canvas = document.createElement('canvas');
+        canvas.width = OUTPUT_CANVAS_WIDTH;
+        canvas.height = OUTPUT_CANVAS_HEIGHT;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, OUTPUT_CANVAS_WIDTH, OUTPUT_CANVAS_HEIGHT);
+          const croppedUrl = canvas.toDataURL('image/jpeg', 0.95);
+          stopCameraStream();
+          setCapturedImageSrc(croppedUrl);
+          setLiveCroppedPhotoUrl(croppedUrl);
+          setMode('preview');
+        }
+      };
+      img.onerror = () => {
+        setCameraError(
+          isBangla ? 'নির্বাচিত ছবিটি লোড করা যায়নি।' : 'Unable to load the selected image.'
+        );
+      };
+      img.src = dataUrl;
+    } catch (err: any) {
+      setCameraError(err?.message || (isBangla ? 'সঠিক ছবি ফাইল নির্বাচন করুন।' : 'Please choose a valid JPEG, PNG, or WebP image.'));
+    } finally {
+      e.target.value = '';
+    }
   };
 
   // ─────────────────────────────────────────────────────────────────────────────
