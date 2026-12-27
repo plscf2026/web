@@ -245,10 +245,11 @@ export function PendingPaymentsPanel({
         type: 'error',
         text: checkRes.message || `Gateway check failed for ${order.invoice_number}`,
       });
+      await loadPendingBookings();
       return;
     }
 
-    if (checkRes.promoted || checkRes.is_paid) {
+    if (checkRes.promoted) {
       setBannerMsg({
         type: 'success',
         text: `${order.invoice_number} confirmed PAID by PayStation (${checkRes.trx_id || 'verified'}) and automatically finalized into Paid Bookings (${checkRes.registration_id || 'promoted'})!`,
@@ -1108,9 +1109,10 @@ export function PendingPaymentsPanel({
                   <button
                     type="button"
                     onClick={() => void handleCheckGatewayStatus(item)}
-                    className="flex-1 py-1.5 px-3 rounded-lg bg-sky-100 text-sky-800 text-xs font-bold"
+                    disabled={checkingInvoice === item.invoice_number}
+                    className="flex-1 py-1.5 px-3 rounded-lg bg-sky-100 text-sky-800 text-xs font-bold disabled:opacity-50"
                   >
-                    Verify PayStation
+                    {checkingInvoice === item.invoice_number ? 'Verifying...' : 'Verify PayStation'}
                   </button>
                 )}
                 {isSuperAdmin && !item.is_deleted && (
@@ -1322,9 +1324,11 @@ export function PendingPaymentsPanel({
                   type="button"
                   onClick={() => void handleCheckGatewayStatus(viewOrder)}
                   disabled={checkingInvoice === viewOrder.invoice_number}
-                  className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  Verify Live PayStation Status
+                  {checkingInvoice === viewOrder.invoice_number
+                    ? 'Verifying Live PayStation Status...'
+                    : 'Verify Live PayStation Status'}
                 </button>
               )}
               {isSuperAdmin && !viewOrder.is_deleted && (

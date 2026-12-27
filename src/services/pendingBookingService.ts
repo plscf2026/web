@@ -63,6 +63,7 @@ export interface GatewayOrderCheckResult {
   invoice_number?: string;
   is_paid?: boolean;
   promoted?: boolean;
+  gateway_paid?: boolean;
   registration_id?: string;
   gateway_status?: string;
   trx_id?: string;
@@ -742,6 +743,14 @@ export class PendingBookingService {
         success: true,
         alreadyPaid: true,
         registrationId: preCheck.registration_id,
+      };
+    }
+    if (preCheck.gateway_paid || (preCheck.trx_id && !preCheck.safe_to_delete)) {
+      return {
+        success: false,
+        error:
+          preCheck.message ||
+          `PayStation already shows transaction ${preCheck.trx_id || ''} for this invoice. Resolve the status check notice before starting a new checkout.`,
       };
     }
 

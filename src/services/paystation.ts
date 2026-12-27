@@ -816,8 +816,16 @@ export class PayStationService {
     const nowIso = new Date().toISOString();
 
     const categoryPrefix = formData.category === 'current' ? 'C' : 'F';
-    const randomSuffix = Math.floor(10000 + Math.random() * 90000);
-    const regId = existingRegId || `PLSCF-${year}-${categoryPrefix}${randomSuffix}`;
+    const existingIds = new Set(AppStore.getRegistrations().map((r) => r.id));
+    let regId = existingRegId || '';
+    if (!regId) {
+      let attempts = 0;
+      do {
+        const randomSuffix = Math.floor(10000 + Math.random() * 90000);
+        regId = `PLSCF-${year}-${categoryPrefix}${randomSuffix}`;
+        attempts++;
+      } while (existingIds.has(regId) && attempts < 25);
+    }
 
     const existingTokens = new Set(
       AppStore.getRegistrations()

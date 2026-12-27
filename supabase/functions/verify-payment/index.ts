@@ -872,12 +872,39 @@ serve(async (req) => {
           body: formBody,
           signal: AbortSignal.timeout(10000),
         });
-        const statusJson = await statusRes.json().catch(() => null);
-        const rawData = statusJson?.data || {};
-        const gwStatusRaw = String(rawData.trx_status || statusJson?.status || '').toLowerCase().trim();
-        const gwTrxId = String(rawData.trx_id || pendingOrder.transaction_id || '').trim();
-        const gwMethod = String(rawData.payment_method || '').trim();
+        let statusJson = await statusRes.json().catch(() => null);
+        let rawData = statusJson?.data || {};
+        let gwStatusRaw = String(rawData.trx_status || statusJson?.status || '').toLowerCase().trim();
+        let gwTrxId = String(rawData.trx_id || pendingOrder.transaction_id || '').trim();
+        let gwMethod = String(rawData.payment_method || '').trim();
         const nowIso = new Date().toISOString();
+
+        // Fallback to v2 transaction-status by known trx_id if v1 returned an error or empty payload
+        if ((!statusRes.ok || !gwStatusRaw || statusJson?.status_code !== '200') && pendingOrder.transaction_id) {
+          try {
+            const v2Res = await fetch(`${PAYSTATION_BASE_URL}/v2/transaction-status`, {
+              method: 'POST',
+              headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'merchantId': PAYSTATION_MERCHANT_ID!,
+              },
+              body: JSON.stringify({ trxId: String(pendingOrder.transaction_id).trim() }),
+              signal: AbortSignal.timeout(8000),
+            });
+            const v2Json = await v2Res.json().catch(() => null);
+            if (v2Json?.status_code === '200' && v2Json?.data) {
+              const v2Invoice = String(v2Json.data.invoice_number || '').trim();
+              if (!v2Invoice || v2Invoice === invoice) {
+                statusJson = v2Json;
+                rawData = v2Json.data;
+                gwStatusRaw = String(rawData.trx_status || v2Json.status || '').toLowerCase().trim();
+                gwTrxId = String(rawData.trx_id || pendingOrder.transaction_id || '').trim();
+                gwMethod = String(rawData.payment_method || gwMethod || '').trim();
+              }
+            }
+          } catch { /* retain v1 payload diagnostics */ }
+        }
 
         let effectiveGwStatus = gwStatusRaw;
         if (!effectiveGwStatus && statusJson?.status_code && String(statusJson.status_code) !== '200') {
@@ -888,39 +915,149 @@ serve(async (req) => {
         }
         if (!effectiveGwStatus) effectiveGwStatus = 'unknown';
 
+        const isGatewayPaidStatus = ['success', 'successful', 'paid', 'completed'].includes(effectiveGwStatus);
+
         // If gateway shows success or a transaction ID exists, run full dual verification & auto-promote!
-        if (['success', 'successful', 'paid', 'completed'].includes(effectiveGwStatus) || gwTrxId) {
-          if (gwTrxId && ALLOW_PAYMENT_FINALIZATION) {
-            const gwCheck = await verifyGatewayTransactionStatus(gwTrxId, invoice, pendingOrder);
-            if (gwCheck.ok && gwCheck.trxId && gwCheck.amount) {
-              const verifiedMethod = normalizeGatewayMethodForPersistence(gwCheck.method || gwMethod || 'paystation');
-              const sig = await generateHmacSha256Signature(invoice, gwCheck.trxId, gwCheck.amount, PAYMENT_SIGNING_SECRET!);
-              const { data: rpcRes } = await sbAdmin.rpc('rpc_verify_payment', {
-                p_reg_id: invoice,
-                p_trx_id: gwCheck.trxId,
-                p_method: verifiedMethod,
-                p_amount: gwCheck.amount,
-                p_signature: sig,
-                p_verified_by: `ADMIN_GATEWAY_CHECK:${adminAcc.username}`,
-                p_pending_data: { gatewayInvoiceNumber: invoice },
-              });
-              if (rpcRes && rpcRes.success !== false) {
-                return jsonResponse({
-                  success: true,
-                  invoice_number: invoice,
-                  is_paid: true,
-                  promoted: true,
-                  registration_id: rpcRes.registration_id || rpcRes.donation_id,
+        if (isGatewayPaidStatus || gwTrxId) {
+          if (!gwTrxId) {
+            const missingTrxMsg = `PayStation reported "${effectiveGwStatus}" without a transaction ID; cannot promote automatically yet.`;
+            await sbAdmin
+              .from('pending_orders')
+              .update({
+                gateway_status: 'successful',
+                last_gateway_check_at: nowIso,
+                payment_failure_reason: missingTrxMsg,
+                updated_at: nowIso,
+              })
+              .eq('invoice_number', invoice)
+              .neq('status', 'paid');
+
+            return jsonResponse({
+              success: false,
+              error: 'MISSING_TRX_ID',
+              invoice_number: invoice,
+              is_paid: false,
+              promoted: false,
+              gateway_paid: true,
+              gateway_status: 'successful',
+              trx_id: '',
+              order_age_minutes: orderAgeMinutes,
+              checked_at: nowIso,
+              safe_to_modify: false,
+              safe_to_delete: false,
+              message: missingTrxMsg,
+            }, 422, corsHeaders);
+          }
+
+          if (!ALLOW_PAYMENT_FINALIZATION) {
+            return jsonResponse({
+              success: false,
+              error: 'PAYMENT_FINALIZATION_DISABLED',
+              invoice_number: invoice,
+              is_paid: false,
+              promoted: false,
+              gateway_paid: isGatewayPaidStatus,
+              gateway_status: isGatewayPaidStatus ? 'successful' : effectiveGwStatus,
+              trx_id: gwTrxId,
+              order_age_minutes: orderAgeMinutes,
+              checked_at: nowIso,
+              safe_to_modify: false,
+              safe_to_delete: false,
+              message: 'PayStation returned a transaction, but live payment finalization is disabled on this server.',
+            }, 403, corsHeaders);
+          }
+
+          const gwCheck = await verifyGatewayTransactionStatus(gwTrxId, invoice, pendingOrder);
+          if (!gwCheck.ok || !gwCheck.trxId || !gwCheck.amount) {
+            if (isGatewayPaidStatus) {
+              const verifyErrMsg = gwCheck.message || 'PayStation verification failed.';
+              await sbAdmin
+                .from('pending_orders')
+                .update({
                   gateway_status: 'successful',
-                  trx_id: gwCheck.trxId,
-                  order_age_minutes: orderAgeMinutes,
-                  checked_at: nowIso,
-                  safe_to_modify: false,
-                  safe_to_delete: false,
-                  message: 'PayStation confirmed successful payment and automatically finalized booking.',
-                }, 200, corsHeaders);
-              }
+                  transaction_id: gwTrxId,
+                  last_gateway_check_at: nowIso,
+                  payment_failure_reason: `Gateway verification blocked: ${verifyErrMsg}`.slice(0, 400),
+                  updated_at: nowIso,
+                })
+                .eq('invoice_number', invoice)
+                .neq('status', 'paid');
+
+              return jsonResponse({
+                success: false,
+                error: gwCheck.error || 'GATEWAY_VERIFICATION_FAILED',
+                invoice_number: invoice,
+                is_paid: false,
+                promoted: false,
+                gateway_paid: true,
+                gateway_status: 'successful',
+                trx_id: gwTrxId,
+                order_age_minutes: orderAgeMinutes,
+                checked_at: nowIso,
+                safe_to_modify: false,
+                safe_to_delete: false,
+                message: `PayStation status is "${effectiveGwStatus}" (Trx: ${gwTrxId}), but verification failed: ${verifyErrMsg}`,
+              }, gwCheck.statusCode || 422, corsHeaders);
             }
+          } else {
+            const verifiedMethod = normalizeGatewayMethodForPersistence(gwCheck.method || gwMethod || 'paystation');
+            const sig = await generateHmacSha256Signature(invoice, gwCheck.trxId, gwCheck.amount, PAYMENT_SIGNING_SECRET!);
+            const { data: rpcRes, error: rpcErr } = await sbAdmin.rpc('rpc_verify_payment', {
+              p_reg_id: invoice,
+              p_trx_id: gwCheck.trxId,
+              p_method: verifiedMethod,
+              p_amount: gwCheck.amount,
+              p_signature: sig,
+              p_verified_by: `ADMIN_GATEWAY_CHECK:${adminAcc.username}`,
+              p_pending_data: { gatewayInvoiceNumber: invoice },
+            });
+            if (!rpcErr && rpcRes && rpcRes.success !== false) {
+              return jsonResponse({
+                success: true,
+                invoice_number: invoice,
+                is_paid: true,
+                promoted: true,
+                registration_id: rpcRes.registration_id || rpcRes.donation_id,
+                gateway_status: 'successful',
+                trx_id: gwCheck.trxId,
+                order_age_minutes: orderAgeMinutes,
+                checked_at: nowIso,
+                safe_to_modify: false,
+                safe_to_delete: false,
+                message: 'PayStation confirmed successful payment and automatically finalized booking.',
+              }, 200, corsHeaders);
+            }
+
+            const promoErrCode = rpcRes?.error || rpcErr?.code || 'PROMOTION_FAILED';
+            const promoErrMsg = rpcRes?.message || rpcErr?.message || 'Database promotion failed.';
+            console.error(`[check-pending-order-status] Promotion failed for ${invoice} (${gwCheck.trxId}):`, promoErrCode, promoErrMsg);
+            await sbAdmin
+              .from('pending_orders')
+              .update({
+                gateway_status: 'successful',
+                transaction_id: gwCheck.trxId,
+                last_gateway_check_at: nowIso,
+                payment_failure_reason: `Promotion blocked: ${promoErrMsg}`.slice(0, 400),
+                updated_at: nowIso,
+              })
+              .eq('invoice_number', invoice)
+              .neq('status', 'paid');
+
+            return jsonResponse({
+              success: false,
+              error: promoErrCode,
+              invoice_number: invoice,
+              is_paid: false,
+              promoted: false,
+              gateway_paid: true,
+              gateway_status: 'successful',
+              trx_id: gwCheck.trxId,
+              order_age_minutes: orderAgeMinutes,
+              checked_at: nowIso,
+              safe_to_modify: false,
+              safe_to_delete: false,
+              message: `PayStation confirmed payment (Trx: ${gwCheck.trxId}), but finalizing registration failed: ${promoErrMsg}`,
+            }, promoErrCode === 'DUPLICATE_REGISTRATION' || promoErrCode === 'DUPLICATE_TRANSACTION' ? 409 : 422, corsHeaders);
           }
         }
 
@@ -1244,7 +1381,21 @@ serve(async (req) => {
             String(row.invoice_number),
             row
           );
-          if (!gwCheck.ok) continue;
+          if (!gwCheck.ok) {
+            try {
+              await sbAdmin
+                .from('pending_orders')
+                .update({
+                  last_gateway_check_at: new Date().toISOString(),
+                  gateway_status: 'successful',
+                  transaction_id: trxId,
+                  payment_failure_reason: `Gateway verification blocked: ${gwCheck.message || gwCheck.error || 'rejected'}`.slice(0, 400),
+                })
+                .eq('invoice_number', String(row.invoice_number))
+                .eq('status', 'pending');
+            } catch { /* non-blocking diagnostics update */ }
+            continue;
+          }
 
           const verifiedMethod = normalizeGatewayMethodForPersistence(gwCheck.method || 'paystation');
           const sig = await generateHmacSha256Signature(
@@ -1266,6 +1417,18 @@ serve(async (req) => {
           });
           if (rpcErr) {
             console.warn(`[reconcile-pending-orders] RPC error for ${row.invoice_number}:`, rpcErr.message);
+            try {
+              await sbAdmin
+                .from('pending_orders')
+                .update({
+                  last_gateway_check_at: new Date().toISOString(),
+                  gateway_status: 'successful',
+                  transaction_id: gwCheck.trxId!,
+                  payment_failure_reason: `Promotion error: ${rpcErr.message}`.slice(0, 400),
+                })
+                .eq('invoice_number', String(row.invoice_number))
+                .eq('status', 'pending');
+            } catch { /* non-blocking diagnostics update */ }
           } else if (rpcRes && rpcRes.success !== false) {
             promoted++;
             results.push({
@@ -1275,6 +1438,18 @@ serve(async (req) => {
             });
           } else if (rpcRes?.error) {
             console.warn(`[reconcile-pending-orders] Promotion skipped for ${row.invoice_number}: ${rpcRes.error} — ${rpcRes.message || ''}`);
+            try {
+              await sbAdmin
+                .from('pending_orders')
+                .update({
+                  last_gateway_check_at: new Date().toISOString(),
+                  gateway_status: 'successful',
+                  transaction_id: gwCheck.trxId!,
+                  payment_failure_reason: `Promotion blocked: ${rpcRes.message || rpcRes.error}`.slice(0, 400),
+                })
+                .eq('invoice_number', String(row.invoice_number))
+                .eq('status', 'pending');
+            } catch { /* non-blocking diagnostics update */ }
           }
         } catch (err) {
           console.warn(`[reconcile-pending-orders] Error checking ${row.invoice_number}:`, err);
