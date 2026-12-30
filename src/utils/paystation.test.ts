@@ -606,6 +606,168 @@ test('verifyPayStationTransaction falls back from v2 HTTP 500 to v1 and rejects 
   }
 });
 
+test('verifyPayStationTransaction cross-verifies Rocket numeric v2 trx_id against v1 and preserves fail-closed checks', async () => {
+  const rocketTrx = '8KDPp48CCAH7X9uriCuAQAYqt8M=';
+  const invoice = 'PLSCF27-MYA40CYH-5900';
+
+  // 1. Real-world Rocket response: v2 returns internal integer 745227, v1 confirms exact string trx_id
+  const calls: string[] = [];
+  const resOk = await verifyPayStationTransaction(rocketTrx, invoice, {
+    baseUrl: 'https://api.paystation.com.bd',
+    merchantId: '104-1653730183',
+    allowOrderBoundCurrencyAttestation: true,
+    pendingOrder: { invoice_number: invoice, currency: 'BDT', amount: 1530 },
+    fetchFn: (async (url: string) => {
+      calls.push(url);
+      if (url.includes('/v2/transaction-status')) {
+        return new Response(
+          JSON.stringify({
+            status_code: '200',
+            status: 'success',
+            message: 'Transaction found',
+            data: {
+              invoice_number: invoice,
+              trx_status: 'success',
+              trx_id: 745227,
+              trx_amount: 1530,
+              request_amount: '1530.00',
+              payment_amount: '1530.00',
+              payment_method: 'Rocket',
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          status_code: '200',
+          status: 'success',
+          message: 'Transaction found',
+          data: {
+            invoice_number: invoice,
+            trx_status: 'successful',
+            trx_id: rocketTrx,
+            request_amount: '1530.00',
+            payment_amount: '1530.00',
+            payment_method: 'Rocket',
+          },
+        }),
+        { status: 200 }
+      );
+    }) as any,
+  });
+
+  assert.equal(resOk.ok, true);
+  assert.equal(resOk.trxId, rocketTrx);
+  assert.equal(resOk.amount, 1530);
+  assert.equal(resOk.method, 'Rocket');
+  assert.equal(resOk.verificationSource, 'transaction-status-v1');
+  assert.equal(resOk.rawData?._v2_cross_verified, true);
+  assert.equal(resOk.rawData?._gateway_internal_trx_id, '745227');
+  assert.equal(calls.length, 2);
+
+  // 2. Forged/mismatched non-numeric v2 trx_id must NOT trigger v1 bypass and must fail closed
+  let v1Called = false;
+  const resMismatchStr = await verifyPayStationTransaction(rocketTrx, invoice, {
+    baseUrl: 'https://api.paystation.com.bd',
+    merchantId: '104-1653730183',
+    allowOrderBoundCurrencyAttestation: true,
+    pendingOrder: { invoice_number: invoice, currency: 'BDT', amount: 1530 },
+    fetchFn: (async (url: string) => {
+      if (url.includes('/v2/transaction-status')) {
+        return new Response(
+          JSON.stringify({
+            status_code: '200',
+            data: {
+              invoice_number: invoice,
+              trx_status: 'success',
+              trx_id: 'OTHER_REAL_TRX',
+              payment_amount: '1530.00',
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      v1Called = true;
+      return new Response('{}', { status: 200 });
+    }) as any,
+  });
+  assert.equal(resMismatchStr.ok, false);
+  assert.equal(resMismatchStr.error, 'TRX_ID_MISMATCH');
+  assert.equal(v1Called, false);
+
+  // 3. Numeric v2 trx_id with mismatched v1 trx_id, amount, invoice, or status must fail closed
+  for (const badV1 of [
+    { invoice_number: invoice, trx_status: 'successful', trx_id: 'DIFFERENT=', payment_amount: '1530.00' },
+    { invoice_number: invoice, trx_status: 'successful', trx_id: rocketTrx, payment_amount: '1500.00' },
+    { invoice_number: 'OTHER-INV', trx_status: 'successful', trx_id: rocketTrx, payment_amount: '1530.00' },
+    { invoice_number: invoice, trx_status: 'processing', trx_id: rocketTrx, payment_amount: '1530.00' },
+  ]) {
+    const resBad = await verifyPayStationTransaction(rocketTrx, invoice, {
+      baseUrl: 'https://api.paystation.com.bd',
+      merchantId: '104-1653730183',
+      allowOrderBoundCurrencyAttestation: true,
+      pendingOrder: { invoice_number: invoice, currency: 'BDT', amount: 1530 },
+      fetchFn: (async (url: string) => {
+        if (url.includes('/v2/transaction-status')) {
+          return new Response(
+            JSON.stringify({
+              status_code: '200',
+              data: { invoice_number: invoice, trx_status: 'success', trx_id: 745227, payment_amount: '1530.00' },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ status_code: '200', data: badV1 }), { status: 200 });
+      }) as any,
+    });
+    assert.equal(resBad.ok, false);
+    assert.equal(resBad.error, 'TRX_ID_MISMATCH');
+  }
+
+  // 4. Numeric v2 trx_id without expectedInvoiceNumber must fail closed
+  const resNoInv = await verifyPayStationTransaction(rocketTrx, undefined, {
+    baseUrl: 'https://api.paystation.com.bd',
+    merchantId: '104-1653730183',
+    allowOrderBoundCurrencyAttestation: true,
+    fetchFn: (async () =>
+      new Response(
+        JSON.stringify({
+          status_code: '200',
+          data: { invoice_number: invoice, trx_status: 'success', trx_id: 745227, payment_amount: '1530.00' },
+        }),
+        { status: 200 }
+      )) as any,
+  });
+  assert.equal(resNoInv.ok, false);
+  assert.equal(resNoInv.error, 'TRX_ID_MISMATCH');
+
+  // 5. v2 invoice mismatch must fail closed with INVOICE_MISMATCH before any v1 call
+  let v1CalledOnInvMismatch = false;
+  const resInvMismatch = await verifyPayStationTransaction(rocketTrx, invoice, {
+    baseUrl: 'https://api.paystation.com.bd',
+    merchantId: '104-1653730183',
+    allowOrderBoundCurrencyAttestation: true,
+    pendingOrder: { invoice_number: invoice, currency: 'BDT', amount: 1530 },
+    fetchFn: (async (url: string) => {
+      if (url.includes('/v2/transaction-status')) {
+        return new Response(
+          JSON.stringify({
+            status_code: '200',
+            data: { invoice_number: 'OTHER-INV', trx_status: 'success', trx_id: 745227, payment_amount: '1530.00' },
+          }),
+          { status: 200 }
+        );
+      }
+      v1CalledOnInvMismatch = true;
+      return new Response('{}', { status: 200 });
+    }) as any,
+  });
+  assert.equal(resInvMismatch.ok, false);
+  assert.equal(resInvMismatch.error, 'INVOICE_MISMATCH');
+  assert.equal(v1CalledOnInvMismatch, false);
+});
+
 test('PayStation verifyWithSupabaseEdge surfaces server JSON message from FunctionsHttpError instead of generic non-2xx text', async () => {
   const originalFetch = globalThis.fetch;
   try {

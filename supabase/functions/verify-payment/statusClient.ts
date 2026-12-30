@@ -136,15 +136,9 @@ export async function verifyPayStationTransaction(
     };
   }
 
-  const gwTrxId = data.data.trx_id ? String(data.data.trx_id).trim() : '';
-  if (!gwTrxId || gwTrxId.toUpperCase() !== cleanTrx.toUpperCase()) {
-    return {
-      ok: false,
-      statusCode: 402,
-      error: 'TRX_ID_MISMATCH',
-      message: 'PayStation returned a missing or mismatched transaction ID.',
-    };
-  }
+  let effectiveData: any = data.data;
+  let gatewayInternalTrxId: string | null = null;
+  let v2CrossVerified = false;
 
   const gwInvoice = data.data.invoice_number ? String(data.data.invoice_number).trim() : null;
   if (expectedInvoiceNumber && gwInvoice && gwInvoice !== expectedInvoiceNumber.trim()) {
@@ -156,10 +150,106 @@ export async function verifyPayStationTransaction(
     };
   }
 
+  let gwTrxId = data.data.trx_id !== undefined && data.data.trx_id !== null ? String(data.data.trx_id).trim() : '';
+  if (!gwTrxId || gwTrxId.toUpperCase() !== cleanTrx.toUpperCase()) {
+    const cleanInvoice = expectedInvoiceNumber ? expectedInvoiceNumber.trim() : '';
+    const isNumericOrEmptyV2Trx =
+      !gwTrxId || typeof data.data.trx_id === 'number' || /^\d+$/.test(gwTrxId);
+
+    // PayStation's v2 `/v2/transaction-status` can return its internal numeric row ID
+    // (observed for Rocket, e.g. `745227`) instead of the provider `trx_id` string shown
+    // in the dashboard and returned by v1 `/transaction-status`. Cross-verify strictly
+    // against v1 by authoritative `invoice_number` and require exact agreement on status,
+    // invoice_number, amount, and provider trx_id before accepting.
+    const canCrossVerifyV1 =
+      source === 'v2/transaction-status' &&
+      Boolean(cleanInvoice) &&
+      gwInvoice === cleanInvoice &&
+      isNumericOrEmptyV2Trx;
+
+    if (!canCrossVerifyV1) {
+      return {
+        ok: false,
+        statusCode: 402,
+        error: 'TRX_ID_MISMATCH',
+        message: 'PayStation returned a missing or mismatched transaction ID.',
+      };
+    }
+
+    let v1Json: any = null;
+    try {
+      const formBody = new URLSearchParams();
+      formBody.append('invoice_number', cleanInvoice);
+      const v1Res = await doFetch(`${deps.baseUrl}/transaction-status`, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'merchantId': deps.merchantId,
+        },
+        body: formBody,
+      });
+      if (!v1Res.ok) {
+        return {
+          ok: false,
+          statusCode: 502,
+          error: 'GATEWAY_ERROR',
+          message: `PayStation v1 cross-verification returned HTTP ${v1Res.status}.`,
+        };
+      }
+      v1Json = await v1Res.json();
+    } catch (err: any) {
+      return {
+        ok: false,
+        statusCode: 502,
+        error: 'GATEWAY_UNREACHABLE',
+        message: err?.message || 'Failed to cross-verify transaction with PayStation v1 status.',
+      };
+    }
+
+    const v1Data = v1Json?.data;
+    const v1Status = typeof v1Data?.trx_status === 'string' ? v1Data.trx_status.toLowerCase().trim() : '';
+    const v1Invoice = v1Data?.invoice_number ? String(v1Data.invoice_number).trim() : '';
+    const v1TrxId = v1Data?.trx_id !== undefined && v1Data?.trx_id !== null ? String(v1Data.trx_id).trim() : '';
+    const v1Amount = Number(v1Data?.payment_amount ?? v1Data?.trx_amount);
+
+    const v1Agrees =
+      v1Json?.status_code === '200' &&
+      Boolean(v1Data) &&
+      ['success', 'successful'].includes(v1Status) &&
+      v1Invoice === cleanInvoice &&
+      Boolean(v1TrxId) &&
+      v1TrxId.toUpperCase() === cleanTrx.toUpperCase() &&
+      Number.isFinite(v1Amount) &&
+      v1Amount > 0 &&
+      Math.abs(v1Amount - gatewayAmount) <= 0.01;
+
+    if (!v1Agrees) {
+      return {
+        ok: false,
+        statusCode: 402,
+        error: 'TRX_ID_MISMATCH',
+        message: 'PayStation returned a missing or mismatched transaction ID.',
+      };
+    }
+
+    gatewayInternalTrxId = gwTrxId || null;
+    v2CrossVerified = true;
+    source = 'transaction-status-v1';
+    gwTrxId = v1TrxId;
+    effectiveData = {
+      ...data.data,
+      ...v1Data,
+      currency: v1Data.currency ?? data.data.currency,
+      request_amount: v1Data.request_amount ?? data.data.request_amount,
+      payment_method: v1Data.payment_method || data.data.payment_method,
+    };
+  }
+
   const currencyOutcome = resolveCurrencyVerification({
-    rawGatewayCurrency: data.data.currency,
+    rawGatewayCurrency: effectiveData.currency,
     gatewayAmount,
-    gatewayRequestAmount: data.data.request_amount,
+    gatewayRequestAmount: effectiveData.request_amount,
     allowOrderBoundAttestation: deps.allowOrderBoundCurrencyAttestation,
     pendingOrder: deps.pendingOrder,
   });
@@ -176,16 +266,22 @@ export async function verifyPayStationTransaction(
   return {
     ok: true,
     amount: gatewayAmount,
-    method: data.data.payment_method ? String(data.data.payment_method) : null,
+    method: effectiveData.payment_method ? String(effectiveData.payment_method) : null,
     currency: currencyOutcome.currency,
     currencyVerificationMode: currencyOutcome.mode,
     verificationSource: source,
     trxId: gwTrxId,
     invoiceNumber: gwInvoice,
     rawData: {
-      ...data.data,
+      ...effectiveData,
       _verification_source: source,
       _currency_verification_mode: currencyOutcome.mode,
+      ...(v2CrossVerified
+        ? {
+            _v2_cross_verified: true,
+            _gateway_internal_trx_id: gatewayInternalTrxId,
+          }
+        : {}),
     },
   };
 }
