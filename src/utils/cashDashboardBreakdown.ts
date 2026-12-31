@@ -525,8 +525,16 @@ export function buildCashBalanceBreakdown(
         processedBy: t.created_by_name,
         status: t.status,
         referenceNo: t.reference_no,
-        sourceAccount: 'Bank Account',
+        sourceAccount: t.source_bank_account || 'Bank Account',
         destinationAccount: 'Cash in Hand',
+        receipt: t.supporting_doc_path
+          ? {
+              kind: 'storage_path',
+              label: t.supporting_doc_filename || 'Transfer Slip',
+              storagePath: t.supporting_doc_path,
+              filename: t.supporting_doc_filename || `${t.cash_code}.pdf`,
+            }
+          : null,
         isEligible: true,
         rawType: t.transaction_type,
       };
@@ -1565,8 +1573,16 @@ export function buildInternalTransfersBreakdown(
       processedBy: t.created_by_name,
       status: t.status,
       referenceNo: t.reference_no,
-      sourceAccount: isC2B ? 'Cash in Hand' : 'Bank Account',
-      destinationAccount: isC2B ? 'Bank Account' : 'Cash in Hand',
+      sourceAccount: isC2B ? 'Cash in Hand' : t.source_bank_account || 'Bank Account',
+      destinationAccount: isC2B ? t.source_bank_account || 'Bank Account' : 'Cash in Hand',
+      receipt: t.supporting_doc_path
+        ? {
+            kind: 'storage_path',
+            label: t.supporting_doc_filename || 'Transfer Slip',
+            storagePath: t.supporting_doc_path,
+            filename: t.supporting_doc_filename || `${t.cash_code}.pdf`,
+          }
+        : null,
       isEligible: true,
       duplicateWarning: dupCodes.has(t.cash_code) ? 'Duplicate transfer code detected' : null,
       rawType: t.transaction_type,

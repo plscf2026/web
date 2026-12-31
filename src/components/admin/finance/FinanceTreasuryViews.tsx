@@ -10,6 +10,7 @@ import {
   Pencil,
   Trash2,
   ArrowUpRight,
+  ArrowLeftRight,
 } from 'lucide-react';
 import {
   FinanceAdjustment,
@@ -34,6 +35,7 @@ import { GlobalPagination } from '../../common/GlobalPagination';
 import { FinanceDocumentViewerModal } from './FinanceDocumentViewerModal';
 import { FinanceHandCashModal } from './FinanceHandCashModal';
 import { CashBreakdownModal } from './CashBreakdownModal';
+import { BankToCashTransferModal } from './BankToCashTransferModal';
 import { CashDashboardCardType } from '../../../utils/cashDashboardBreakdown';
 import { Language } from '../../../types';
 
@@ -217,6 +219,7 @@ export const FinanceCashManagementView: React.FC<{
   const [deleteReason, setDeleteReason] = useState('Deleted by Super Admin');
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [activeBreakdownCard, setActiveBreakdownCard] = useState<CashDashboardCardType | null>(null);
+  const [bankToCashModalOpen, setBankToCashModalOpen] = useState(false);
   const [txType, setTxType] = useState<
     | 'CASH_RECEIVED'
     | 'CASH_TO_BANK'
@@ -327,16 +330,26 @@ export const FinanceCashManagementView: React.FC<{
               : 'Hand Cash increases Available Cash Balance directly (0% fee), never creates Pending Gateway Settlement, and only enters Bank via Cash-to-Bank transfer.'}
           </p>
         </div>
-        {onOpenHandCash && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={onOpenHandCash}
-            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer min-h-[42px] shrink-0 shadow-xs"
+            onClick={() => setBankToCashModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer min-h-[42px] shrink-0 shadow-xs"
           >
-            <Banknote className="w-4 h-4" />
-            <span>{isBn ? '+ হ্যান্ড ক্যাশ সংগ্রহ' : '+ Record Hand Cash Collection'}</span>
+            <ArrowLeftRight className="w-4 h-4" />
+            <span>{isBn ? 'ব্যাংক → নগদ' : 'Transfer Bank to Cash'}</span>
           </button>
-        )}
+          {onOpenHandCash && (
+            <button
+              type="button"
+              onClick={onOpenHandCash}
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer min-h-[42px] shrink-0 shadow-xs"
+            >
+              <Banknote className="w-4 h-4" />
+              <span>{isBn ? '+ হ্যান্ড ক্যাশ সংগ্রহ' : '+ Record Hand Cash Collection'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -612,6 +625,19 @@ export const FinanceCashManagementView: React.FC<{
         snapshot={snapshot}
         language={language}
         onClose={() => setActiveBreakdownCard(null)}
+      />
+
+      {/* Dedicated Bank-to-Cash Transfer Modal */}
+      <BankToCashTransferModal
+        isOpen={bankToCashModalOpen}
+        onClose={() => setBankToCashModalOpen(false)}
+        availableBankBalance={snapshot.metrics.availableBankBalance}
+        availableCashBalance={snapshot.metrics.availableCashBalance}
+        language={language}
+        onSuccess={() => {
+          void load();
+          onChanged();
+        }}
       />
 
       {/* Delete Hand Cash Confirmation Modal (100% DB-backed via rpc_finance_delete_hand_cash) */}

@@ -320,6 +320,12 @@ export interface FinanceCashTransaction {
   hand_cash_collection_id?: string | null;
   reference_no?: string | null;
   description: string;
+  source_bank_account?: string | null;
+  withdrawn_by?: string | null;
+  received_by?: string | null;
+  remarks?: string | null;
+  supporting_doc_path?: string | null;
+  supporting_doc_filename?: string | null;
   status: 'VERIFIED' | 'VOIDED';
   created_by_name: string;
   created_at: string;

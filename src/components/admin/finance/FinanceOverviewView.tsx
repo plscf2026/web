@@ -1,22 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Banknote,
   Building2,
   CheckCircle2,
-  Clock,
   CreditCard,
-  Eye,
   FileDown,
   HeartHandshake,
-  Info,
-  Landmark,
   PlusCircle,
   Receipt,
   RefreshCw,
   Search,
   UserCheck,
-  Wallet,
   ChevronLeft,
   ChevronRight,
   RotateCcw,
@@ -35,6 +31,10 @@ import { FinanceAccountHistoryModal } from './FinanceAccountHistoryModal';
 import { RevenueCollectionBreakdown } from './RevenueCollectionBreakdown';
 import { RegistrationCollectionDrilldownModal } from './RegistrationCollectionDrilldownModal';
 import { OfficialFinancialReportModal } from './OfficialFinancialReportModal';
+import { BankCashSeparatedSections } from './BankCashSeparatedSections';
+import { BankToCashTransferModal } from './BankToCashTransferModal';
+import { CashBreakdownModal } from './CashBreakdownModal';
+import { CashDashboardCardType } from '../../../utils/cashDashboardBreakdown';
 import { Language } from '../../../types';
 
 interface FinanceOverviewViewProps {
@@ -82,9 +82,14 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
   const isBn = language === 'bn';
   const m = snapshot.metrics;
 
-  const [showFormulaDetail, setShowFormulaDetail] = useState<string | null>(null);
   const [showCategoryBreakdown, setShowCategoryBreakdown] = useState(false);
   const [historyBucket, setHistoryBucket] = useState<FinanceAccountBucket | null>(null);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [breakdownModal, setBreakdownModal] = useState<{
+    cardType: CashDashboardCardType;
+    sectionKey?: string | null;
+    transferTab?: 'all' | 'c2b' | 'b2c';
+  } | null>(null);
   const [drilldownModal, setDrilldownModal] = useState<{
     bucket: FinanceRegistrationCollectionBucket;
     title: string;
@@ -105,7 +110,6 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
   // Computed metrics (authoritative backend values with safe fallbacks)
   const availableCash = m.availableCashBalance ?? 0;
   const availableBank = m.availableBankBalance ?? 0;
-  const totalAvailableBalance = m.totalAvailableBalance ?? availableCash + availableBank;
   const pendingSettlement = m.pendingSettlement ?? 0;
 
   const onlineReg = m.gatewayRegistrationCollection ?? m.totalRegistrationCollection;
@@ -227,6 +231,14 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
           )}
           <button
             type="button"
+            onClick={() => setTransferModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-xs font-black flex items-center gap-1.5 cursor-pointer min-h-[42px]"
+          >
+            <ArrowLeftRight className="w-4 h-4 text-indigo-700" />
+            <span>{isBn ? 'ব্যাংক → নগদ' : 'Bank → Cash'}</span>
+          </button>
+          <button
+            type="button"
             onClick={onOpenNewExpense}
             className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer min-h-[42px]"
           >
@@ -255,287 +267,21 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
         isRefreshing={isSyncing || revenueLoading}
       />
 
-      {/* SECTION A: AVAILABLE BALANCE (STRICTLY SEPARATE FROM REVENUE & PENDING FUNDS) */}
-      <section className="space-y-3" aria-label="Available Balance Summary">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
-          <div>
-            <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-800">
-              {isBn ? '১. বর্তমান তহবিল স্থিতি' : 'A. Available Balance'}
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              {isBn
-                ? 'মোট ব্যবহারযোগ্য তহবিল = হাতে থাকা নগদ + ব্যাংক ব্যালেন্স (গেটওয়ে বকেয়া ব্যালেন্সে যুক্ত হয় না)'
-                : 'Total Available Balance = Available Cash + Available Bank Balance (Pending gateway funds are kept strictly separate)'}
-            </p>
-          </div>
-          <div className="px-4 py-2 rounded-2xl bg-emerald-700 text-white flex items-center gap-2.5 shadow-xs self-start sm:self-auto">
-            <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-100">
-              Total Available Balance:
-            </span>
-            <strong className="text-base sm:text-lg font-mono font-black tabular-nums">
-              {formatBdtAmount(totalAvailableBalance)}
-            </strong>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* 1. Available Cash (Green) — Clickable Card + Eye Icon */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setHistoryBucket('CASH')}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setHistoryBucket('CASH');
-              }
-            }}
-            className="rounded-3xl p-5 bg-emerald-50 border-2 border-emerald-200 hover:border-emerald-400 hover:shadow-md transition text-emerald-950 space-y-3 shadow-xs cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-            aria-label="Available Cash — click to inspect complete Cash transaction history"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                  <Wallet className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-xs font-black uppercase tracking-wide text-emerald-900 block">
-                    Available Cash
-                  </span>
-                  <span className="text-[11px] text-emerald-700">Physical Hand Cash on Hand</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setHistoryBucket('CASH');
-                  }}
-                  className="p-1.5 rounded-lg bg-emerald-100/80 text-emerald-800 hover:bg-emerald-200 cursor-pointer"
-                  aria-label="View Available Cash transaction history"
-                  title="View Cash Transaction History"
-                >
-                  <Eye className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowFormulaDetail(showFormulaDetail === 'cash' ? null : 'cash');
-                  }}
-                  className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                  aria-label="Explain Available Cash formula"
-                  title="Formula details"
-                >
-                  <Info className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-emerald-900">
-              {formatBdtAmount(availableCash)}
-            </div>
-
-            <div className="pt-2 border-t border-emerald-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-emerald-800">
-              <span>Offline Reg + Don:</span>
-              <span className="text-right font-mono font-bold">
-                {formatBdtAmount(offlineReg + offlineDon)}
-              </span>
-              <span>Other Cash / Bank→Cash:</span>
-              <span className="text-right font-mono font-bold">
-                {formatBdtAmount((m.openingCashBalance ?? 0) + (m.otherCashReceipts ?? 0) + (m.bankToCashTransfers ?? 0))}
-              </span>
-              <span>Less Cash Expenses:</span>
-              <span className="text-right font-mono font-bold text-rose-700">
-                -{formatBdtAmount(m.cashExpenses + (m.reimbursementsCash ?? 0))}
-              </span>
-              <span>Less Cash-to-Bank:</span>
-              <span className="text-right font-mono font-bold text-blue-700">
-                -{formatBdtAmount(m.cashToBankTransfers ?? 0)}
-              </span>
-            </div>
-
-            {showFormulaDetail === 'cash' && (
-              <p
-                onClick={(e) => e.stopPropagation()}
-                className="text-[10px] bg-white/80 rounded-xl p-2 border border-emerald-200 text-emerald-900"
-              >
-                Available Cash = Opening Cash + Offline Registration + Offline Donation + Other Cash Receipts + Bank-to-Cash Transfers - Cash Expenses - Cash Deposits to Bank.
-              </p>
-            )}
-          </div>
-
-          {/* 2. Available Bank Balance (Blue) — Clickable Card + Eye Icon */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setHistoryBucket('BANK')}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setHistoryBucket('BANK');
-              }
-            }}
-            className="rounded-3xl p-5 bg-sky-50 border-2 border-sky-200 hover:border-blue-400 hover:shadow-md transition text-sky-950 space-y-3 shadow-xs cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-            aria-label="Available Bank Balance — click to inspect complete Bank transaction history"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
-                  <Landmark className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-xs font-black uppercase tracking-wide text-blue-950 block">
-                    Available Bank Balance
-                  </span>
-                  <span className="text-[11px] text-blue-700">Reconciled Bank Funds</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setHistoryBucket('BANK');
-                  }}
-                  className="p-1.5 rounded-lg bg-sky-100 text-blue-800 hover:bg-sky-200 cursor-pointer"
-                  aria-label="View Available Bank transaction history"
-                  title="View Bank Transaction History"
-                >
-                  <Eye className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowFormulaDetail(showFormulaDetail === 'bank' ? null : 'bank');
-                  }}
-                  className="p-1.5 rounded-lg text-blue-700 hover:bg-sky-100 cursor-pointer"
-                  aria-label="Explain Available Bank Balance formula"
-                  title="Formula details"
-                >
-                  <Info className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-blue-950">
-              {formatBdtAmount(availableBank)}
-            </div>
-
-            <div className="pt-2 border-t border-sky-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-blue-900">
-              <span>Settled Online Credits:</span>
-              <span className="text-right font-mono font-bold">
-                {formatBdtAmount(totalBankSettlement)}
-              </span>
-              <span>Cash Deposited + Opening:</span>
-              <span className="text-right font-mono font-bold">
-                {formatBdtAmount((m.openingBankBalance ?? 0) + (m.cashToBankTransfers ?? 0))}
-              </span>
-              <span>Less Bank Expenses / B→C:</span>
-              <span className="text-right font-mono font-bold text-rose-700">
-                -{formatBdtAmount(m.bankExpenses + (m.reimbursementsBank ?? 0) + (m.bankToCashTransfers ?? 0))}
-              </span>
-              <span>Bank Ready for Spend:</span>
-              <span className="text-right font-mono font-bold text-emerald-800">
-                {formatBdtAmount(availableBank)}
-              </span>
-            </div>
-
-            {showFormulaDetail === 'bank' && (
-              <p
-                onClick={(e) => e.stopPropagation()}
-                className="text-[10px] bg-white/80 rounded-xl p-2 border border-sky-200 text-blue-950"
-              >
-                Available Bank Balance = Opening Bank + Verified Gateway Settlements + Cash-to-Bank Transfers - Bank-to-Cash Transfers + Bank Adjustments - Bank Expenses - Bank Reimbursements.
-              </p>
-            )}
-          </div>
-
-          {/* 3. Pending Gateway Settlement (Orange) — Clickable Card + Eye Icon */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setHistoryBucket('PENDING_GATEWAY')}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setHistoryBucket('PENDING_GATEWAY');
-              }
-            }}
-            className="rounded-3xl p-5 bg-amber-50 border-2 border-amber-200 hover:border-amber-400 hover:shadow-md transition text-amber-950 space-y-3 shadow-xs cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-            aria-label="Pending Gateway Settlement — click to inspect complete Online Payment and Settlement history"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-                  <Clock className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-xs font-black uppercase tracking-wide text-amber-950 block">
-                    Pending Gateway Settlement
-                  </span>
-                  <span className="text-[11px] text-amber-800">Not Yet Settled into Bank</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setHistoryBucket('PENDING_GATEWAY');
-                  }}
-                  className="p-1.5 rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
-                  aria-label="View Pending Gateway Settlement history"
-                  title="View Gateway Settlement History"
-                >
-                  <Eye className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowFormulaDetail(showFormulaDetail === 'pending' ? null : 'pending');
-                  }}
-                  className="p-1.5 rounded-lg text-amber-800 hover:bg-amber-100 cursor-pointer"
-                  aria-label="Explain Pending Settlement formula"
-                  title="Formula details"
-                >
-                  <Info className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-amber-950">
-              {formatBdtAmount(pendingSettlement)}
-            </div>
-
-            <div className="pt-2 border-t border-amber-200/80 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-amber-900">
-              <span>Total Online Collection:</span>
-              <span className="text-right font-mono font-bold">
-                {formatBdtAmount(totalOnlineCollection)}
-              </span>
-              <span>Already Settled to Bank:</span>
-              <span className="text-right font-mono font-bold text-emerald-800">
-                -{formatBdtAmount(totalBankSettlement)}
-              </span>
-              <span className="col-span-2 text-[10px] text-amber-800 font-semibold pt-1">
-                Not included in Available Cash or Bank Balance.
-              </span>
-            </div>
-
-            {showFormulaDetail === 'pending' && (
-              <p
-                onClick={(e) => e.stopPropagation()}
-                className="text-[10px] bg-white/80 rounded-xl p-2 border border-amber-200 text-amber-950"
-              >
-                Pending Gateway Settlement = Eligible Online Collections (Online Reg + Online Donations) - Verified Gateway Settlements.
-              </p>
-            )}
-          </div>
-        </div>
-      </section>
+      {/* SEPARATED SECTION A (BANK), SECTION B (CASH IN HAND), & CONSOLIDATED EXPENSE SUMMARY */}
+      <BankCashSeparatedSections
+        snapshot={snapshot}
+        language={language}
+        onOpenBankToCashTransfer={() => setTransferModalOpen(true)}
+        onOpenBreakdown={(cardType, opts) =>
+          setBreakdownModal({
+            cardType,
+            sectionKey: opts?.sectionKey ?? null,
+            transferTab: opts?.transferTab ?? 'all',
+          })
+        }
+        onOpenHistoryBucket={(bucket) => setHistoryBucket(bucket)}
+        onNavigateSection={onNavigateSection}
+      />
 
       {/* SECTION B: REGISTRATION & DONATION COLLECTIONS (STRICTLY SEPARATE) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1302,6 +1048,31 @@ export const FinanceOverviewView: React.FC<FinanceOverviewViewProps> = ({
         onDataChanged={() => {
           void loadTransactions();
           onDataChanged?.();
+        }}
+      />
+
+      {/* Interactive Read-Only Breakdown & Reconciliation Modal */}
+      <CashBreakdownModal
+        isOpen={Boolean(breakdownModal)}
+        cardType={breakdownModal?.cardType ?? null}
+        initialSectionKey={breakdownModal?.sectionKey ?? null}
+        initialTransferTab={breakdownModal?.transferTab ?? 'all'}
+        snapshot={snapshot}
+        language={language}
+        onClose={() => setBreakdownModal(null)}
+      />
+
+      {/* Dedicated Bank-to-Cash Transfer Modal */}
+      <BankToCashTransferModal
+        isOpen={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        availableBankBalance={availableBank}
+        availableCashBalance={availableCash}
+        language={language}
+        onSuccess={() => {
+          void loadTransactions();
+          onDataChanged?.();
+          onSyncNow();
         }}
       />
 

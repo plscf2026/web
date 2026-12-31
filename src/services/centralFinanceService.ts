@@ -497,7 +497,7 @@ export class CentralFinanceService {
     }
   }
 
-  static async saveCashTransaction(payload: Record<string, any>): Promise<{ success: boolean; error?: string }> {
+  static async saveCashTransaction(payload: Record<string, any>): Promise<{ success: boolean; cashTransaction?: FinanceCashTransaction; error?: string }> {
     try {
       const { data, error } = await supabase.rpc('rpc_finance_save_cash_transaction', {
         p_payload: payload,
@@ -505,9 +505,42 @@ export class CentralFinanceService {
       if (error || !data?.success) {
         return { success: false, error: formatSupabaseError(error, 'Failed to save cash transaction.') };
       }
-      return { success: true };
+      return { success: true, cashTransaction: data.cashTransaction as FinanceCashTransaction };
     } catch (err: any) {
       return { success: false, error: formatSupabaseError(err, 'Failed to save cash transaction.') };
+    }
+  }
+
+  static async uploadTransferDocument(file: File): Promise<{
+    success: boolean;
+    storagePath?: string;
+    filename?: string;
+    error?: string;
+  }> {
+    const valid = await validateFinanceDocumentFile(file);
+    if (!valid.valid) {
+      return { success: false, error: valid.error };
+    }
+    try {
+      const processed = await compressImageForFinance(file);
+      const now = new Date();
+      const yyyy = String(now.getFullYear());
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const docUuid =
+        typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}`;
+      const storagePath = `transfers/${yyyy}/${mm}/${docUuid}.${processed.ext}`;
+      const { error: uploadErr } = await supabase.storage
+        .from(FINANCE_DOCUMENTS_BUCKET)
+        .upload(storagePath, processed.blob, {
+          contentType: processed.mimeType,
+          upsert: false,
+        });
+      if (uploadErr) {
+        return { success: false, error: formatSupabaseError(uploadErr, 'Supporting document upload failed.') };
+      }
+      return { success: true, storagePath, filename: file.name };
+    } catch (err: any) {
+      return { success: false, error: formatSupabaseError(err, 'Supporting document upload failed.') };
     }
   }
 

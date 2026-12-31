@@ -1,6 +1,7 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Banknote,
   CheckCircle2,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   TrendingUp,
   UserCheck,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   FinanceRegistrationCollectionBucket,
@@ -66,12 +68,33 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
   const isBn = language === 'bn';
   const [expandedSource, setExpandedSource] = useState<FinanceRevenueSourceKey | null>(null);
   const [showReconciliation, setShowReconciliation] = useState(false);
+  const [showBreakdownModal, setShowBreakdownModal] = useState(false);
   const [detailsMap, setDetailsMap] = useState<Partial<Record<FinanceRevenueSourceKey, SourceDetailState>>>({});
   const [drilldownModal, setDrilldownModal] = useState<{
     bucket: FinanceRegistrationCollectionBucket;
     title: string;
     subtitle: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!showBreakdownModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (drilldownModal) {
+          setDrilldownModal(null);
+        } else {
+          setShowBreakdownModal(false);
+        }
+      }
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showBreakdownModal, drilldownModal]);
 
   const fetchDetails = useCallback(async (source: FinanceRevenueSourceKey, offset = 0) => {
     setDetailsMap((prev) => ({
@@ -604,10 +627,22 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
         </div>
       </div>
 
-      {/* Headline KPI Strip: Gross, Deductions, Net */}
+      {/* Headline KPI Strip: Gross, Deductions, Net (Total Net Revenue is clickable to open popup) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="sm:col-span-2 lg:col-span-2 rounded-2xl p-4 sm:p-5 bg-teal-700 text-white shadow-xs flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setShowBreakdownModal(true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowBreakdownModal(true);
+            }
+          }}
+          aria-label="Total Net Revenue — click to open complete Source-wise Breakdown popup"
+          className="sm:col-span-2 lg:col-span-2 rounded-2xl p-4 sm:p-5 bg-teal-700 hover:bg-teal-800 text-white shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-2 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 focus-visible:ring-offset-2"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[11px] font-bold uppercase tracking-wider text-teal-100">
               {isBn ? 'মোট নিট আয় (যাচাইকৃত সংগ্রহ)' : 'Total Net Revenue (Verified Collections)'}
             </span>
@@ -618,9 +653,15 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
           <div className="text-3xl sm:text-4xl font-black font-mono tabular-nums tracking-tight">
             {formatBdtExact(data.netVerifiedRevenue)}
           </div>
-          <p className="text-[11px] text-teal-100">
-            Online &amp; offline registrations + online &amp; offline donations + other verified income (excl. gateway fees &amp; internal transfers).
-          </p>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <p className="text-[11px] text-teal-100">
+              Online &amp; offline registrations + online &amp; offline donations + other verified income (excl. gateway fees &amp; internal transfers).
+            </p>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-teal-900 font-black text-[11px] shadow-xs group-hover:bg-teal-50 transition-colors shrink-0 self-start sm:self-auto">
+              <span>{isBn ? 'বিবরণী দেখুন' : 'View Breakdown'}</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </span>
+          </div>
         </div>
 
         <div className="rounded-2xl p-4 bg-sky-50 border border-sky-200 flex flex-col justify-between gap-1.5 min-w-0 overflow-hidden">
@@ -747,18 +788,72 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
         onClose={() => setDrilldownModal(null)}
       />
 
-      {/* Source-wise Breakdown List (Expandable Details) */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
-            {isBn ? 'উৎস-ভিত্তিক বিস্তারিত বিবরণী (বিস্তারিত দেখতে ক্লিক করুন)' : 'Source-wise Breakdown (click any row to inspect transactions)'}
-          </span>
-          <span className="text-[10px] font-bold text-slate-400">
-            Exact BDT (2 decimals)
-          </span>
-        </div>
+      {/* Source-wise Breakdown Popup Modal (removed from permanent dashboard view) */}
+      {showBreakdownModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Total Net Revenue Source-wise Breakdown"
+          className="fixed inset-0 z-[70] bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 motion-safe:animate-in motion-safe:fade-in"
+          onClick={() => setShowBreakdownModal(false)}
+        >
+          <div
+            className="bg-white w-full h-full sm:h-auto sm:max-h-[90dvh] sm:max-w-[1040px] sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Sticky Modal Header */}
+            <div className="px-4 sm:px-6 py-4 bg-teal-800 text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <TrendingUp className="w-5 h-5 text-teal-200 shrink-0" />
+                  <h3 className="text-sm sm:text-base font-black truncate">
+                    {isBn
+                      ? 'মোট নিট আয় — উৎস-ভিত্তিক বিবরণী'
+                      : 'Total Net Revenue — Source-wise Breakdown'}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/15">
+                    {isReconciled ? 'Reconciled' : 'Variance Detected'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-teal-100 mt-0.5 font-mono">
+                  {formatBdtExact(data.netVerifiedRevenue)} • Gross {formatBdtExact(data.grossCollectionsInclGateway)} − Deductions {formatBdtExact(data.totalDeductions)}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={isRefreshing}
+                  aria-label="Refresh revenue breakdown"
+                  className="min-h-[42px] min-w-[42px] rounded-xl text-teal-100 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBreakdownModal(false)}
+                  aria-label="Close revenue breakdown modal"
+                  className="min-h-[42px] min-w-[42px] rounded-xl text-teal-100 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
 
-        <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+            {/* Scrollable Breakdown Content */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-slate-50">
+              {/* Source-wise Breakdown List (Expandable Details) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+                    {isBn ? 'উৎস-ভিত্তিক বিস্তারিত বিবরণী (বিস্তারিত দেখতে ক্লিক করুন)' : 'Source-wise Breakdown (click any row to inspect transactions)'}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400">
+                    Exact BDT (2 decimals)
+                  </span>
+                </div>
+
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden bg-white">
           {rows.map((row) => {
             const Icon = row.icon;
             const isOpen = expandedSource === row.key;
@@ -1071,6 +1166,40 @@ export const RevenueCollectionBreakdown: React.FC<RevenueCollectionBreakdownProp
           </span>{' '}
           — <em>not spendable</em>), and Expenses are tracked separately below.
         </p>
+      </div>
+            </div>
+
+            {/* Sticky Footer */}
+            <div className="px-4 sm:px-6 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] font-bold text-slate-600">
+                Total Net Revenue:{' '}
+                <strong className="font-mono text-teal-800">{formatBdtExact(data.netVerifiedRevenue)}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowBreakdownModal(false)}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                {isBn ? 'বন্ধ করুন' : 'Close'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Helper Bar on Main Dashboard */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+        <span>
+          <strong>Source-wise Breakdown</strong> moved into the interactive <strong>Total Net Revenue</strong> popup above (keeps dashboard compact &amp; preserves all drill-downs).
+        </span>
+        <button
+          type="button"
+          onClick={() => setShowBreakdownModal(true)}
+          className="text-teal-700 hover:text-teal-900 font-black inline-flex items-center gap-1 cursor-pointer shrink-0 self-start sm:self-auto"
+        >
+          <span>Open Full Breakdown</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </button>
       </div>
     </section>
   );

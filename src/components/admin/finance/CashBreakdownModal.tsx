@@ -50,6 +50,8 @@ interface CashBreakdownModalProps {
   cardType: CashDashboardCardType | null;
   snapshot: FinanceAdminDashboardSnapshot;
   language?: Language;
+  initialSectionKey?: string | null;
+  initialTransferTab?: 'all' | 'c2b' | 'b2c';
   onClose: () => void;
 }
 
@@ -261,6 +263,8 @@ export const CashBreakdownModal: React.FC<CashBreakdownModalProps> = ({
   cardType,
   snapshot,
   language = 'en',
+  initialSectionKey = null,
+  initialTransferTab = 'all',
   onClose,
 }) => {
   const isBn = language === 'bn';
@@ -327,8 +331,8 @@ export const CashBreakdownModal: React.FC<CashBreakdownModalProps> = ({
   // Lazy fetch only when modal opens; reset filters on cardType change
   useEffect(() => {
     if (!isOpen || !cardType) return;
-    setExpandedSections({});
-    setTransferTab('all');
+    setExpandedSections(initialSectionKey ? { [initialSectionKey]: true } : {});
+    setTransferTab(initialTransferTab || 'all');
     setShowExcluded(false);
     setSearchQuery('');
     setDateFrom('');
@@ -343,7 +347,7 @@ export const CashBreakdownModal: React.FC<CashBreakdownModalProps> = ({
     setExpenseDocsModal(null);
     setStorageReceiptModal(null);
     void fetchBreakdownData();
-  }, [isOpen, cardType]);
+  }, [isOpen, cardType, initialSectionKey, initialTransferTab]);
 
   // Escape closes ONLY top-most layer; restore focus on full close
   useEffect(() => {
