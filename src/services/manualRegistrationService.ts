@@ -156,12 +156,22 @@ export interface ManualRegistrationStats {
 }
 
 const memoryManualStore: Record<string, string> = {};
+let manualLocalStorageFailed = false;
 
 function readManualStorage(): RegistrationRecord[] {
+  // If localStorage previously threw (e.g. origin 5MB quota full from other stores),
+  // trust the fresher in-memory snapshot instead of returning stale/empty localStorage data.
+  if (manualLocalStorageFailed && memoryManualStore[MANUAL_REG_STORAGE_KEY]) {
+    try {
+      return JSON.parse(memoryManualStore[MANUAL_REG_STORAGE_KEY]) as RegistrationRecord[];
+    } catch {}
+  }
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(MANUAL_REG_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as RegistrationRecord[]) : [];
+      if (raw) {
+        return JSON.parse(raw) as RegistrationRecord[];
+      }
     }
   } catch {}
   try {
@@ -174,21 +184,32 @@ function readManualStorage(): RegistrationRecord[] {
 function writeManualStorage(records: RegistrationRecord[]): void {
   const json = JSON.stringify(records);
   memoryManualStore[MANUAL_REG_STORAGE_KEY] = json;
+  let storedOk = false;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
         window.localStorage.setItem(MANUAL_REG_STORAGE_KEY, json);
+        storedOk = true;
       } catch {
         // Fallback when inline base64 documentUrl blobs exceed localStorage quota (keeps full copy in memory & Supabase)
-        const slim = records.map((r) =>
-          r.documentUrl && r.documentUrl.startsWith('data:') && r.documentUrl.length > 50000
-            ? { ...r, documentUrl: undefined }
-            : r
-        );
-        window.localStorage.setItem(MANUAL_REG_STORAGE_KEY, JSON.stringify(slim));
+        try {
+          const slim = records.map((r) =>
+            r.documentUrl && r.documentUrl.startsWith('data:') && r.documentUrl.length > 50000
+              ? { ...r, documentUrl: undefined }
+              : r
+          );
+          window.localStorage.setItem(MANUAL_REG_STORAGE_KEY, JSON.stringify(slim));
+          storedOk = true;
+        } catch {
+          // Total origin quota is full (from other caches) — drop stale key so reads fall back to memoryManualStore
+          try {
+            window.localStorage.removeItem(MANUAL_REG_STORAGE_KEY);
+          } catch {}
+        }
       }
     }
   } catch {}
+  manualLocalStorageFailed = !storedOk;
   if (typeof window !== 'undefined') {
     try {
       window.dispatchEvent(new CustomEvent(EVENT_MANUAL_REG_SYNC, { detail: records }));
@@ -243,6 +264,43 @@ export class ManualRegistrationService {
 
   static saveManualRegistrations(records: RegistrationRecord[]): void {
     writeManualStorage(records);
+  }
+
+  /**
+   * Authoritative manual record lookup: checks memory/localStorage cache first,
+   * then falls back directly to Supabase `manual_registrations` so actions never
+   * fail with "Registration not found" when browser storage is full, stale, or evicted.
+   */
+  private static async resolveManualRecord(registrationId: string): Promise<RegistrationRecord | undefined> {
+    const cleanId = (registrationId || '').trim().toUpperCase();
+    if (!cleanId) return undefined;
+
+    const cached = this.getManualRegistrations().find((r) => (r.id || '').toUpperCase() === cleanId);
+    if (cached) return cached;
+
+    try {
+      const { data, error } = await supabase
+        .from('manual_registrations')
+        .select('*')
+        .eq('id', registrationId.trim())
+        .maybeSingle();
+
+      if (!error && data) {
+        const mapped: RegistrationRecord = {
+          ...fromRegistrationDbRow(data),
+          isManualRegistration: true,
+        };
+        const existingList = readManualStorage();
+        if (!existingList.some((r) => (r.id || '').toUpperCase() === cleanId)) {
+          writeManualStorage([mapped, ...existingList]);
+        }
+        return mapped;
+      }
+    } catch (err) {
+      console.warn('[ManualRegistrationService] resolveManualRecord fallback notice:', err);
+    }
+
+    return undefined;
   }
 
   static findManualRegistration(identifier: string): RegistrationRecord | undefined {
@@ -858,7 +916,7 @@ export class ManualRegistrationService {
     try {
       const cleanId = registrationId.trim().toUpperCase();
       const isSuperAdmin = (actor.role || '').toLowerCase() === 'super_admin';
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
 
       if (!existing) {
         return { success: false, error: `Manual registration "${cleanId}" not found.` };
@@ -979,7 +1037,7 @@ export class ManualRegistrationService {
       }
 
       const cleanId = registrationId.trim().toUpperCase();
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
@@ -1104,7 +1162,7 @@ export class ManualRegistrationService {
   ): Promise<ManualApprovalResult> {
     try {
       const cleanId = registrationId.trim().toUpperCase();
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
@@ -1184,7 +1242,7 @@ export class ManualRegistrationService {
         return { success: false, error: 'A rejection reason is mandatory for audit integrity.' };
       }
 
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
@@ -1341,7 +1399,7 @@ export class ManualRegistrationService {
       }
 
       const cleanId = registrationId.trim().toUpperCase();
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
@@ -1420,7 +1478,7 @@ export class ManualRegistrationService {
   ): Promise<ManualApprovalResult> {
     try {
       const cleanId = registrationId.trim().toUpperCase();
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
@@ -1481,47 +1539,314 @@ export class ManualRegistrationService {
       }
 
       const cleanId = registrationId.trim().toUpperCase();
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
 
-      const updatedRecord: RegistrationRecord = { ...existing, ...updates };
+      const cleanFullName = sanitizeInput(
+        updates.fullName !== undefined ? updates.fullName : existing.fullName
+      ).trim();
+      if (!cleanFullName) {
+        return { success: false, error: 'Student Full Name is required.' };
+      }
+
+      const rawMobile =
+        updates.mobileNumber !== undefined ? String(updates.mobileNumber).trim() : existing.mobileNumber;
+      const cleanMobile = rawMobile ? normalizeBangladeshiMobileNumber(rawMobile) : existing.mobileNumber;
+
+      const resolvedCategory: ManualRegistrationCategory =
+        (updates.registrationCategory || updates.category || existing.registrationCategory || existing.category || 'former') as ManualRegistrationCategory;
+      const isGuardianCategory = resolvedCategory === 'guardian';
+
+      const methodInput =
+        updates.financialMethod !== undefined
+          ? updates.financialMethod
+          : updates.paymentMethod !== undefined
+          ? updates.paymentMethod
+          : existing.financialMethod || existing.paymentMethod || 'Cash';
+      const normalizedMethod = normalizePaymentMethodKey(methodInput);
+      const methodLabelMap: Record<string, string> = {
+        cash: 'Cash',
+        bkash: 'bKash',
+        nagad: 'Nagad',
+        rocket: 'Rocket',
+        card: 'Card',
+        bank_transfer: 'Bank Transfer',
+        paystation: 'PayStation',
+      };
+      const resolvedFinMethod =
+        updates.financialMethod !== undefined
+          ? sanitizeInput(updates.financialMethod).trim() || methodLabelMap[normalizedMethod] || 'Cash'
+          : updates.paymentMethod !== undefined
+          ? methodLabelMap[normalizedMethod] || 'Cash'
+          : existing.financialMethod || methodLabelMap[normalizedMethod] || 'Cash';
+
+      const resolvedGatewayProvider = resolveManualGatewayProvider(
+        resolvedFinMethod,
+        updates.gatewayProvider ?? (updates.paymentMethod !== undefined || updates.financialMethod !== undefined ? undefined : existing.gatewayProvider)
+      );
+
+      const nextFinAmount =
+        updates.financialAmount !== undefined
+          ? Math.max(0, Math.round((Number(updates.financialAmount) || 0) * 100) / 100)
+          : Number(existing.financialAmount) || 0;
+      const nextRegFee =
+        updates.registrationFee !== undefined
+          ? Math.max(0, Math.round((Number(updates.registrationFee) || 0) * 100) / 100)
+          : Number(existing.registrationFee) || 0;
+      const nextParentFee =
+        updates.parentFee !== undefined
+          ? Math.max(0, Math.round((Number(updates.parentFee) || 0) * 100) / 100)
+          : Number(existing.parentFee) || 0;
+
+      const nextFinRef =
+        updates.financialReference !== undefined
+          ? sanitizeInput(updates.financialReference || '').trim()
+          : updates.transactionId !== undefined
+          ? sanitizeInput(updates.transactionId || '').trim()
+          : existing.financialReference || '';
+      const nextTrxId =
+        updates.transactionId !== undefined
+          ? sanitizeInput(updates.transactionId || '').trim()
+          : updates.financialReference !== undefined
+          ? sanitizeInput(updates.financialReference || '').trim()
+          : existing.transactionId || '';
+
+      const nextHasParent = isGuardianCategory
+        ? false
+        : updates.hasParent !== undefined
+        ? Boolean(updates.hasParent)
+        : Boolean(existing.hasParent);
+
+      const nextFinStatus =
+        updates.financialApprovalStatus !== undefined
+          ? updates.financialApprovalStatus
+          : existing.financialApprovalStatus === 'none' && nextFinAmount > 0
+          ? 'pending'
+          : existing.financialApprovalStatus || (nextFinAmount > 0 ? 'pending' : 'none');
+
+      const nextTotalPaid =
+        existing.paymentStatus === 'paid' && updates.totalPaid === undefined
+          ? nextFinAmount > 0
+            ? nextFinAmount + Number(existing.gatewayCharge || 0)
+            : Number(existing.totalPaid) || 0
+          : updates.totalPaid !== undefined
+          ? Math.max(0, Number(updates.totalPaid) || 0)
+          : Number(existing.totalPaid) || 0;
+
+      const updatedRecord: RegistrationRecord = {
+        ...existing,
+        ...updates,
+        fullName: cleanFullName,
+        fullNameBn:
+          updates.fullNameBn !== undefined
+            ? sanitizeInput(updates.fullNameBn || '').trim() || undefined
+            : existing.fullNameBn,
+        mobileNumber: cleanMobile,
+        email:
+          updates.email !== undefined
+            ? sanitizeInput(updates.email || '').trim() || null
+            : existing.email,
+        address:
+          updates.address !== undefined
+            ? sanitizeInput(updates.address || '').trim()
+            : existing.address,
+        gender:
+          updates.gender !== undefined
+            ? (updates.gender ? (String(updates.gender).toLowerCase() as 'male' | 'female') : undefined)
+            : existing.gender,
+        bloodGroup:
+          updates.bloodGroup !== undefined
+            ? sanitizeInput(updates.bloodGroup || '').trim() || undefined
+            : existing.bloodGroup,
+        category: resolvedCategory === 'current' ? 'current' : 'former',
+        registrationCategory: resolvedCategory,
+        participantType: isGuardianCategory ? 'guardian' : undefined,
+        batchName:
+          updates.batchName !== undefined
+            ? sanitizeInput(updates.batchName || '').trim()
+            : existing.batchName,
+        passingYear:
+          updates.passingYear !== undefined
+            ? sanitizeInput(updates.passingYear || '').trim() || undefined
+            : existing.passingYear,
+        lastClassAttended:
+          updates.lastClassAttended !== undefined
+            ? sanitizeInput(updates.lastClassAttended || '').trim() || undefined
+            : existing.lastClassAttended,
+        currentClass:
+          updates.currentClass !== undefined
+            ? sanitizeInput(updates.currentClass || '').trim() || undefined
+            : existing.currentClass,
+        groupOrSection:
+          updates.groupOrSection !== undefined
+            ? sanitizeInput(updates.groupOrSection || '').trim() || undefined
+            : existing.groupOrSection,
+        rollNumber:
+          updates.rollNumber !== undefined
+            ? sanitizeInput(updates.rollNumber || '').trim() || undefined
+            : existing.rollNumber,
+        studentId:
+          updates.studentId !== undefined
+            ? sanitizeInput(updates.studentId || '').trim().toUpperCase() || undefined
+            : existing.studentId,
+        tShirtSize: (updates.tShirtSize !== undefined ? updates.tShirtSize : existing.tShirtSize) as any,
+        hasParent: nextHasParent,
+        parentName: nextHasParent || isGuardianCategory
+          ? (updates.parentName !== undefined ? sanitizeInput(updates.parentName || '').trim() || undefined : existing.parentName)
+          : undefined,
+        parentRelation: nextHasParent || isGuardianCategory
+          ? (updates.parentRelation !== undefined ? sanitizeInput(updates.parentRelation || '').trim() || undefined : existing.parentRelation)
+          : undefined,
+        parentAge: nextHasParent || isGuardianCategory
+          ? (updates.parentAge !== undefined ? (updates.parentAge === '' ? undefined : updates.parentAge) : existing.parentAge)
+          : undefined,
+        parentPhone: nextHasParent || isGuardianCategory
+          ? (updates.parentPhone !== undefined ? sanitizeInput(updates.parentPhone || '').trim() || undefined : existing.parentPhone)
+          : undefined,
+        parentFee: nextHasParent || isGuardianCategory ? nextParentFee : 0,
+        linkedStudentRegId: isGuardianCategory
+          ? (updates.linkedStudentRegId !== undefined
+              ? sanitizeInput(updates.linkedStudentRegId || '').trim().toUpperCase() || undefined
+              : existing.linkedStudentRegId)
+          : existing.linkedStudentRegId,
+        registrationFee: nextRegFee,
+        financialAmount: nextFinAmount,
+        financialMethod: resolvedFinMethod,
+        paymentMethod: normalizedMethod,
+        gatewayProvider: resolvedGatewayProvider,
+        financialReference: nextFinRef || undefined,
+        transactionId: nextTrxId,
+        financialDescription:
+          updates.financialDescription !== undefined
+            ? sanitizeInput(updates.financialDescription || '').trim() || undefined
+            : existing.financialDescription,
+        financialNotes:
+          updates.financialNotes !== undefined
+            ? sanitizeInput(updates.financialNotes || '').trim() || undefined
+            : existing.financialNotes,
+        financialApprovalStatus: nextFinStatus,
+        totalPaid: nextTotalPaid,
+        notes:
+          updates.notes !== undefined
+            ? sanitizeInput(updates.notes || '').trim() || undefined
+            : existing.notes,
+      };
+
+      const dbPayload: Record<string, any> = {
+        full_name: updatedRecord.fullName,
+        full_name_bn: updatedRecord.fullNameBn || null,
+        mobile_number: updatedRecord.mobileNumber,
+        email: updatedRecord.email || null,
+        address: updatedRecord.address || null,
+        gender: updatedRecord.gender || null,
+        blood_group: updatedRecord.bloodGroup || null,
+        category: resolvedCategory,
+        batch_name: updatedRecord.batchName || null,
+        passing_year: updatedRecord.passingYear || null,
+        last_class_attended: updatedRecord.lastClassAttended || null,
+        current_class: updatedRecord.currentClass || null,
+        group_or_section: updatedRecord.groupOrSection || null,
+        roll_number: updatedRecord.rollNumber || null,
+        student_id: updatedRecord.studentId || null,
+        t_shirt_size: updatedRecord.tShirtSize || null,
+        has_parent: updatedRecord.hasParent,
+        parent_name: updatedRecord.parentName || null,
+        parent_relation: updatedRecord.parentRelation || null,
+        parent_age: updatedRecord.parentAge != null && String(updatedRecord.parentAge).trim() !== '' ? String(updatedRecord.parentAge).trim() : null,
+        parent_phone: updatedRecord.parentPhone || null,
+        parent_fee: updatedRecord.parentFee || 0,
+        linked_student_reg_id: updatedRecord.linkedStudentRegId || null,
+        registration_fee: updatedRecord.registrationFee,
+        financial_amount: updatedRecord.financialAmount,
+        financial_method: updatedRecord.financialMethod || null,
+        payment_method: updatedRecord.paymentMethod,
+        gateway_provider: updatedRecord.gatewayProvider || null,
+        financial_reference: updatedRecord.financialReference || null,
+        transaction_id: updatedRecord.transactionId || null,
+        financial_description: updatedRecord.financialDescription || null,
+        financial_notes: updatedRecord.financialNotes || null,
+        financial_approval_status: updatedRecord.financialApprovalStatus,
+        total_paid: updatedRecord.totalPaid,
+        notes: updatedRecord.notes || null,
+        updated_at: new Date().toISOString(),
+      };
+
       const { error: updateErr } = await supabase
         .from('manual_registrations')
-        .update({
-          full_name: updatedRecord.fullName,
-          mobile_number: updatedRecord.mobileNumber,
-          email: updatedRecord.email,
-          batch_name: updatedRecord.batchName,
-          student_id: updatedRecord.studentId,
-          t_shirt_size: updatedRecord.tShirtSize,
-          notes: updatedRecord.notes,
-          updated_at: new Date().toISOString(),
-        })
+        .update(dbPayload)
         .eq('id', existing.id);
 
       if (updateErr) {
         return { success: false, error: updateErr.message || 'Failed to update registration in database.' };
       }
 
-      writeManualStorage(
-        this.getManualRegistrations().map((r) => (r.id.toUpperCase() === cleanId ? updatedRecord : r))
-      );
+      // Keep synced main DB row updated if already approved & present in registrations_2027
+      if (!isGuardianCategory && existing.registrationApprovalStatus === 'approved') {
+        try {
+          await supabase
+            .from('registrations_2027')
+            .update({
+              full_name: updatedRecord.fullName,
+              full_name_bn: updatedRecord.fullNameBn || null,
+              mobile_number: updatedRecord.mobileNumber,
+              email: updatedRecord.email || null,
+              address: updatedRecord.address || null,
+              gender: updatedRecord.gender || null,
+              blood_group: updatedRecord.bloodGroup || null,
+              category: resolvedCategory,
+              batch_name: updatedRecord.batchName || null,
+              passing_year: updatedRecord.passingYear || null,
+              last_class_attended: updatedRecord.lastClassAttended || null,
+              current_class: updatedRecord.currentClass || null,
+              group_or_section: updatedRecord.groupOrSection || null,
+              roll_number: updatedRecord.rollNumber || null,
+              student_id: updatedRecord.studentId || null,
+              t_shirt_size: updatedRecord.tShirtSize || null,
+              has_parent: updatedRecord.hasParent,
+              parent_name: updatedRecord.parentName || null,
+              parent_relation: updatedRecord.parentRelation || null,
+              parent_age: updatedRecord.parentAge != null && String(updatedRecord.parentAge).trim() !== '' ? String(updatedRecord.parentAge).trim() : null,
+              parent_phone: updatedRecord.parentPhone || null,
+              parent_fee: updatedRecord.parentFee || 0,
+              registration_fee: updatedRecord.registrationFee,
+              payment_method: updatedRecord.paymentMethod,
+              gateway_provider: updatedRecord.gatewayProvider || null,
+              transaction_id: updatedRecord.transactionId || null,
+              total_paid: updatedRecord.totalPaid,
+              notes: updatedRecord.notes || null,
+            })
+            .eq('id', existing.id);
+        } catch (syncErr) {
+          console.warn('[ManualRegistrationService] Main DB sync warning during full edit:', syncErr);
+        }
+      }
+
+      const currentList = this.getManualRegistrations();
+      const replaced = currentList.some((r) => r.id.toUpperCase() === cleanId)
+        ? currentList.map((r) => (r.id.toUpperCase() === cleanId ? updatedRecord : r))
+        : [updatedRecord, ...currentList];
+      writeManualStorage(replaced);
 
       if (AppStore.getRegistrations().some((r) => r.id.toUpperCase() === cleanId)) {
-        AppStore.updateRegistration(existing.id, updates, 2027);
+        AppStore.updateRegistration(existing.id, updatedRecord, 2027);
         IdCardStore.syncWithRegistrations();
       }
 
-      await FinancialService.recordAuditLog({
-        entity_type: 'category',
-        entity_id: existing.id,
-        action: 'update',
-        reason: `Registration details updated by Admin ${adminUser.name}`,
-        performed_by: adminUser.id,
-        performed_by_name: adminUser.name,
-      });
+      try {
+        await FinancialService.recordAuditLog({
+          entity_type: 'category',
+          entity_id: existing.id,
+          action: 'update',
+          updated_amount: updatedRecord.financialAmount,
+          reason: `Full registration details updated by Super Admin ${adminUser.name}`,
+          performed_by: adminUser.id,
+          performed_by_name: adminUser.name,
+        });
+      } catch (auditErr) {
+        console.warn('[ManualRegistrationService] Non-fatal edit audit log warning:', auditErr);
+      }
 
       return { success: true, registration: updatedRecord };
     } catch (error: any) {
@@ -1643,7 +1968,7 @@ export class ManualRegistrationService {
   ): Promise<ManualApprovalResult> {
     try {
       const cleanId = registrationId.trim().toUpperCase();
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }
@@ -1682,7 +2007,7 @@ export class ManualRegistrationService {
   ): Promise<ManualApprovalResult> {
     try {
       const cleanId = registrationId.trim().toUpperCase();
-      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const existing = await this.resolveManualRecord(registrationId);
       if (!existing) {
         return { success: false, error: `Registration "${cleanId}" not found.` };
       }

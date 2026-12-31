@@ -176,4 +176,155 @@ test('Manual Registration Delete & Approval Fixes', async (t) => {
     assert.match(sql, /auth\.role\(\)/);
     assert.match(sql, /REVOKE ALL ON FUNCTION public\.rpc_delete_manual_registration.*FROM PUBLIC, anon/);
   });
+
+  await t.test('6. Falls back to memory & Supabase when localStorage is full/empty (no false "not found")', async () => {
+    const origWindow = (globalThis as any).window;
+    const quotaSample = { ...samplePending, id: 'PLSCF-2027-DELTEST6', qrToken: 'DLTST6' };
+    const fallbackSample = { ...samplePending, id: 'PLSCF-2027-DELTEST6B', qrToken: 'DLTS6B' };
+    const quotaStorage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+      removeItem: () => {},
+    };
+    (globalThis as any).window = {
+      localStorage: quotaStorage,
+      dispatchEvent: () => true,
+      CustomEvent: class CustomEvent {
+        constructor(public type: string, public init?: any) {}
+      },
+    };
+
+    try {
+      ManualRegistrationService.saveManualRegistrations([quotaSample]);
+      const rpcMock = mock.method(supabase, 'rpc', async () => ({
+        data: { success: true, id: quotaSample.id },
+        error: null,
+      }));
+      const approveRes = await ManualRegistrationService.verifyPaymentAndApproveRegistration(
+        quotaSample.id,
+        superAdmin,
+        'Verified with full localStorage'
+      );
+      assert.equal(approveRes.success, true, approveRes.error);
+      assert.equal(approveRes.registration?.registrationApprovalStatus, 'approved');
+      rpcMock.mock.restore();
+
+      // Now clear local cache completely and verify Supabase fallback resolves a brand-new row
+      ManualRegistrationService.saveManualRegistrations([]);
+      const fromMock = mock.method(supabase, 'from', (tbl: string) => {
+        if (tbl === 'manual_registrations') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: fallbackSample.id,
+                    full_name: fallbackSample.fullName,
+                    mobile_number: fallbackSample.mobileNumber,
+                    category: 'former',
+                    batch_name: 'SSC 2010',
+                    t_shirt_size: 'L',
+                    registration_fee: 1500,
+                    financial_amount: 1500,
+                    financial_method: 'Cash',
+                    payment_method: 'cash',
+                    payment_status: 'pending',
+                    registration_approval_status: 'pending',
+                    financial_approval_status: 'pending',
+                    qr_token: fallbackSample.qrToken,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        return { insert: async () => ({ error: null }) };
+      });
+      const rpcMock2 = mock.method(supabase, 'rpc', async () => ({
+        data: { success: true, id: fallbackSample.id },
+        error: null,
+      }));
+      const fallbackApprove = await ManualRegistrationService.approveRegistration(
+        fallbackSample.id,
+        superAdmin,
+        'Fallback DB lookup'
+      );
+      assert.equal(fallbackApprove.success, true, fallbackApprove.error);
+      fromMock.mock.restore();
+      rpcMock2.mock.restore();
+    } finally {
+      (globalThis as any).window = origWindow;
+    }
+  });
+
+  await t.test('7. updateRegistrationDetails persists all fields including financial, academic & parent', async () => {
+    const editSample = { ...samplePending, id: 'PLSCF-2027-DELTEST7', qrToken: 'DLTST7' };
+    ManualRegistrationService.saveManualRegistrations([editSample]);
+    let capturedPayload: Record<string, any> | null = null;
+    const fromMock = mock.method(supabase, 'from', (tbl: string) => ({
+      update: (payload: Record<string, any>) => {
+        if (tbl === 'manual_registrations') {
+          capturedPayload = payload;
+        }
+        return {
+          eq: async () => ({ error: null }),
+        };
+      },
+      insert: async () => ({ error: null }),
+    }));
+
+    const res = await ManualRegistrationService.updateRegistrationDetails(
+      editSample.id,
+      {
+        fullName: 'Updated Student Name',
+        fullNameBn: 'আপডেটেড নাম',
+        mobileNumber: '01711112222',
+        email: 'updated@example.com',
+        address: 'Dhaka',
+        gender: 'female',
+        bloodGroup: 'A+',
+        registrationCategory: 'former',
+        batchName: 'SSC 2012',
+        passingYear: '2012',
+        lastClassAttended: 'SSC',
+        tShirtSize: 'XL',
+        groupOrSection: 'Science',
+        rollNumber: '12',
+        studentId: 'SID-99',
+        hasParent: true,
+        parentName: 'Guardian Name',
+        parentRelation: 'Father',
+        parentAge: '55',
+        parentPhone: '01811112222',
+        parentFee: 1500,
+        financialAmount: 3000,
+        registrationFee: 1500,
+        paymentMethod: 'bkash',
+        financialMethod: 'bKash',
+        financialReference: 'TRX-ABC-123',
+        financialNotes: 'Edited by Super Admin',
+        notes: 'Full edit note',
+      },
+      superAdmin
+    );
+
+    assert.equal(res.success, true, res.error);
+    assert.ok(capturedPayload);
+    assert.equal(capturedPayload!['full_name'], 'Updated Student Name');
+    assert.equal(capturedPayload!['full_name_bn'], 'আপডেটেড নাম');
+    assert.equal(capturedPayload!['email'], 'updated@example.com');
+    assert.equal(capturedPayload!['gender'], 'female');
+    assert.equal(capturedPayload!['blood_group'], 'A+');
+    assert.equal(capturedPayload!['has_parent'], true);
+    assert.equal(capturedPayload!['parent_name'], 'Guardian Name');
+    assert.equal(capturedPayload!['financial_amount'], 3000);
+    assert.equal(capturedPayload!['payment_method'], 'bkash');
+    assert.equal(capturedPayload!['gateway_provider'], 'MANUAL_BKASH');
+    assert.equal(capturedPayload!['financial_reference'], 'TRX-ABC-123');
+    assert.equal(capturedPayload!['notes'], 'Full edit note');
+    fromMock.mock.restore();
+  });
 });

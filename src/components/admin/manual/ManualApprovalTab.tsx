@@ -124,6 +124,7 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
   const [selectedStudentForPhoto, setSelectedStudentForPhoto] = useState<RegistrationRecord | null>(null);
   const [editFormData, setEditFormData] = useState<Partial<RegistrationRecord>>({});
   const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
+  const [editModalError, setEditModalError] = useState<string | null>(null);
 
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
   const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
@@ -451,46 +452,85 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
     }
   };
 
-  // 5. Edit Registration Details
+  // 5. Edit Registration Details (Super Admin can edit all fields)
   const handleOpenEditModal = (rec: RegistrationRecord) => {
+    setEditModalError(null);
     setEditingRecord(rec);
     setEditFormData({
       fullName: rec.fullName,
+      fullNameBn: rec.fullNameBn || '',
       mobileNumber: rec.mobileNumber,
-      email: rec.email,
-      batchName: rec.batchName,
-      studentId: rec.studentId,
+      email: rec.email || '',
+      address: rec.address || '',
+      gender: rec.gender,
+      bloodGroup: rec.bloodGroup || '',
+      category: rec.category,
+      registrationCategory: rec.registrationCategory || rec.category,
+      batchName: rec.batchName || '',
+      passingYear: rec.passingYear || '',
+      lastClassAttended: rec.lastClassAttended || '',
+      currentClass: rec.currentClass || '',
+      groupOrSection: rec.groupOrSection || '',
+      rollNumber: rec.rollNumber || '',
+      studentId: rec.studentId || '',
       tShirtSize: rec.tShirtSize,
-      address: rec.address,
-      notes: rec.notes,
+      hasParent: Boolean(rec.hasParent),
+      parentName: rec.parentName || '',
+      parentRelation: rec.parentRelation || '',
+      parentAge: rec.parentAge ?? '',
+      parentPhone: rec.parentPhone || '',
+      parentFee: rec.parentFee ?? 0,
+      linkedStudentRegId: rec.linkedStudentRegId || '',
+      registrationFee: rec.registrationFee ?? 0,
+      financialAmount: rec.financialAmount ?? 0,
+      financialMethod: rec.financialMethod || 'Cash',
+      paymentMethod: rec.paymentMethod || 'cash',
+      financialReference: rec.financialReference || rec.transactionId || '',
+      transactionId: rec.transactionId || rec.financialReference || '',
+      financialDescription: rec.financialDescription || '',
+      financialNotes: rec.financialNotes || '',
+      notes: rec.notes || '',
     });
   };
 
   const handleSaveEdit = async () => {
     if (!editingRecord) return;
     setIsSubmittingEdit(true);
+    setEditModalError(null);
     try {
       const res = await ManualRegistrationService.updateRegistrationDetails(
         editingRecord.id,
         editFormData,
         {
           id: currentAdmin.id,
-          name: currentAdmin.fullName || currentAdmin.username,
+          name: currentAdmin.fullName || currentAdmin.username || 'Super Administrator',
           role: currentAdmin.role,
         }
       );
 
       if (res.success) {
+        if (res.registration) {
+          setManualRegistrations((prev) =>
+            prev.map((r) => (r.id === editingRecord.id ? res.registration! : r))
+          );
+        }
         showNotification(
           language === 'bn'
-            ? 'শিক্ষার্থীর তথ্য সফলভাবে আপডেট করা হয়েছে।'
-            : 'Registration details updated successfully.'
+            ? 'শিক্ষার্থীর সকল তথ্য সফলভাবে আপডেট করা হয়েছে।'
+            : 'All registration details updated successfully.'
         );
         setEditingRecord(null);
+        setEditModalError(null);
         handleRefresh();
       } else {
-        showNotification(res.error || 'Failed to update registration.', true);
+        const msg = res.error || 'Failed to update registration.';
+        setEditModalError(msg);
+        showNotification(msg, true);
       }
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to update registration.';
+      setEditModalError(msg);
+      showNotification(msg, true);
     } finally {
       setIsSubmittingEdit(false);
     }
@@ -1738,136 +1778,568 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
       )}
 
       {/* ========================================== */}
-      {/* MODAL 4: EDIT REGISTRATION DETAILS        */}
+      {/* MODAL 4: EDIT REGISTRATION DETAILS (FULL) */}
       {/* ========================================== */}
       {editingRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto">
-          <div className="relative w-full max-w-lg bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 my-8">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <div className="flex items-center gap-2">
-                <Edit2 className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-base font-black text-slate-900">
-                  {language === 'bn' ? 'শিক্ষার্থীর তথ্য সংশোধন' : 'Edit Registration Details'}
-                </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto">
+          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-200 my-6 flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center">
+                  <Edit2 className="w-4 h-4 text-indigo-600" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    {language === 'bn' ? 'সম্পূর্ণ নিবন্ধন তথ্য সংশোধন' : 'Edit Full Registration Details'}
+                  </h3>
+                  <p className="text-[11px] font-mono text-slate-500">
+                    {editingRecord.id} • QR: {editingRecord.qrToken}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setEditingRecord(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                disabled={isSubmittingEdit}
+                onClick={() => {
+                  setEditingRecord(null);
+                  setEditModalError(null);
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-3.5 text-xs">
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">
-                  {language === 'bn' ? 'শিক্ষার্থীর পূর্ণ নাম' : 'Full Name'}
-                </label>
-                <input
-                  type="text"
-                  value={editFormData.fullName || ''}
-                  onChange={(e) => setEditFormData({ ...editFormData, fullName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold"
-                />
+            <div className="p-6 overflow-y-auto space-y-5 text-xs">
+              {/* Section 1: Personal & Contact */}
+              <div className="space-y-3">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-indigo-700 border-b border-slate-100 pb-1">
+                  {language === 'bn' ? '১. ব্যক্তিগত ও যোগাযোগ তথ্য' : '1. Personal & Contact'}
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'পূর্ণ নাম (ইংরেজি) *' : 'Full Name (English) *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.fullName || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, fullName: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'পূর্ণ নাম (বাংলা)' : 'Full Name (Bangla)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.fullNameBn || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, fullNameBn: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'মোবাইল নম্বর *' : 'Mobile Number *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.mobileNumber || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, mobileNumber: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'লিঙ্গ' : 'Gender'}
+                    </label>
+                    <select
+                      value={editFormData.gender || ''}
+                      onChange={(e) =>
+                        setEditFormData({ ...editFormData, gender: (e.target.value || undefined) as any })
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="">Select</option>
+                      <option value="male">Male</option>
+                      <option value="female">Female</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'রক্তের গ্রুপ' : 'Blood Group'}
+                    </label>
+                    <select
+                      value={editFormData.bloodGroup || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, bloodGroup: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="">N/A</option>
+                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                        <option key={bg} value={bg}>
+                          {bg}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'ইমেইল' : 'Email'}
+                    </label>
+                    <input
+                      type="email"
+                      value={editFormData.email || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, email: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'ঠিকানা' : 'Address'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.address || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">
-                    {language === 'bn' ? 'মোবাইল নম্বর' : 'Mobile Number'}
-                  </label>
-                  <input
-                    type="text"
-                    value={editFormData.mobileNumber || ''}
-                    onChange={(e) => setEditFormData({ ...editFormData, mobileNumber: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold"
-                  />
+              {/* Section 2: Academic & Category */}
+              <div className="space-y-3">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-indigo-700 border-b border-slate-100 pb-1">
+                  {language === 'bn' ? '২. একাডেমিক, ক্যাটাগরি ও টি-শার্ট' : '2. Academic, Category & Merch'}
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'ক্যাটাগরি' : 'Category'}
+                    </label>
+                    <select
+                      value={editFormData.registrationCategory || editFormData.category || 'former'}
+                      onChange={(e) => {
+                        const val = e.target.value as 'former' | 'current' | 'guardian';
+                        setEditFormData({
+                          ...editFormData,
+                          registrationCategory: val,
+                          category: val === 'current' ? 'current' : 'former',
+                        });
+                      }}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="former">Former Student</option>
+                      <option value="current">Current Student</option>
+                      <option value="guardian">Guardian</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'ব্যাচ নাম' : 'Batch Name'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.batchName || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, batchName: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'পাশের বছর' : 'Passing Year'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.passingYear || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, passingYear: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">
-                    {language === 'bn' ? 'স্টুডেন্ট আইডি' : 'Student ID'}
-                  </label>
-                  <input
-                    type="text"
-                    value={editFormData.studentId || ''}
-                    onChange={(e) => setEditFormData({ ...editFormData, studentId: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'সর্বশেষ শ্রেণি' : 'Last Class Attended'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.lastClassAttended || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, lastClassAttended: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'বর্তমান শ্রেণি' : 'Current Class'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.currentClass || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, currentClass: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'টি-শার্ট সাইজ' : 'T-Shirt Size'}
+                    </label>
+                    <select
+                      value={editFormData.tShirtSize || 'L'}
+                      onChange={(e) => setEditFormData({ ...editFormData, tShirtSize: e.target.value as any })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="S">S</option>
+                      <option value="M">M</option>
+                      <option value="L">L</option>
+                      <option value="XL">XL</option>
+                      <option value="XXL">XXL</option>
+                      <option value="XXXL">XXXL</option>
+                      <option value="Oversize 50">Oversize 50</option>
+                      <option value="N/A">N/A</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'স্টুডেন্ট আইডি' : 'Student ID'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.studentId || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, studentId: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'গ্রুপ / শাখা' : 'Group / Section'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.groupOrSection || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, groupOrSection: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'রোল নম্বর' : 'Roll Number'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.rollNumber || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, rollNumber: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">
-                    {language === 'bn' ? 'ব্যাচ / পাশের বছর' : 'Batch / Passing Year'}
-                  </label>
-                  <input
-                    type="text"
-                    value={editFormData.batchName || ''}
-                    onChange={(e) => setEditFormData({ ...editFormData, batchName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold"
-                  />
+              {/* Section 3: Payment & Financial (Super Admin) */}
+              {isSuperAdmin && (
+                <div className="space-y-3">
+                  <h4 className="text-[11px] font-black uppercase tracking-wider text-emerald-700 border-b border-slate-100 pb-1">
+                    {language === 'bn' ? '৩. পেমেন্ট ও আর্থিক তথ্য' : '3. Payment & Financial'}
+                  </h4>
+
+                  {editingRecord.financePostingStatus === 'POSTED' && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        {language === 'bn'
+                          ? 'এই রেকর্ডটি ইতোমধ্যে Central Finance-এ পোস্ট করা হয়েছে। টাকার অঙ্ক পরিবর্তন করলে মূল লেজার স্বয়ংক্রিয়ভাবে পরিবর্তিত হবে না; প্রয়োজনে ডিলিট করে নতুন করে এন্ট্রি করুন।'
+                          : 'This record is already posted to Central Finance. Editing the amount here updates the registration record only; delete & re-submit if you need to re-post Central Finance ledger entries.'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'জমা টাকার পরিমাণ (৳)' : 'Payment Amount (৳)'}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editFormData.financialAmount ?? 0}
+                        onChange={(e) =>
+                          setEditFormData({
+                            ...editFormData,
+                            financialAmount: e.target.value === '' ? 0 : Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-bold text-emerald-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'রেজিস্ট্রেশন ফি (৳)' : 'Registration Fee (৳)'}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={editFormData.registrationFee ?? 0}
+                        onChange={(e) =>
+                          setEditFormData({
+                            ...editFormData,
+                            registrationFee: e.target.value === '' ? 0 : Number(e.target.value),
+                          })
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'পেমেন্ট মাধ্যম' : 'Payment Method'}
+                      </label>
+                      <select
+                        value={editFormData.paymentMethod || 'cash'}
+                        onChange={(e) => {
+                          const pm = e.target.value as any;
+                          const labelMap: Record<string, string> = {
+                            cash: 'Cash',
+                            bkash: 'bKash',
+                            nagad: 'Nagad',
+                            rocket: 'Rocket',
+                            card: 'Card',
+                            bank_transfer: 'Bank Transfer',
+                            paystation: 'PayStation',
+                          };
+                          setEditFormData({
+                            ...editFormData,
+                            paymentMethod: pm,
+                            financialMethod: labelMap[pm] || pm,
+                          });
+                        }}
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      >
+                        <option value="cash">Cash</option>
+                        <option value="bkash">bKash</option>
+                        <option value="nagad">Nagad</option>
+                        <option value="rocket">Rocket</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                        <option value="card">Card</option>
+                        <option value="paystation">PayStation</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'ট্রানজেকশন / রেফারেন্স আইডি' : 'Transaction / Reference ID'}
+                      </label>
+                      <input
+                        type="text"
+                        value={editFormData.financialReference || ''}
+                        onChange={(e) =>
+                          setEditFormData({
+                            ...editFormData,
+                            financialReference: e.target.value,
+                            transactionId: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'আর্থিক বিবরণ' : 'Payment Description'}
+                      </label>
+                      <input
+                        type="text"
+                        value={editFormData.financialDescription || ''}
+                        onChange={(e) => setEditFormData({ ...editFormData, financialDescription: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'আর্থিক নোট' : 'Financial Notes'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.financialNotes || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, financialNotes: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Section 4: Guardian / Parent Pass */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-1">
+                  <h4 className="text-[11px] font-black uppercase tracking-wider text-amber-700">
+                    {language === 'bn' ? '৪. অভিভাবক / প্যারেন্ট পাস তথ্য' : '4. Guardian / Parent Pass'}
+                  </h4>
+                  {editFormData.registrationCategory !== 'guardian' && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editFormData.hasParent)}
+                        onChange={(e) => setEditFormData({ ...editFormData, hasParent: e.target.checked })}
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>{language === 'bn' ? 'অভিভাবক যুক্ত' : 'Has Parent Pass'}</span>
+                    </label>
+                  )}
                 </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">
-                    {language === 'bn' ? 'টি-শার্ট সাইজ' : 'T-Shirt Size'}
-                  </label>
-                  <select
-                    value={editFormData.tShirtSize || 'L'}
-                    onChange={(e) => setEditFormData({ ...editFormData, tShirtSize: e.target.value as any })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold"
-                  >
-                    <option value="S">S</option>
-                    <option value="M">M</option>
-                    <option value="L">L</option>
-                    <option value="XL">XL</option>
-                    <option value="XXL">XXL</option>
-                    <option value="XXXL">XXXL</option>
-                    <option value="Oversize 50">Oversize 50</option>
-                  </select>
-                </div>
+                {editFormData.registrationCategory === 'guardian' && (
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      {language === 'bn' ? 'সংযুক্ত শিক্ষার্থী রেজিস্ট্রেশন আইডি' : 'Linked Student Reg ID'}
+                    </label>
+                    <input
+                      type="text"
+                      value={editFormData.linkedStudentRegId || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, linkedStudentRegId: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
+
+                {(editFormData.hasParent || editFormData.registrationCategory === 'guardian') && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'অভিভাবকের নাম' : 'Parent / Guardian Name'}
+                      </label>
+                      <input
+                        type="text"
+                        value={editFormData.parentName || ''}
+                        onChange={(e) => setEditFormData({ ...editFormData, parentName: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'সম্পর্ক' : 'Relation'}
+                      </label>
+                      <select
+                        value={editFormData.parentRelation || ''}
+                        onChange={(e) => setEditFormData({ ...editFormData, parentRelation: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      >
+                        <option value="">Select</option>
+                        <option value="Father">Father</option>
+                        <option value="Mother">Mother</option>
+                        <option value="Sister">Sister</option>
+                        <option value="Husband">Husband</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {language === 'bn' ? 'অভিভাবকের মোবাইল' : 'Parent Phone'}
+                      </label>
+                      <input
+                        type="text"
+                        value={editFormData.parentPhone || ''}
+                        onChange={(e) => setEditFormData({ ...editFormData, parentPhone: e.target.value })}
+                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="font-bold text-slate-700 block mb-1">
+                          {language === 'bn' ? 'বয়স' : 'Age'}
+                        </label>
+                        <input
+                          type="text"
+                          value={editFormData.parentAge ?? ''}
+                          onChange={(e) => setEditFormData({ ...editFormData, parentAge: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-bold text-slate-700 block mb-1">
+                          {language === 'bn' ? 'ফি (৳)' : 'Fee (৳)'}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={editFormData.parentFee ?? 0}
+                          onChange={(e) =>
+                            setEditFormData({
+                              ...editFormData,
+                              parentFee: e.target.value === '' ? 0 : Number(e.target.value),
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">
-                  {language === 'bn' ? 'অতিরিক্ত নোট' : 'Admin Notes'}
-                </label>
+              {/* Section 5: Admin Notes */}
+              <div className="space-y-2">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-600 border-b border-slate-100 pb-1">
+                  {language === 'bn' ? '৫. অতিরিক্ত নোট' : '5. Admin Notes'}
+                </h4>
                 <textarea
                   value={editFormData.notes || ''}
                   onChange={(e) => setEditFormData({ ...editFormData, notes: e.target.value })}
                   rows={2}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-medium"
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setEditingRecord(null)}
-                  disabled={isSubmittingEdit}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors"
-                >
-                  {language === 'bn' ? 'বাতিল' : 'Cancel'}
-                </button>
+              {editModalError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{editModalError}</span>
+                </div>
+              )}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={handleSaveEdit}
-                  disabled={isSubmittingEdit}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white transition-colors shadow-xs"
-                >
-                  {isSubmittingEdit
-                    ? language === 'bn'
-                      ? 'সংরক্ষণ হচ্ছে...'
-                      : 'Saving...'
-                    : language === 'bn'
-                    ? 'পরিবর্তন সংরক্ষণ করুন'
-                    : 'Save Changes'}
-                </button>
-              </div>
+            <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-slate-100 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRecord(null);
+                  setEditModalError(null);
+                }}
+                disabled={isSubmittingEdit}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {language === 'bn' ? 'বাতিল' : 'Cancel'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveEdit}
+                disabled={isSubmittingEdit}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white transition-colors shadow-xs cursor-pointer"
+              >
+                {isSubmittingEdit ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{language === 'bn' ? 'সংরক্ষণ হচ্ছে...' : 'Saving...'}</span>
+                  </>
+                ) : (
+                  <span>{language === 'bn' ? 'সকল পরিবর্তন সংরক্ষণ করুন' : 'Save All Changes'}</span>
+                )}
+              </button>
             </div>
           </div>
         </div>
