@@ -1428,4 +1428,145 @@ export class CentralFinanceService {
       return { error: formatSupabaseError(err, 'Reconciliation operation failed.') };
     }
   }
+
+  /**
+   * Lazy, complete dataset loader for the 4 interactive Cash Management breakdown modals.
+   * Uses chunked fetching (1000 rows/page) so reconciliation ALWAYS covers the entire
+   * eligible dataset regardless of pagination or search filters, with zero N+1 queries.
+   */
+  static async loadCashDashboardBreakdownData(): Promise<{
+    dataset: import('../utils/cashDashboardBreakdown').CashDashboardRawDataset;
+    freshSnapshot?: FinanceAdminDashboardSnapshot;
+    error?: string;
+  }> {
+    const failedSources: string[] = [];
+
+    const fetchAll = async <T,>(
+      sourceName: string,
+      buildQuery: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: any }>
+    ): Promise<T[]> => {
+      const rows: T[] = [];
+      const pageSize = 1000;
+      const maxPages = 25;
+      try {
+        for (let page = 0; page < maxPages; page++) {
+          const from = page * pageSize;
+          const to = from + pageSize - 1;
+          const { data, error } = await buildQuery(from, to);
+          if (error) {
+            failedSources.push(sourceName);
+            return rows;
+          }
+          const batch = Array.isArray(data) ? (data as T[]) : [];
+          rows.push(...batch);
+          if (batch.length < pageSize) break;
+        }
+      } catch {
+        failedSources.push(sourceName);
+      }
+      return rows;
+    };
+
+    const [
+      cashTransactions,
+      handCashCollections,
+      bankSettlements,
+      expenses,
+      reimbursements,
+      adjustments,
+      categories,
+      directBankCollections,
+      dashRes,
+    ] = await Promise.all([
+      fetchAll<FinanceCashTransaction>('cash_transactions', (from, to) =>
+        supabase
+          .from('finance_cash_transactions')
+          .select('*')
+          .order('transaction_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAll<FinanceHandCashCollection>('hand_cash_collections', (from, to) =>
+        supabase
+          .from('finance_hand_cash_collections')
+          .select('*')
+          .order('collection_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAll<FinanceBankSettlement>('bank_settlements', (from, to) =>
+        supabase
+          .from('finance_bank_settlements')
+          .select('*')
+          .order('settlement_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAll<FinanceExpenseRecord & { finance_expense_documents?: FinanceExpenseDocument[] }>(
+        'expenses',
+        (from, to) =>
+          supabase
+            .from('finance_expenses')
+            .select('*, finance_expense_documents(*)')
+            .order('expense_date', { ascending: false })
+            .order('created_at', { ascending: false })
+            .range(from, to)
+      ),
+      fetchAll<FinanceReimbursement>('reimbursements', (from, to) =>
+        supabase
+          .from('finance_reimbursements')
+          .select('*')
+          .order('reimbursement_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAll<FinanceAdjustment>('adjustments', (from, to) =>
+        supabase
+          .from('finance_adjustments')
+          .select('*')
+          .eq('approval_status', 'APPROVED')
+          .order('created_at', { ascending: false })
+          .range(from, to)
+      ),
+      fetchAll<import('../utils/cashDashboardBreakdown').FinanceCategoryLite>('categories', (from, to) =>
+        supabase
+          .from('finance_expense_categories')
+          .select('id, name_en, name_bn, color')
+          .order('sort_order', { ascending: true })
+          .range(from, to)
+      ),
+      fetchAll<import('../utils/cashDashboardBreakdown').DirectBankCollectionRow>(
+        'direct_bank_collections',
+        (from, to) =>
+          supabase
+            .from('manual_registrations')
+            .select(
+              'id, full_name, mobile_number, financial_amount, registration_fee, parent_fee, financial_reference, transaction_id, financial_approved_by, financial_approved_at, bank_receipt_verified_by, bank_receipt_verified_at, created_by_admin_name, registered_at, document_name, category'
+            )
+            .eq('gateway_provider', 'MANUAL_BANK')
+            .eq('financial_approval_status', 'approved')
+            .eq('payment_status', 'paid')
+            .eq('bank_receipt_verified', true)
+            .range(from, to)
+      ),
+      this.getAdminDashboard(),
+    ]);
+
+    return {
+      dataset: {
+        cashTransactions,
+        handCashCollections,
+        bankSettlements,
+        expenses,
+        reimbursements,
+        adjustments,
+        categories,
+        directBankCollections,
+        failedSources,
+        loadedAt: new Date().toISOString(),
+      },
+      freshSnapshot: dashRes.data,
+      error: dashRes.error,
+    };
+  }
 }

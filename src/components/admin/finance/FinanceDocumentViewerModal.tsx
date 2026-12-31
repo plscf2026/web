@@ -31,6 +31,7 @@ interface FinanceDocumentViewerModalProps {
   expenseCode: string;
   language?: Language;
   isAdminMode?: boolean;
+  readOnly?: boolean;
   onUpdated?: () => void;
 }
 
@@ -42,6 +43,7 @@ export const FinanceDocumentViewerModal: React.FC<FinanceDocumentViewerModalProp
   expenseCode,
   language = 'en',
   isAdminMode = true,
+  readOnly = false,
   onUpdated,
 }) => {
   const isBn = language === 'bn';
@@ -257,7 +259,7 @@ export const FinanceDocumentViewerModal: React.FC<FinanceDocumentViewerModalProp
               )}
             </div>
 
-            {isAdminMode && (
+            {isAdminMode && !readOnly && (
               <div className="flex flex-wrap items-center gap-2">
                 {activeDoc.is_current && (
                   <button
@@ -286,7 +288,7 @@ export const FinanceDocumentViewerModal: React.FC<FinanceDocumentViewerModalProp
           </div>
 
           {/* Replace Document Drawer */}
-          {isAdminMode && replacing && (
+          {isAdminMode && !readOnly && replacing && (
             <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-3">
               <p className="text-xs font-bold text-amber-950">
                 {isBn
@@ -315,7 +317,7 @@ export const FinanceDocumentViewerModal: React.FC<FinanceDocumentViewerModalProp
           )}
 
           {/* Admin Document Verification & Public Visibility Controls */}
-          {isAdminMode && activeDoc.is_current && (
+          {isAdminMode && !readOnly && activeDoc.is_current && (
             <div className="bg-white p-3.5 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-bold text-slate-700">Verification:</span>

@@ -9,6 +9,7 @@ import {
   Banknote,
   Pencil,
   Trash2,
+  ArrowUpRight,
 } from 'lucide-react';
 import {
   FinanceAdjustment,
@@ -32,6 +33,8 @@ import { formatBdtAmount } from '../../../utils/centralFinanceRules';
 import { GlobalPagination } from '../../common/GlobalPagination';
 import { FinanceDocumentViewerModal } from './FinanceDocumentViewerModal';
 import { FinanceHandCashModal } from './FinanceHandCashModal';
+import { CashBreakdownModal } from './CashBreakdownModal';
+import { CashDashboardCardType } from '../../../utils/cashDashboardBreakdown';
 import { Language } from '../../../types';
 
 /* ── 1. BANK SETTLEMENTS VIEW (WITH WEEKLY/MONTHLY REPORTS) ── */
@@ -213,6 +216,7 @@ export const FinanceCashManagementView: React.FC<{
   const [deletingHandCash, setDeletingHandCash] = useState<FinanceHandCashCollection | null>(null);
   const [deleteReason, setDeleteReason] = useState('Deleted by Super Admin');
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [activeBreakdownCard, setActiveBreakdownCard] = useState<CashDashboardCardType | null>(null);
   const [txType, setTxType] = useState<
     | 'CASH_RECEIVED'
     | 'CASH_TO_BANK'
@@ -335,28 +339,87 @@ export const FinanceCashManagementView: React.FC<{
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <div className="p-4 rounded-2xl bg-emerald-900 text-white">
-          <span className="text-[10px] font-bold uppercase text-emerald-200 block">Available Cash Balance</span>
-          <strong className="text-xl font-mono font-black">{formatBdtAmount(snapshot.metrics.availableCashBalance)}</strong>
-        </div>
-        <div className="p-4 rounded-2xl bg-slate-900 text-white">
-          <span className="text-[10px] font-bold uppercase text-slate-300 block">Available Bank Balance</span>
-          <strong className="text-xl font-mono font-black">{formatBdtAmount(snapshot.metrics.availableBankBalance)}</strong>
-        </div>
-        <div className="p-4 rounded-2xl bg-white border border-slate-200">
-          <span className="text-[10px] font-bold uppercase text-slate-500 block">Approved Cash Expenses</span>
-          <strong className="text-xl font-mono font-black text-slate-900">{formatBdtAmount(snapshot.metrics.cashExpenses)}</strong>
-        </div>
-        <div className="p-4 rounded-2xl bg-white border border-slate-200">
-          <span className="text-[10px] font-bold uppercase text-slate-500 block">
-            Internal Transfers (C→B / B→C)
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveBreakdownCard('cash_balance')}
+          aria-label="View Available Cash Balance breakdown and reconciliation"
+          className="group text-left p-4 rounded-2xl bg-emerald-900 text-white cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:bg-emerald-800/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 flex flex-col justify-between min-h-[112px] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+        >
+          <div className="w-full flex items-start justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-200">
+              Available Cash Balance
+            </span>
+            <ArrowUpRight className="w-4 h-4 text-emerald-300 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+          </div>
+          <strong className="text-xl sm:text-2xl font-mono font-black tabular-nums break-words mt-2">
+            {formatBdtAmount(snapshot.metrics.availableCashBalance)}
+          </strong>
+          <span className="text-[10px] font-semibold text-emerald-200/90 mt-2 inline-flex items-center gap-1">
+            {isBn ? 'বিস্তারিত হিসাব দেখুন' : 'View Details & Verify'} →
           </span>
-          <strong className="text-base sm:text-lg font-mono font-black text-indigo-700 block mt-0.5">
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveBreakdownCard('bank_balance')}
+          aria-label="View Available Bank Balance breakdown and reconciliation"
+          className="group text-left p-4 rounded-2xl bg-slate-900 text-white cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 flex flex-col justify-between min-h-[112px] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+        >
+          <div className="w-full flex items-start justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-slate-300">
+              Available Bank Balance
+            </span>
+            <ArrowUpRight className="w-4 h-4 text-sky-300 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+          </div>
+          <strong className="text-xl sm:text-2xl font-mono font-black tabular-nums break-words mt-2">
+            {formatBdtAmount(snapshot.metrics.availableBankBalance)}
+          </strong>
+          <span className="text-[10px] font-semibold text-slate-300/90 mt-2 inline-flex items-center gap-1">
+            {isBn ? 'ব্যাংক স্টেটমেন্ট দেখুন' : 'View Details & Verify'} →
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveBreakdownCard('cash_expenses')}
+          aria-label="View Approved Cash Expenses breakdown by category"
+          className="group text-left p-4 rounded-2xl bg-white border border-slate-200 text-slate-900 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 flex flex-col justify-between min-h-[112px] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+        >
+          <div className="w-full flex items-start justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              Approved Cash Expenses
+            </span>
+            <ArrowUpRight className="w-4 h-4 text-rose-500 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+          </div>
+          <strong className="text-xl sm:text-2xl font-mono font-black text-slate-900 tabular-nums break-words mt-2">
+            {formatBdtAmount(snapshot.metrics.cashExpenses)}
+          </strong>
+          <span className="text-[10px] font-semibold text-rose-700 mt-2 inline-flex items-center gap-1">
+            {isBn ? 'ক্যাটাগরি অনুযায়ী দেখুন' : 'View by Category'} →
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveBreakdownCard('internal_transfers')}
+          aria-label="View Internal Transfers Cash to Bank and Bank to Cash breakdown"
+          className="group text-left p-4 rounded-2xl bg-white border border-slate-200 text-slate-900 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 flex flex-col justify-between min-h-[112px] motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+        >
+          <div className="w-full flex items-start justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              Internal Transfers (C→B / B→C)
+            </span>
+            <ArrowUpRight className="w-4 h-4 text-indigo-500 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+          </div>
+          <strong className="text-base sm:text-lg font-mono font-black text-indigo-700 tabular-nums break-words mt-2">
             {formatBdtAmount(snapshot.metrics.cashToBankTransfers || 0)} /{' '}
             {formatBdtAmount(snapshot.metrics.bankToCashTransfers || 0)}
           </strong>
-        </div>
+          <span className="text-[10px] font-semibold text-indigo-700 mt-2 inline-flex items-center gap-1">
+            {isBn ? 'ট্রান্সফার তালিকা দেখুন' : 'View Transfers'} →
+          </span>
+        </button>
       </div>
 
       {error && (
@@ -540,6 +603,15 @@ export const FinanceCashManagementView: React.FC<{
           void load();
           onChanged();
         }}
+      />
+
+      {/* Interactive Read-Only Financial Breakdown & Reconciliation Modal */}
+      <CashBreakdownModal
+        isOpen={Boolean(activeBreakdownCard)}
+        cardType={activeBreakdownCard}
+        snapshot={snapshot}
+        language={language}
+        onClose={() => setActiveBreakdownCard(null)}
       />
 
       {/* Delete Hand Cash Confirmation Modal (100% DB-backed via rpc_finance_delete_hand_cash) */}
