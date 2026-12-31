@@ -96,6 +96,17 @@ export interface ManualApprovalResult {
   error?: string;
 }
 
+export interface ManualDeleteResult {
+  success: boolean;
+  id?: string;
+  deletedMainRows?: number;
+  deletedGuardianRows?: number;
+  voidedHandCashCollections?: number;
+  voidedCashTransactions?: number;
+  voidedBankSettlements?: number;
+  error?: string;
+}
+
 export interface StudentGuardianLookupResult {
   success: boolean;
   source?: 'registrations_2027' | 'manual_registrations';
@@ -162,12 +173,22 @@ function readManualStorage(): RegistrationRecord[] {
 
 function writeManualStorage(records: RegistrationRecord[]): void {
   const json = JSON.stringify(records);
+  memoryManualStore[MANUAL_REG_STORAGE_KEY] = json;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(MANUAL_REG_STORAGE_KEY, json);
+      try {
+        window.localStorage.setItem(MANUAL_REG_STORAGE_KEY, json);
+      } catch {
+        // Fallback when inline base64 documentUrl blobs exceed localStorage quota (keeps full copy in memory & Supabase)
+        const slim = records.map((r) =>
+          r.documentUrl && r.documentUrl.startsWith('data:') && r.documentUrl.length > 50000
+            ? { ...r, documentUrl: undefined }
+            : r
+        );
+        window.localStorage.setItem(MANUAL_REG_STORAGE_KEY, JSON.stringify(slim));
+      }
     }
   } catch {}
-  memoryManualStore[MANUAL_REG_STORAGE_KEY] = json;
   if (typeof window !== 'undefined') {
     try {
       window.dispatchEvent(new CustomEvent(EVENT_MANUAL_REG_SYNC, { detail: records }));
@@ -313,17 +334,8 @@ export class ManualRegistrationService {
           ...fromRegistrationDbRow(row),
           isManualRegistration: true,
         }));
-        const existingLocal = readManualStorage();
-        const merged = new Map<string, RegistrationRecord>();
-        for (const r of mapped) merged.set(r.id, r);
-        for (const local of existingLocal) {
-          if (!merged.has(local.id)) {
-            merged.set(local.id, local);
-          }
-        }
-        const list = Array.from(merged.values());
-        writeManualStorage(list);
-        return list;
+        writeManualStorage(mapped);
+        return mapped;
       }
     } catch (err) {
       console.warn('[ManualRegistrationService] syncFromSupabase notice:', err);
@@ -1035,15 +1047,19 @@ export class ManualRegistrationService {
       // 3. Idempotently transfer/synchronize into Main Registration Store (AppStore -> registrations_2027)
       this.syncApprovedRecordToMainAndCards(approvedRecord);
 
-      await FinancialService.recordAuditLog({
-        entity_type: 'budget',
-        entity_id: existing.id,
-        action: 'update',
-        updated_amount: verifiedTotal,
-        reason: `Payment verified (BDT ${verifiedTotal}) & Registration "${existing.id}" APPROVED by Super Admin ${superAdminUser.name}. Synced to Main Database & Centralized Card Management; QR activated.`,
-        performed_by: superAdminUser.id,
-        performed_by_name: superAdminUser.name,
-      });
+      try {
+        await FinancialService.recordAuditLog({
+          entity_type: 'budget',
+          entity_id: existing.id,
+          action: 'update',
+          updated_amount: verifiedTotal,
+          reason: `Payment verified (BDT ${verifiedTotal}) & Registration "${existing.id}" APPROVED by Super Admin ${superAdminUser.name}. Synced to Main Database & Centralized Card Management; QR activated.`,
+          performed_by: superAdminUser.id,
+          performed_by_name: superAdminUser.name,
+        });
+      } catch (auditErr) {
+        console.warn('[ManualRegistrationService] Non-fatal audit log warning:', auditErr);
+      }
 
       return { success: true, registration: approvedRecord };
     } catch (error: any) {
@@ -1221,6 +1237,86 @@ export class ManualRegistrationService {
       return { success: true, registration: updatedRecord };
     } catch (error: any) {
       return { success: false, error: error.message || 'Failed to reject registration.' };
+    }
+  }
+
+  /**
+   * Super Admin permanently deletes a manual registration (pending/unapproved, approved, or rejected).
+   * Atomically voids any linked Central Finance hand cash / bank postings and deletes any synced
+   * Main DB / Guardian DB rows via `rpc_delete_manual_registration`.
+   */
+  static async deleteManualRegistration(
+    registrationId: string,
+    reason: string,
+    superAdminUser: { id: string; name: string; role?: string }
+  ): Promise<ManualDeleteResult> {
+    try {
+      if (superAdminUser.role && superAdminUser.role.toLowerCase() !== 'super_admin') {
+        return {
+          success: false,
+          error: 'UNAUTHORIZED: Only Super Admin may permanently delete manual registrations.',
+        };
+      }
+
+      const cleanId = (registrationId || '').trim().toUpperCase();
+      const cleanReason = sanitizeInput(reason || '').trim();
+      if (!cleanId) {
+        return { success: false, error: 'Registration ID is required.' };
+      }
+      if (!cleanReason) {
+        return { success: false, error: 'A deletion reason is mandatory for audit integrity.' };
+      }
+
+      const existing = this.getManualRegistrations().find((r) => r.id.toUpperCase() === cleanId);
+      const targetId = existing?.id || registrationId.trim();
+
+      // 1. Authoritative backend RPC first (fail closed on any DB/RLS/permission error)
+      const rpcOutcome = await executeAuthoritativeRpc<{
+        success?: boolean;
+        id?: string;
+        deleted_main_rows?: number;
+        deleted_guardian_rows?: number;
+        voided_hand_cash_collections?: number;
+        voided_cash_transactions?: number;
+        voided_bank_settlements?: number;
+      }>('rpc_delete_manual_registration', {
+        p_id: targetId,
+        p_reason: cleanReason,
+        p_admin_id: superAdminUser.id,
+        p_admin_name: superAdminUser.name,
+      });
+
+      if (!rpcOutcome.ok) {
+        return { success: false, error: rpcOutcome.error };
+      }
+
+      // 2. Remove from dedicated manual cache (memory + localStorage) and broadcast sync event
+      const remainingManual = this.getManualRegistrations().filter(
+        (r) => r.id.toUpperCase() !== cleanId
+      );
+      writeManualStorage(remainingManual);
+
+      // 3. Remove from Main AppStore & ID Card cache if synced (server deletion already done atomically by RPC)
+      const mainList = AppStore.getRegistrations();
+      if (mainList.some((r) => r.id.toUpperCase() === cleanId)) {
+        AppStore.markRegistrationDeleted(targetId);
+        AppStore.saveRegistrations(mainList.filter((r) => r.id.toUpperCase() !== cleanId));
+      }
+      try {
+        IdCardStore.removeCardByRegistrationId(targetId);
+      } catch {}
+
+      return {
+        success: true,
+        id: targetId,
+        deletedMainRows: Number(rpcOutcome.data?.deleted_main_rows || 0),
+        deletedGuardianRows: Number(rpcOutcome.data?.deleted_guardian_rows || 0),
+        voidedHandCashCollections: Number(rpcOutcome.data?.voided_hand_cash_collections || 0),
+        voidedCashTransactions: Number(rpcOutcome.data?.voided_cash_transactions || 0),
+        voidedBankSettlements: Number(rpcOutcome.data?.voided_bank_settlements || 0),
+      };
+    } catch (error: any) {
+      return { success: false, error: error.message || 'Failed to delete manual registration.' };
     }
   }
 

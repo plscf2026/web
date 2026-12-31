@@ -27,6 +27,8 @@ import {
   Eye,
   XCircle,
   Users,
+  Trash2,
+  Loader2,
 } from 'lucide-react';
 import {
   Language,
@@ -94,6 +96,8 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'former' | 'current'>('all');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<'all' | 'cash' | 'bkash' | 'bank transfer'>('all');
 
+  const isSuperAdmin = (currentAdmin.role || '').toLowerCase() === 'super_admin';
+
   // Modal states
   const [viewTicketRecord, setViewTicketRecord] = useState<RegistrationRecord | null>(null);
   const [viewSlipRecord, setViewSlipRecord] = useState<RegistrationRecord | null>(null);
@@ -104,6 +108,17 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
   const [rejectingFinRecord, setRejectingFinRecord] = useState<RegistrationRecord | null>(null);
   const [financialRejectionReason, setFinancialRejectionReason] = useState('');
   const [isSubmittingFinRejection, setIsSubmittingFinRejection] = useState(false);
+
+  const [deletingRecord, setDeletingRecord] = useState<RegistrationRecord | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [isSubmittingDelete, setIsSubmittingDelete] = useState(false);
+
+  const [confirmAction, setConfirmAction] = useState<{
+    type: 'verify_and_approve' | 'approve_reg' | 'approve_fin';
+    record: RegistrationRecord;
+  } | null>(null);
+  const [isProcessingConfirm, setIsProcessingConfirm] = useState(false);
+  const [confirmModalError, setConfirmModalError] = useState<string | null>(null);
 
   const [editingRecord, setEditingRecord] = useState<RegistrationRecord | null>(null);
   const [selectedStudentForPhoto, setSelectedStudentForPhoto] = useState<RegistrationRecord | null>(null);
@@ -116,10 +131,10 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
   const showNotification = (msg: string, isError = false) => {
     if (isError) {
       setActionErrorMsg(msg);
-      setTimeout(() => setActionErrorMsg(null), 5000);
+      setTimeout(() => setActionErrorMsg(null), 7000);
     } else {
       setActionSuccessMsg(msg);
-      setTimeout(() => setActionSuccessMsg(null), 4000);
+      setTimeout(() => setActionSuccessMsg(null), 5000);
     }
   };
 
@@ -211,59 +226,112 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
   // ==========================================
 
   // 0. Unified Verify Payment & Approve Registration + Transfer to Main DB + Activate QR & Card Management
-  const handleVerifyPaymentAndApprove = async (rec: RegistrationRecord) => {
-    const amt = Number(rec.financialAmount) || Number(rec.registrationFee) || 0;
-    const methodLabel = rec.financialMethod || rec.paymentMethod || 'Cash';
-    const refText = rec.financialReference ? ` (Ref: ${rec.financialReference})` : '';
-    const confirm = window.confirm(
-      language === 'bn'
-        ? `আপনি কি নিশ্চিত যে ${rec.fullName} এর ${methodLabel} পেমেন্ট (৳${amt}${refText}) যাচাই করে রেজিস্ট্রেশন অনুমোদন করতে চান? এটি মূল ডাটাবেজে যুক্ত হয়ে QR কোড ও কেন্দ্রীয় কার্ড সিস্টেমে সক্রিয় হবে।`
-        : `Verify ${methodLabel} payment (৳${amt}${refText}) and approve registration for ${rec.fullName}? This transfers the record to the Main Database, activates the QR code, and publishes it to Centralized Card Management.`
-    );
-    if (!confirm) return;
-
-    const res = await ManualRegistrationService.verifyPaymentAndApproveRegistration(
-      rec.id,
-      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
-      `Payment (${methodLabel} ৳${amt}) verified & registration approved by Super Admin ${currentAdmin.fullName || currentAdmin.username}`
-    );
-
-    if (res.success) {
-      showNotification(
-        language === 'bn'
-          ? `পেমেন্ট যাচাই ও ${rec.fullName} এর নিবন্ধন অনুমোদিত! মূল ডাটাবেজ ও কার্ড সিস্টেমে যুক্ত হয়েছে।`
-          : `Payment verified & ${rec.fullName} approved! Synced to Main DB, Centralized Cards, and QR activated.`
-      );
-      handleRefresh();
-    } else {
-      showNotification(res.error || 'Failed to verify payment and approve registration.', true);
-    }
+  const handleVerifyPaymentAndApprove = (rec: RegistrationRecord) => {
+    setConfirmModalError(null);
+    setConfirmAction({ type: 'verify_and_approve', record: rec });
   };
 
   // 1. Approve Registration (Activates QR Code)
-  const handleApproveRegistration = async (rec: RegistrationRecord) => {
-    const confirm = window.confirm(
-      language === 'bn'
-        ? `আপনি কি নিশ্চিত যে শিক্ষার্থী ${rec.fullName} এর রেজিস্ট্রেশন অনুমোদন করতে চান? এটি সাথে সাথে QR কোড সক্রিয় করবে।`
-        : `Are you sure you want to approve registration for ${rec.fullName}? This will activate their QR code immediately.`
-    );
-    if (!confirm) return;
+  const handleApproveRegistration = (rec: RegistrationRecord) => {
+    setConfirmModalError(null);
+    setConfirmAction({ type: 'approve_reg', record: rec });
+  };
 
-    const res = await ManualRegistrationService.approveRegistration(
-      rec.id,
-      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
-      `Approved by ${currentAdmin.fullName || currentAdmin.username}`
-    );
+  // 1b. Execute confirmed approval action (replaces window.confirm which can be suppressed by browsers)
+  const handleExecuteConfirmAction = async () => {
+    if (!confirmAction) return;
+    const { type, record: rec } = confirmAction;
+    const actor = {
+      id: currentAdmin.id,
+      name: currentAdmin.fullName || currentAdmin.username || 'Super Administrator',
+      role: currentAdmin.role,
+    };
 
-    if (res.success) {
-      showNotification(
-        language === 'bn'
-          ? `শিক্ষার্থী ${rec.fullName} এর রেজিস্ট্রেশন অনুমোদিত ও কিউআর কোড সক্রিয় হয়েছে!`
-          : `Registration approved and QR code activated for ${rec.fullName}!`
-      );
-      handleRefresh();
-    } else {
-      showNotification(res.error || 'Failed to approve registration.', true);
+    setIsProcessingConfirm(true);
+    setConfirmModalError(null);
+    try {
+      if (type === 'verify_and_approve') {
+        const amt = Number(rec.financialAmount) || Number(rec.registrationFee) || 0;
+        const methodLabel = rec.financialMethod || rec.paymentMethod || 'Cash';
+        const res = await ManualRegistrationService.verifyPaymentAndApproveRegistration(
+          rec.id,
+          actor,
+          `Payment (${methodLabel} ৳${amt}) verified & registration approved by Super Admin ${actor.name}`
+        );
+        if (res.success) {
+          if (res.registration) {
+            setManualRegistrations((prev) =>
+              prev.map((r) => (r.id === rec.id ? res.registration! : r))
+            );
+          }
+          setConfirmAction(null);
+          showNotification(
+            language === 'bn'
+              ? `পেমেন্ট যাচাই ও ${rec.fullName} এর নিবন্ধন অনুমোদিত! মূল ডাটাবেজ ও কার্ড সিস্টেমে যুক্ত হয়েছে।`
+              : `Payment verified & ${rec.fullName} approved! Synced to Main DB, Centralized Cards, and QR activated.`
+          );
+          handleRefresh();
+        } else {
+          const msg = res.error || 'Failed to verify payment and approve registration.';
+          setConfirmModalError(msg);
+          showNotification(msg, true);
+        }
+      } else if (type === 'approve_reg') {
+        const res = await ManualRegistrationService.approveRegistration(
+          rec.id,
+          actor,
+          `Approved by ${actor.name}`
+        );
+        if (res.success) {
+          if (res.registration) {
+            setManualRegistrations((prev) =>
+              prev.map((r) => (r.id === rec.id ? res.registration! : r))
+            );
+          }
+          setConfirmAction(null);
+          showNotification(
+            language === 'bn'
+              ? `শিক্ষার্থী ${rec.fullName} এর রেজিস্ট্রেশন অনুমোদিত ও কিউআর কোড সক্রিয় হয়েছে!`
+              : `Registration approved and QR code activated for ${rec.fullName}!`
+          );
+          handleRefresh();
+        } else {
+          const msg = res.error || 'Failed to approve registration.';
+          setConfirmModalError(msg);
+          showNotification(msg, true);
+        }
+      } else if (type === 'approve_fin') {
+        const amt = Number(rec.financialAmount) || Number(rec.registrationFee) || 0;
+        const res = await ManualRegistrationService.approveFinancial(
+          rec.id,
+          actor,
+          `Financial amount approved by ${actor.name}`
+        );
+        if (res.success) {
+          if (res.registration) {
+            setManualRegistrations((prev) =>
+              prev.map((r) => (r.id === rec.id ? res.registration! : r))
+            );
+          }
+          setConfirmAction(null);
+          showNotification(
+            language === 'bn'
+              ? `টাকা ${amt} অনুমোদিত এবং অফিসিয়াল ফান্ডে যুক্ত হয়েছে!`
+              : `BDT ${amt} approved and officially added to treasury ledger!`
+          );
+          handleRefresh();
+        } else {
+          const msg = res.error || 'Failed to approve financial amount.';
+          setConfirmModalError(msg);
+          showNotification(msg, true);
+        }
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Unexpected error while processing approval.';
+      setConfirmModalError(msg);
+      showNotification(msg, true);
+    } finally {
+      setIsProcessingConfirm(false);
     }
   };
 
@@ -305,30 +373,52 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
   };
 
   // 3. Approve Financial Amount (Treasury Addition)
-  const handleApproveFinancial = async (rec: RegistrationRecord) => {
-    const amt = Number(rec.financialAmount) || 0;
-    const confirm = window.confirm(
-      language === 'bn'
-        ? `আপনি কি নিশ্চিত যে ${amt} টাকা অনুমোদন করে অফিসিয়াল ফান্ডে যুক্ত করতে চান?`
-        : `Are you sure you want to approve financial amount of BDT ${amt} into official treasury?`
-    );
-    if (!confirm) return;
+  const handleApproveFinancial = (rec: RegistrationRecord) => {
+    setConfirmModalError(null);
+    setConfirmAction({ type: 'approve_fin', record: rec });
+  };
 
-    const res = await ManualRegistrationService.approveFinancial(
-      rec.id,
-      { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username, role: currentAdmin.role },
-      `Financial amount approved by ${currentAdmin.fullName || currentAdmin.username}`
-    );
-
-    if (res.success) {
-      showNotification(
-        language === 'bn'
-          ? `টাকা ${amt} অনুমোদিত এবং অফিসিয়াল ফান্ডে যুক্ত হয়েছে!`
-          : `BDT ${amt} approved and officially added to treasury ledger!`
+  // 3b. Permanently Delete Manual Registration (Pending/Unapproved, Approved, or Rejected)
+  const handleConfirmDeleteRegistration = async () => {
+    if (!deletingRecord || !deleteReason.trim()) return;
+    setIsSubmittingDelete(true);
+    try {
+      const target = deletingRecord;
+      const res = await ManualRegistrationService.deleteManualRegistration(
+        target.id,
+        deleteReason.trim(),
+        {
+          id: currentAdmin.id,
+          name: currentAdmin.fullName || currentAdmin.username || 'Super Administrator',
+          role: currentAdmin.role,
+        }
       );
-      handleRefresh();
-    } else {
-      showNotification(res.error || 'Failed to approve financial amount.', true);
+
+      if (res.success) {
+        setManualRegistrations((prev) => prev.filter((r) => r.id !== target.id));
+        setDeletingRecord(null);
+        setDeleteReason('');
+        const financeVoided =
+          (res.voidedHandCashCollections || 0) +
+          (res.voidedCashTransactions || 0) +
+          (res.voidedBankSettlements || 0);
+        const detailSuffix =
+          financeVoided > 0
+            ? language === 'bn'
+              ? ` (${financeVoided} টি যুক্ত ফান্ড এন্ট্রি বাতিল করা হয়েছে)`
+              : ` (${financeVoided} linked Central Finance entry/entries voided)`
+            : '';
+        showNotification(
+          language === 'bn'
+            ? `${target.fullName} (${target.id}) স্থায়ীভাবে মুছে ফেলা হয়েছে।${detailSuffix}`
+            : `Permanently deleted ${target.fullName} (${target.id}).${detailSuffix}`
+        );
+        handleRefresh();
+      } else {
+        showNotification(res.error || 'Failed to delete manual registration.', true);
+      }
+    } finally {
+      setIsSubmittingDelete(false);
     }
   };
 
@@ -408,6 +498,39 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Floating Toast Notifications (always visible when scrolled down) */}
+      {actionSuccessMsg && (
+        <div className="fixed bottom-5 right-5 z-[60] max-w-md p-4 rounded-2xl bg-emerald-900 text-white text-sm font-semibold flex items-start justify-between gap-3 shadow-2xl border border-emerald-700 animate-in fade-in">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
+            <span>{actionSuccessMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionSuccessMsg(null)}
+            className="p-0.5 text-emerald-300 hover:text-white shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {actionErrorMsg && (
+        <div className="fixed bottom-5 right-5 z-[60] max-w-md p-4 rounded-2xl bg-rose-900 text-white text-sm font-semibold flex items-start justify-between gap-3 shadow-2xl border border-rose-700 animate-in fade-in">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" />
+            <span>{actionErrorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionErrorMsg(null)}
+            className="p-0.5 text-rose-300 hover:text-white shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Notifications */}
       {actionSuccessMsg && (
         <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold flex items-center justify-between shadow-xs animate-in fade-in">
@@ -746,395 +869,421 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
               return (
                 <div
                   key={rec.id}
-                  className="p-5 hover:bg-slate-50/80 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+                  className="p-5 hover:bg-slate-50/80 transition-colors space-y-4"
                 >
-                  {/* Left Column: Student Details */}
-                  <div className="flex items-start gap-4 min-w-0 flex-1">
-                    {/* Avatar */}
-                    <div
-                      className="relative shrink-0 group cursor-pointer"
-                      onClick={() => setSelectedStudentForPhoto(rec)}
-                      title="Click to view & manage student photo in Supabase Storage"
-                    >
-                      <img
-                        src={rec.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
-                        alt={rec.fullName}
-                        className="w-14 h-14 rounded-2xl object-cover border-2 border-slate-200 shadow-xs group-hover:ring-2 group-hover:ring-emerald-500 transition-all"
-                      />
-                      <div className="absolute inset-0 bg-black/40 rounded-2xl opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white text-[10px]">
-                        <Camera className="w-4 h-4" />
-                      </div>
-                      <span
-                        className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-white ${
-                          regStatus === 'approved'
-                            ? 'bg-emerald-500'
-                            : regStatus === 'rejected'
-                            ? 'bg-rose-500'
-                            : 'bg-amber-500'
-                        }`}
-                        title={`Registration: ${regStatus}`}
-                      />
-                    </div>
-
-                    {/* Metadata */}
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="text-sm font-black text-slate-900 truncate">
-                          {rec.fullName}
-                        </h4>
-                        {rec.fullNameBn && (
-                          <span className="text-xs font-semibold text-slate-500 truncate">
-                            ({rec.fullNameBn})
-                          </span>
-                        )}
+                  {/* Top Row: Student Details (left) + Status Badges (right) */}
+                  <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
+                    {/* Left: Avatar + Metadata */}
+                    <div className="flex items-start gap-4 min-w-0 flex-1">
+                      {/* Avatar */}
+                      <div
+                        className="relative shrink-0 group cursor-pointer"
+                        onClick={() => setSelectedStudentForPhoto(rec)}
+                        title="Click to view & manage student photo in Supabase Storage"
+                      >
+                        <img
+                          src={rec.photoUrl || DEFAULT_STUDENT_AVATAR_PLACEHOLDER}
+                          alt={rec.fullName}
+                          className="w-14 h-14 rounded-2xl object-cover border-2 border-slate-200 shadow-xs group-hover:ring-2 group-hover:ring-emerald-500 transition-all"
+                        />
+                        <div className="absolute inset-0 bg-black/40 rounded-2xl opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white text-[10px]">
+                          <Camera className="w-4 h-4" />
+                        </div>
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                            rec.registrationCategory === 'guardian' || rec.participantType === 'guardian'
-                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                              : rec.category === 'current'
-                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                              : 'bg-purple-50 text-purple-700 border border-purple-200'
+                          className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-white ${
+                            regStatus === 'approved'
+                              ? 'bg-emerald-500'
+                              : regStatus === 'rejected'
+                              ? 'bg-rose-500'
+                              : 'bg-amber-500'
                           }`}
-                        >
-                          {rec.registrationCategory === 'guardian' || rec.participantType === 'guardian'
-                            ? language === 'bn'
-                              ? 'অভিভাবক'
-                              : 'Guardian'
-                            : rec.category === 'current'
-                            ? language === 'bn'
-                              ? 'বর্তমান'
-                              : 'Current'
-                            : language === 'bn'
-                            ? 'প্রাক্তন'
-                            : 'Former'}
-                        </span>
-
-                        {rec.linkedStudentRegId && (
-                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
-                            Student: {rec.linkedStudentRegId}{rec.linkedStudentName ? ` (${rec.linkedStudentName})` : ''}
-                          </span>
-                        )}
-
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                          {rec.id}
-                        </span>
-
-                        {rec.studentId && (
-                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                            SID: {rec.studentId}
-                          </span>
-                        )}
+                          title={`Registration: ${regStatus}`}
+                        />
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                        <span className="flex items-center gap-1 font-medium">
-                          <Phone className="w-3.5 h-3.5 text-slate-400" />
-                          <span className="font-mono">{rec.mobileNumber}</span>
-                        </span>
-
-                        <span className="flex items-center gap-1 font-medium">
-                          <GraduationCap className="w-3.5 h-3.5 text-slate-400" />
-                          <span>
-                            {language === 'bn' ? 'ব্যাচ:' : 'Batch:'} {rec.batchName || rec.passingYear || 'N/A'}
-                          </span>
-                        </span>
-
-                        <span className="text-[11px] text-slate-500 font-mono">
-                          QR: <span className="font-bold text-slate-800">{rec.qrToken}</span>
-                        </span>
-
-                        <span className="text-[11px] text-slate-500 font-medium">
-                          {language === 'bn' ? 'সাইজ:' : 'Size:'} <span className="font-bold">{rec.tShirtSize}</span>
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
-                        <span>
-                          {language === 'bn' ? 'নিবন্ধনকারী অ্যাডমিন:' : 'Created by Admin:'}{' '}
-                          <strong className="text-slate-700 font-semibold">
-                            {rec.createdByAdminName || 'Venue Desk'}
-                          </strong>
-                        </span>
-                        <span>•</span>
-                        <span>
-                          {(() => {
-                            try {
-                              const d = rec.registeredAt ? new Date(rec.registeredAt) : null;
-                              if (!d || isNaN(d.getTime())) return rec.registeredAt || '—';
-                              return d.toLocaleString(
-                                language === 'bn' ? 'bn-BD' : 'en-US',
-                                { dateStyle: 'medium', timeStyle: 'short' }
-                              );
-                            } catch {
-                              return rec.registeredAt || '—';
-                            }
-                          })()}
-                        </span>
-                        {rec.approvalNotes && (
-                          <>
-                            <span>•</span>
-                            <span className="italic text-slate-600 font-medium">
-                              "{rec.approvalNotes}"
+                      {/* Metadata */}
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-base font-black text-slate-900 break-words">
+                            {rec.fullName || 'Unnamed Student'}
+                          </h4>
+                          {rec.fullNameBn && (
+                            <span className="text-xs font-semibold text-slate-500">
+                              ({rec.fullNameBn})
                             </span>
-                          </>
-                        )}
-                        {rec.rejectionReason && (
-                          <>
-                            <span>•</span>
-                            <span className="text-rose-600 font-bold">
-                              Reason: {rec.rejectionReason}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Middle Column: Status Badges (Strictly Independent & Mobile-Optimized) */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-nowrap items-start lg:items-center gap-3 w-full lg:w-auto">
-                    {/* Registration Approval Badge */}
-                    <div className="space-y-1 min-w-0 sm:min-w-[130px]">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                        {language === 'bn' ? 'রেজিস্ট্রেশন স্ট্যাটাস' : 'Reg & QR Status'}
-                      </span>
-                      {regStatus === 'approved' ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{language === 'bn' ? 'অনুমোদিত ও সক্রিয়' : 'Approved (Active)'}</span>
-                        </span>
-                      ) : regStatus === 'rejected' ? (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-800 border border-rose-300">
-                          <X className="w-3.5 h-3.5 text-rose-600" />
-                          <span>{language === 'bn' ? 'প্রত্যাখ্যাত (নিষ্ক্রিয়)' : 'Rejected (Inactive)'}</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300 animate-pulse">
-                          <Clock className="w-3.5 h-3.5 text-amber-600" />
-                          <span>{language === 'bn' ? 'অনুমোদন অপেক্ষমান' : 'Pending Approval'}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Financial Approval Badge */}
-                    <div className="space-y-1 min-w-0 sm:min-w-[140px]">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                        {language === 'bn' ? 'ফান্ড ও অর্থ প্রদান' : 'Treasury & Finance'}
-                      </span>
-                      {finAmount <= 0 || finStatus === 'none' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                          <span>{language === 'bn' ? 'কোনো ফি নেই' : 'No Fee (Free)'}</span>
-                        </span>
-                      ) : finStatus === 'approved' ? (
-                        <div className="space-y-0.5">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>৳{finAmount} {language === 'bn' ? 'অনুমোদিত' : 'Approved'}</span>
-                          </span>
-                          <span className="text-[10px] text-slate-500 font-mono block">
-                            {rec.financialMethod || 'Cash'}
-                          </span>
-                        </div>
-                      ) : finStatus === 'rejected' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-800 border border-rose-300">
-                          <X className="w-3.5 h-3.5 text-rose-600" />
-                          <span>৳{finAmount} {language === 'bn' ? 'প্রত্যাখ্যাত' : 'Rejected'}</span>
-                        </span>
-                      ) : (
-                        <div className="space-y-0.5">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-300">
-                            <Clock className="w-3.5 h-3.5 text-indigo-600" />
-                            <span>৳{finAmount} {language === 'bn' ? 'রিভিউ দরকার' : 'Review Needed'}</span>
-                          </span>
-                          <span className="text-[10px] text-slate-500 font-mono block truncate max-w-[130px]">
-                            {rec.financialMethod || 'Cash'} {rec.financialReference ? `• ${rec.financialReference}` : ''}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Gate Attendance Status Badge (Live Gate Link in Super Admin) */}
-                    <div className="space-y-1 min-w-0 sm:min-w-[120px] col-span-2 sm:col-span-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                        {language === 'bn' ? 'গেইট স্ট্যাটাস' : 'Gate Status'}
-                      </span>
-                      {(() => {
-                        const gStatus = rec.gateStatus || (rec.isCheckedIn ? 'ENTRY' : 'NOT_ENTERED');
-                        return (
+                          )}
                           <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-black shadow-2xs whitespace-nowrap ${
-                              gStatus === 'ENTRY'
-                                ? 'bg-emerald-600 text-white'
-                                : gStatus === 'BACK'
-                                ? 'bg-rose-600 text-white'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0 ${
+                              rec.registrationCategory === 'guardian' || rec.participantType === 'guardian'
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : rec.category === 'current'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-purple-50 text-purple-700 border border-purple-200'
                             }`}
-                            title={`Gate Status: ${gStatus}`}
                           >
-                            <DoorOpen className="w-3.5 h-3.5" />
+                            {rec.registrationCategory === 'guardian' || rec.participantType === 'guardian'
+                              ? language === 'bn'
+                                ? 'অভিভাবক'
+                                : 'Guardian'
+                              : rec.category === 'current'
+                              ? language === 'bn'
+                                ? 'বর্তমান'
+                                : 'Current'
+                              : language === 'bn'
+                              ? 'প্রাক্তন'
+                              : 'Former'}
+                          </span>
+
+                          {rec.linkedStudentRegId && (
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0">
+                              Student: {rec.linkedStudentRegId}{rec.linkedStudentName ? ` (${rec.linkedStudentName})` : ''}
+                            </span>
+                          )}
+
+                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shrink-0 whitespace-nowrap">
+                            {rec.id}
+                          </span>
+
+                          {rec.studentId && (
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0 whitespace-nowrap">
+                              SID: {rec.studentId}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                          <span className="flex items-center gap-1 font-medium whitespace-nowrap">
+                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="font-mono">{rec.mobileNumber}</span>
+                          </span>
+
+                          <span className="flex items-center gap-1 font-medium whitespace-nowrap">
+                            <GraduationCap className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             <span>
-                              {gStatus === 'ENTRY'
-                                ? 'ENTRY'
-                                : gStatus === 'BACK'
-                                ? 'BACK'
-                                : 'NOT ENTERED'}
+                              {language === 'bn' ? 'ব্যাচ:' : 'Batch:'} {rec.batchName || rec.passingYear || 'N/A'}
                             </span>
                           </span>
-                        );
-                      })()}
+
+                          <span className="text-[11px] text-slate-500 font-mono whitespace-nowrap">
+                            QR: <span className="font-bold text-slate-800">{rec.qrToken}</span>
+                          </span>
+
+                          <span className="text-[11px] text-slate-500 font-medium whitespace-nowrap">
+                            {language === 'bn' ? 'সাইজ:' : 'Size:'} <span className="font-bold">{rec.tShirtSize}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                          <span>
+                            {language === 'bn' ? 'নিবন্ধনকারী অ্যাডমিন:' : 'Created by:'}{' '}
+                            <strong className="text-slate-700 font-semibold">
+                              {rec.createdByAdminName || 'Venue Desk'}
+                            </strong>
+                          </span>
+                          <span>•</span>
+                          <span className="whitespace-nowrap">
+                            {(() => {
+                              try {
+                                const d = rec.registeredAt ? new Date(rec.registeredAt) : null;
+                                if (!d || isNaN(d.getTime())) return rec.registeredAt || '—';
+                                return d.toLocaleString(
+                                  language === 'bn' ? 'bn-BD' : 'en-US',
+                                  { dateStyle: 'medium', timeStyle: 'short' }
+                                );
+                              } catch {
+                                return rec.registeredAt || '—';
+                              }
+                            })()}
+                          </span>
+                          {rec.approvalNotes && (
+                            <>
+                              <span>•</span>
+                              <span className="italic text-slate-600 font-medium break-words">
+                                "{rec.approvalNotes}"
+                              </span>
+                            </>
+                          )}
+                          {rec.rejectionReason && (
+                            <>
+                              <span>•</span>
+                              <span className="text-rose-600 font-bold break-words">
+                                Reason: {rec.rejectionReason}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right: Status Badges (Non-overlapping, Cleanly Sized) */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 xl:flex xl:flex-nowrap items-start gap-3 shrink-0 pt-2 xl:pt-0">
+                      {/* Registration Approval Badge */}
+                      <div className="space-y-1 shrink-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block whitespace-nowrap">
+                          {language === 'bn' ? 'রেজিস্ট্রেশন স্ট্যাটাস' : 'Reg & QR Status'}
+                        </span>
+                        {regStatus === 'approved' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 whitespace-nowrap">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>{language === 'bn' ? 'অনুমোদিত ও সক্রিয়' : 'Approved (Active)'}</span>
+                          </span>
+                        ) : regStatus === 'rejected' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-800 border border-rose-300 whitespace-nowrap">
+                            <X className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>{language === 'bn' ? 'প্রত্যাখ্যাত (নিষ্ক্রিয়)' : 'Rejected (Inactive)'}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300 whitespace-nowrap">
+                            <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>{language === 'bn' ? 'অনুমোদন অপেক্ষমান' : 'Pending Approval'}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Financial Approval Badge */}
+                      <div className="space-y-1 shrink-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block whitespace-nowrap">
+                          {language === 'bn' ? 'ফান্ড ও অর্থ প্রদান' : 'Treasury & Finance'}
+                        </span>
+                        {finAmount <= 0 || finStatus === 'none' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
+                            <span>{language === 'bn' ? 'কোনো ফি নেই' : 'No Fee (Free)'}</span>
+                          </span>
+                        ) : finStatus === 'approved' ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 whitespace-nowrap">
+                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>৳{finAmount} {language === 'bn' ? 'অনুমোদিত' : 'Approved'}</span>
+                            </span>
+                            <span className="text-[10px] text-slate-500 font-mono block">
+                              {rec.financialMethod || 'Cash'}
+                            </span>
+                          </div>
+                        ) : finStatus === 'rejected' ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-800 border border-rose-300 whitespace-nowrap">
+                            <X className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>৳{finAmount} {language === 'bn' ? 'প্রত্যাখ্যাত' : 'Rejected'}</span>
+                          </span>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-300 whitespace-nowrap">
+                              <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              <span>৳{finAmount} {language === 'bn' ? 'রিভিউ দরকার' : 'Review Needed'}</span>
+                            </span>
+                            <span className="text-[10px] text-slate-500 font-mono block truncate max-w-[160px]">
+                              {rec.financialMethod || 'Cash'} {rec.financialReference ? `• ${rec.financialReference}` : ''}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Gate Attendance Status Badge */}
+                      <div className="space-y-1 shrink-0 col-span-2 sm:col-span-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block whitespace-nowrap">
+                          {language === 'bn' ? 'গেইট স্ট্যাটাস' : 'Gate Status'}
+                        </span>
+                        {(() => {
+                          const gStatus = rec.gateStatus || (rec.isCheckedIn ? 'ENTRY' : 'NOT_ENTERED');
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-black shadow-2xs whitespace-nowrap ${
+                                gStatus === 'ENTRY'
+                                  ? 'bg-emerald-600 text-white'
+                                  : gStatus === 'BACK'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+                              }`}
+                              title={`Gate Status: ${gStatus}`}
+                            >
+                              <DoorOpen className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {gStatus === 'ENTRY'
+                                  ? 'ENTRY'
+                                  : gStatus === 'BACK'
+                                  ? 'BACK'
+                                  : 'NOT ENTERED'}
+                              </span>
+                            </span>
+                          );
+                        })()}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Right Column: Independent Actions (Mobile Full-Width Responsive) */}
-                  <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100 justify-start lg:justify-end">
-                    {/* View Ticket / QR */}
-                    <button
-                      type="button"
-                      onClick={() => setViewTicketRecord(rec)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
-                      title={language === 'bn' ? 'টিকিট ও কিউআর প্রিভিউ' : 'View Generated Ticket & QR'}
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                      <span>{language === 'bn' ? 'টিকিট' : 'Ticket'}</span>
-                    </button>
+                  {/* Bottom Row: Dedicated Action Bar (Zero Overlap on Any Viewport) */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100">
+                    {/* Primary Approval & Financial Actions */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {regStatus === 'pending' && (
+                        <>
+                          {isSuperAdmin &&
+                            !(String(rec.gatewayProvider || '').toUpperCase() === 'PAYSTATION' && rec.paymentStatus !== 'paid') && (
+                              <button
+                                type="button"
+                                onClick={() => handleVerifyPaymentAndApprove(rec)}
+                                disabled={isProcessingConfirm}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-black transition-colors shadow-xs cursor-pointer whitespace-nowrap"
+                                title={
+                                  language === 'bn'
+                                    ? 'পেমেন্ট যাচাই, নিবন্ধন অনুমোদন, মূল ডাটাবেজ ও QR সক্রিয় করুন'
+                                    : 'Verify Payment, Approve Registration, Sync to Main DB & Activate QR'
+                                }
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {language === 'bn' ? 'পেমেন্ট ও নিবন্ধন অনুমোদন' : 'Verify Pay & Approve'}
+                                </span>
+                              </button>
+                            )}
 
-                    {/* View Payment Slip (if uploaded) */}
-                    {rec.documentUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleApproveRegistration(rec)}
+                            disabled={isProcessingConfirm}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-800 border border-emerald-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                            title={language === 'bn' ? 'শুধু রেজিস্ট্রেশন অনুমোদন ও কিউআর চালু করুন' : 'Approve Registration Only & Activate QR'}
+                          >
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <span>{language === 'bn' ? 'শুধু রেজিস্ট্রেশন' : 'Approve Reg'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setRejectingRecord(rec)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                            title={language === 'bn' ? 'রেজিস্ট্রেশন প্রত্যাখ্যান করুন' : 'Reject Registration'}
+                          >
+                            <X className="w-3.5 h-3.5 shrink-0" />
+                            <span>{language === 'bn' ? 'বাতিল' : 'Reject'}</span>
+                          </button>
+                        </>
+                      )}
+
+                      {/* Financial Approval Actions (Independent — Never allow manual approval on unverified PayStation!) */}
+                      {finAmount > 0 && finStatus === 'pending' && (
+                        String(rec.gatewayProvider || '').toUpperCase() === 'PAYSTATION' && rec.paymentStatus !== 'paid' ? (
+                          <span className="px-2.5 py-1.5 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
+                            Awaiting PayStation Gateway Callback
+                          </span>
+                        ) : (
+                          <div className={`flex flex-wrap items-center gap-1.5 ${regStatus === 'pending' ? 'sm:pl-2 sm:border-l sm:border-slate-200' : ''}`}>
+                            <button
+                              type="button"
+                              onClick={() => handleApproveFinancial(rec)}
+                              disabled={isProcessingConfirm}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer whitespace-nowrap"
+                              title={language === 'bn' ? 'টাকা অনুমোদন করে অফিসিয়াল ফান্ডে যোগ করুন' : 'Approve Financial Entry into Official Treasury'}
+                            >
+                              <DollarSign className="w-3.5 h-3.5 shrink-0" />
+                              <span>{language === 'bn' ? '৳ অনুমোদন' : 'Approve ৳'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setRejectingFinRecord(rec)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 border border-slate-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                              title={language === 'bn' ? 'আর্থিক এন্ট্রি বাতিল করুন' : 'Reject Financial Entry'}
+                            >
+                              <X className="w-3.5 h-3.5 shrink-0" />
+                              <span>{language === 'bn' ? '৳ বাতিল' : 'Reject ৳'}</span>
+                            </button>
+                          </div>
+                        )
+                      )}
+
+                      {/* Direct Bank Transfer Receipt Verification Action */}
+                      {(String(rec.gatewayProvider || '').toUpperCase() === 'MANUAL_BANK' ||
+                        rec.paymentMethod === 'bank_transfer') &&
+                        finStatus === 'approved' &&
+                        !rec.bankReceiptVerified && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const verifyRes = await ManualRegistrationService.verifyBankReceipt(
+                                rec.id,
+                                true,
+                                { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
+                                'Verified against bank statement'
+                              );
+                              if (verifyRes.success) {
+                                showNotification('Bank transfer receipt verified! Added to Available Bank Balance.');
+                                handleRefresh();
+                              } else {
+                                showNotification(verifyRes.error || 'Failed to verify bank receipt.', true);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                            title="Confirm receipt on bank statement to credit Available Bank Balance"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Verify Bank Receipt</span>
+                          </button>
+                        )}
+                    </div>
+
+                    {/* Utility Actions: Ticket, Slip, Edit, Photo, Delete (for ALL statuses) */}
+                    <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
                       <button
                         type="button"
-                        onClick={() => setViewSlipRecord(rec)}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-bold transition-colors cursor-pointer"
-                        title={rec.documentName || 'View uploaded payment slip'}
+                        onClick={() => setViewTicketRecord(rec)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        title={language === 'bn' ? 'টিকিট ও কিউআর প্রিভিউ' : 'View Generated Ticket & QR'}
                       >
-                        <Eye className="w-3.5 h-3.5 text-sky-600" />
-                        <span>{language === 'bn' ? 'পেমেন্ট স্লিপ' : 'Slip'}</span>
+                        <QrCode className="w-3.5 h-3.5 shrink-0" />
+                        <span>{language === 'bn' ? 'টিকিট' : 'Ticket'}</span>
                       </button>
-                    )}
 
-                    {/* Edit Details */}
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEditModal(rec)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
-                      title={language === 'bn' ? 'তথ্য সংশোধন' : 'Edit Details'}
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                      <span>{language === 'bn' ? 'সংশোধন' : 'Edit'}</span>
-                    </button>
-
-                    {/* Manage Photo in Supabase Storage */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedStudentForPhoto(rec)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200 transition-colors cursor-pointer"
-                      title="Manage Student Photo in Supabase Storage (student-photos)"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>{language === 'bn' ? 'ছবি' : 'Photo'}</span>
-                    </button>
-
-                    {/* Registration Approval Actions */}
-                    {regStatus === 'pending' && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {currentAdmin.role === 'super_admin' &&
-                          !(String(rec.gatewayProvider || '').toUpperCase() === 'PAYSTATION' && rec.paymentStatus !== 'paid') && (
-                          <button
-                            type="button"
-                            onClick={() => handleVerifyPaymentAndApprove(rec)}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-colors shadow-xs cursor-pointer"
-                            title={
-                              language === 'bn'
-                                ? 'পেমেন্ট যাচাই, নিবন্ধন অনুমোদন, মূল ডাটাবেজ ও QR সক্রিয় করুন'
-                                : 'Verify Payment, Approve Registration, Sync to Main DB & Activate QR'
-                            }
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>
-                              {language === 'bn' ? 'পেমেন্ট ও নিবন্ধন অনুমোদন' : 'Verify Pay & Approve'}
-                            </span>
-                          </button>
-                        )}
-
+                      {rec.documentUrl && (
                         <button
                           type="button"
-                          onClick={() => handleApproveRegistration(rec)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-colors cursor-pointer"
-                          title={language === 'bn' ? 'শুধু রেজিস্ট্রেশন অনুমোদন ও কিউআর চালু করুন' : 'Approve Registration Only & Activate QR'}
+                          onClick={() => setViewSlipRecord(rec)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                          title={rec.documentName || 'View uploaded payment slip'}
                         >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>{language === 'bn' ? 'শুধু রেজিস্ট্রেশন' : 'Approve Reg'}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setRejectingRecord(rec)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors cursor-pointer"
-                          title={language === 'bn' ? 'রেজিস্ট্রেশন প্রত্যাখ্যান করুন' : 'Reject Registration'}
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          <span>{language === 'bn' ? 'বাতিল' : 'Reject'}</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Financial Approval Actions (Independent — Never allow manual approval on unverified PayStation!) */}
-                    {finAmount > 0 && finStatus === 'pending' && (
-                      String(rec.gatewayProvider || '').toUpperCase() === 'PAYSTATION' && rec.paymentStatus !== 'paid' ? (
-                        <span className="px-2.5 py-1.5 rounded-xl bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
-                          Awaiting PayStation Gateway Callback
-                        </span>
-                      ) : (
-                        <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200">
-                          <button
-                            type="button"
-                            onClick={() => handleApproveFinancial(rec)}
-                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
-                            title={language === 'bn' ? 'টাকা অনুমোদন করে অফিসিয়াল ফান্ডে যোগ করুন' : 'Approve Financial Entry into Official Treasury'}
-                          >
-                            <DollarSign className="w-3.5 h-3.5" />
-                            <span>{language === 'bn' ? '৳ অনুমোদন' : 'Approve ৳'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setRejectingFinRecord(rec)}
-                            className="flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
-                            title={language === 'bn' ? 'আর্থিক এন্ট্রি বাতিল করুন' : 'Reject Financial Entry'}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            <span>{language === 'bn' ? '৳ বাতিল' : 'Reject ৳'}</span>
-                          </button>
-                        </div>
-                      )
-                    )}
-
-                    {/* Direct Bank Transfer Receipt Verification Action */}
-                    {(String(rec.gatewayProvider || '').toUpperCase() === 'MANUAL_BANK' ||
-                      rec.paymentMethod === 'bank_transfer') &&
-                      finStatus === 'approved' &&
-                      !rec.bankReceiptVerified && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const verifyRes = await ManualRegistrationService.verifyBankReceipt(
-                              rec.id,
-                              true,
-                              { id: currentAdmin.id, name: currentAdmin.fullName || currentAdmin.username },
-                              'Verified against bank statement'
-                            );
-                            if (verifyRes.success) {
-                              showNotification('Bank transfer receipt verified! Added to Available Bank Balance.');
-                              handleRefresh();
-                            } else {
-                              showNotification(verifyRes.error || 'Failed to verify bank receipt.', true);
-                            }
-                          }}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
-                          title="Confirm receipt on bank statement to credit Available Bank Balance"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Verify Bank Receipt</span>
+                          <Eye className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                          <span>{language === 'bn' ? 'পেমেন্ট স্লিপ' : 'Slip'}</span>
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditModal(rec)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                        title={language === 'bn' ? 'তথ্য সংশোধন' : 'Edit Details'}
+                      >
+                        <Edit2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{language === 'bn' ? 'সংশোধন' : 'Edit'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStudentForPhoto(rec)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
+                        title="Manage Student Photo in Supabase Storage (student-photos)"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>{language === 'bn' ? 'ছবি' : 'Photo'}</span>
+                      </button>
+
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeletingRecord(rec);
+                            setDeleteReason('');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 hover:border-rose-600 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                          title={
+                            language === 'bn'
+                              ? 'এই নিবন্ধন স্থায়ীভাবে মুছে ফেলুন (অনুমোদিত/অপেক্ষমান উভয় ক্ষেত্রেই)'
+                              : 'Permanently delete this registration (works for approved, pending, and rejected records)'
+                          }
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{language === 'bn' ? 'মুছুন' : 'Delete'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1142,6 +1291,272 @@ export const ManualApprovalTab: React.FC<ManualApprovalTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* ========================================== */}
+      {/* MODAL 0: CONFIRM APPROVAL ACTION MODAL    */}
+      {/* (Replaces window.confirm for reliability) */}
+      {/* ========================================== */}
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+          <div className="relative w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 ${
+                    confirmAction.type === 'approve_fin'
+                      ? 'bg-indigo-50 border-indigo-200 text-indigo-600'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                  }`}
+                >
+                  {confirmAction.type === 'approve_fin' ? (
+                    <DollarSign className="w-5 h-5" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5" />
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    {confirmAction.type === 'verify_and_approve'
+                      ? language === 'bn'
+                        ? 'পেমেন্ট যাচাই ও নিবন্ধন অনুমোদন'
+                        : 'Verify Payment & Approve'
+                      : confirmAction.type === 'approve_reg'
+                      ? language === 'bn'
+                        ? 'শুধু রেজিস্ট্রেশন অনুমোদন'
+                        : 'Approve Registration Only'
+                      : language === 'bn'
+                      ? 'আর্থিক এন্ট্রি অনুমোদন'
+                      : 'Approve Financial Amount'}
+                  </h3>
+                  <span className="text-xs text-slate-500 font-mono">
+                    {confirmAction.record.id}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isProcessingConfirm}
+                onClick={() => {
+                  setConfirmAction(null);
+                  setConfirmModalError(null);
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-1.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Student:</span>
+                <span className="font-bold text-slate-900 text-right">{confirmAction.record.fullName}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Mobile:</span>
+                <span className="font-mono font-semibold text-slate-800">{confirmAction.record.mobileNumber}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Amount & Method:</span>
+                <span className="font-black text-emerald-700">
+                  ৳{Number(confirmAction.record.financialAmount) || Number(confirmAction.record.registrationFee) || 0} (
+                  {confirmAction.record.financialMethod || confirmAction.record.paymentMethod || 'Cash'})
+                </span>
+              </div>
+              {confirmAction.record.financialReference && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Reference / Trx:</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {confirmAction.record.financialReference}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {confirmAction.type === 'verify_and_approve'
+                ? language === 'bn'
+                  ? 'এটি পেমেন্ট যাচাই করে মূল ডাটাবেজে যুক্ত করবে, QR কোড সক্রিয় করবে, কেন্দ্রীয় কার্ড সিস্টেমে প্রকাশ করবে এবং Central Finance-এ এন্ট্রি যোগ করবে।'
+                  : 'This verifies the payment, transfers the record to the Main Database, activates the QR code, publishes it to Centralized Card Management, and posts the amount to Central Finance.'
+                : confirmAction.type === 'approve_reg'
+                ? language === 'bn'
+                  ? 'এটি শুধু নিবন্ধন অনুমোদন ও QR কোড সক্রিয় করবে। পেমেন্ট স্ট্যাটাস অপরিবর্তিত থাকবে।'
+                  : 'This approves the registration identity and activates the QR code immediately while keeping payment status independent.'
+                : language === 'bn'
+                ? 'এটি এই অর্থ অফিসিয়াল ট্রেজারি / Central Finance লেজারে যুক্ত করবে।'
+                : 'This verifies the financial amount and posts it to the official treasury ledger in Central Finance.'}
+            </p>
+
+            {confirmModalError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{confirmModalError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isProcessingConfirm}
+                onClick={() => {
+                  setConfirmAction(null);
+                  setConfirmModalError(null);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {language === 'bn' ? 'বাতিল' : 'Cancel'}
+              </button>
+
+              <button
+                type="button"
+                disabled={isProcessingConfirm}
+                onClick={handleExecuteConfirmAction}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black text-white transition-colors shadow-xs cursor-pointer disabled:opacity-60 ${
+                  confirmAction.type === 'approve_fin'
+                    ? 'bg-indigo-600 hover:bg-indigo-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {isProcessingConfirm ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{language === 'bn' ? 'সম্পন্ন হচ্ছে...' : 'Processing...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>
+                      {confirmAction.type === 'verify_and_approve'
+                        ? language === 'bn'
+                          ? 'যাচাই ও অনুমোদন নিশ্চিত করুন'
+                          : 'Confirm Verify & Approve'
+                        : language === 'bn'
+                        ? 'অনুমোদন নিশ্চিত করুন'
+                        : 'Confirm Approval'}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================== */}
+      {/* MODAL 0B: DELETE MANUAL REGISTRATION      */}
+      {/* (Works for Pending, Approved & Rejected)  */}
+      {/* ========================================== */}
+      {deletingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs">
+          <div className="relative w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-rose-200 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 text-rose-600">
+                <div className="w-10 h-10 rounded-2xl bg-rose-50 flex items-center justify-center border border-rose-200 shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    {language === 'bn' ? 'নিবন্ধন স্থায়ীভাবে মুছে ফেলুন' : 'Delete Registration Permanently'}
+                  </h3>
+                  <span className="text-xs text-slate-500 font-mono">{deletingRecord.id}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmittingDelete}
+                onClick={() => {
+                  setDeletingRecord(null);
+                  setDeleteReason('');
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-1.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Name:</span>
+                <span className="font-bold text-slate-900 text-right">{deletingRecord.fullName}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Mobile:</span>
+                <span className="font-mono font-semibold text-slate-800">{deletingRecord.mobileNumber}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Reg Status:</span>
+                <span className="font-bold uppercase text-slate-800">
+                  {deletingRecord.registrationApprovalStatus || 'pending'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Finance:</span>
+                <span className="font-bold text-slate-800">
+                  ৳{Number(deletingRecord.financialAmount) || 0} ({deletingRecord.financialApprovalStatus || 'none'})
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                {language === 'bn'
+                  ? 'এই কাজটি পূর্বাবস্থায় ফেরানো যাবে না। এটি ম্যানুয়াল ডাটাবেজ, মূল ডাটাবেজ (থাকলে), আইডি কার্ড এবং যুক্ত Central Finance হ্যান্ড-ক্যাশ/ব্যাংক এন্ট্রি স্বয়ংক্রিয়ভাবে বাতিল (VOID) করে মুছে ফেলবে।'
+                  : 'This action cannot be undone. It removes the record from the Manual Database, Main Database & ID Cards (if synced), and automatically voids any linked Central Finance hand-cash or bank entries with a full audit log.'}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-slate-700 block">
+                {language === 'bn' ? 'মুছে ফেলার কারণ (বাধ্যতামূলক)' : 'Reason for deletion (required)'}
+              </label>
+              <textarea
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                rows={3}
+                placeholder={
+                  language === 'bn'
+                    ? 'যেমন: ভুল টাকার অঙ্ক (১.৫ এর বদলে ১৫০০), ডুপ্লিকেট এন্ট্রি...'
+                    : 'e.g., Wrong payment amount (1.5 instead of 1500), duplicate entry...'
+                }
+                className="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeletingRecord(null);
+                  setDeleteReason('');
+                }}
+                disabled={isSubmittingDelete}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {language === 'bn' ? 'বাতিল' : 'Cancel'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleConfirmDeleteRegistration}
+                disabled={isSubmittingDelete || !deleteReason.trim()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white transition-colors shadow-xs cursor-pointer"
+              >
+                {isSubmittingDelete ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{language === 'bn' ? 'মুছে ফেলা হচ্ছে...' : 'Deleting...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{language === 'bn' ? 'স্থায়ীভাবে মুছুন' : 'Confirm Delete'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ========================================== */}
       {/* MODAL 1: TICKET & QR CODE PREVIEW MODAL   */}
