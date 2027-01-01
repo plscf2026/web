@@ -4,7 +4,7 @@ export const translations = {
     institutionName: 'Police Lines School and College, Faridpur',
     institutionSubtitle: 'Established in 1962 • Faridpur, Bangladesh',
     reunionTitle: 'Grand Reunion 2027',
-    reunionDates: 'January 28 - 29, 2027',
+    reunionDates: 'January 21 - 22, 2027',
     venue: 'School Campus & Police Lines Large Field, Faridpur',
     tagline: 'Connecting Generations, Celebrating 65 Years of Excellence',
 
@@ -88,7 +88,7 @@ export const translations = {
     feeCurrentIncludes: 'Includes Special Lunch, Reunion T-shirt, ID Badge, Student Cultural Show Access',
 
     // Registration Form
-    regPageTitle: 'Student Registration for Grand Reunion 2026',
+    regPageTitle: 'Student Registration for Grand Reunion 2027',
     regPageSubtitle: 'Complete the form below. Payment is required to generate your official verified ticket.',
     personalInfoHeading: '1. Personal Information',
     fullNameLabel: 'Full Name (as per certificates)',
@@ -266,7 +266,7 @@ export const translations = {
     institutionName: 'পুলিশ লাইনস স্কুল অ্যান্ড কলেজ, ফরিদপুর',
     institutionSubtitle: 'প্রতিষ্ঠিত: ১৯৬২ • ফরিদপুর, বাংলাদেশ',
     reunionTitle: 'গ্র্যান্ড পুনর্মিলনী ২০২৭',
-    reunionDates: '২৮ - ২৯ জানুয়ারি, ২০২৭',
+    reunionDates: '২১ - ২২ জানুয়ারি, ২০২৭',
     venue: 'স্কুল ক্যাম্পাস ও পুলিশ লাইন্স বড় মাঠ, ফরিদপুর',
     tagline: 'প্রজন্মের মেলবন্ধন, গৌরবের ৬৫ বছর উদ্‌যাপন',
 
@@ -350,7 +350,7 @@ export const translations = {
     feeCurrentIncludes: 'বিশেষ মধ্যাহ্নভোজ, স্মরণীয় টি-শার্ট, আইডি কার্ড ও সাংস্কৃতিক অনুষ্ঠানে অংশগ্রহণ',
 
     // Registration Form
-    regPageTitle: 'গ্র্যান্ড পুনর্মিলনী ২০২৬ শিক্ষার্থী নিবন্ধন ফরম',
+    regPageTitle: 'গ্র্যান্ড পুনর্মিলনী ২০২৭ শিক্ষার্থী নিবন্ধন ফরম',
     regPageSubtitle: 'নিচের তথ্যগুলো সতর্কতার সাথে পূরণ করুন। পেমেন্ট সম্পন্ন হলে তাৎক্ষণিক ডিজিটাল টিকিট তৈরি হবে।',
     personalInfoHeading: '১. ব্যক্তিগত তথ্য',
     fullNameLabel: 'পূর্ণ নাম (সনদপত্র অনুযায়ী)',
