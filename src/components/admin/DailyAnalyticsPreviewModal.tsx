@@ -60,7 +60,11 @@ export const DailyAnalyticsPreviewModal: React.FC<DailyAnalyticsPreviewModalProp
       setPdfObjectUrl(null);
       return;
     }
-    const url = URL.createObjectURL(preview.blob);
+    const pdfBlob =
+      preview.blob.type === 'application/pdf'
+        ? preview.blob
+        : new Blob([preview.blob], { type: 'application/pdf' });
+    const url = URL.createObjectURL(pdfBlob);
     setPdfObjectUrl(url);
     return () => {
       URL.revokeObjectURL(url);
@@ -204,9 +208,13 @@ export const DailyAnalyticsPreviewModal: React.FC<DailyAnalyticsPreviewModalProp
       </div>
 
       {/* Preview Body */}
-      <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-slate-200/85">
+      <div
+        className={`flex-1 p-3 sm:p-5 bg-slate-200/85 ${
+          preview.kind === 'pdf' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto'
+        }`}
+      >
         {preview.kind === 'pdf' ? (
-          <div className="max-w-6xl mx-auto h-full min-h-[72vh] bg-white rounded-2xl shadow-xl border border-slate-300 overflow-hidden flex flex-col">
+          <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 bg-white rounded-2xl shadow-xl border border-slate-300 overflow-hidden flex flex-col">
             <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 shrink-0">
               <span className="inline-flex items-center gap-1.5 font-semibold truncate">
                 <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
@@ -220,7 +228,7 @@ export const DailyAnalyticsPreviewModal: React.FC<DailyAnalyticsPreviewModalProp
               <iframe
                 src={pdfObjectUrl}
                 title={preview.title}
-                className="w-full flex-1 min-h-[70vh] border-0 bg-slate-100"
+                className="w-full flex-1 min-h-0 border-0 bg-slate-100"
               />
             ) : (
               <div className="flex-1 flex items-center justify-center p-10 text-sm font-semibold text-slate-500">
