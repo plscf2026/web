@@ -4,6 +4,7 @@ import {
   CreditCard,
   Download,
   FileDown,
+  Eye,
   Filter,
   Clock,
   Loader2,
@@ -31,6 +32,10 @@ import {
 } from '../../services/registrationPdfExportService';
 import { DailyAnalyticsModalTrigger } from '../../utils/dailyAnalyticsModal';
 import { DailyAnalyticsRegistrationsModal } from './DailyAnalyticsRegistrationsModal';
+import {
+  DailyAnalyticsPreviewModal,
+  DailyAnalyticsPreviewData,
+} from './DailyAnalyticsPreviewModal';
 
 interface DailyAnalyticsTabProps {
   language?: Language;
@@ -96,8 +101,10 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
   // PDF Export State (Batch-wise & Complete Directory)
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [activeExportKey, setActiveExportKey] = useState<string | null>(null); // 'ALL' or batch key
+  const [activeExportMode, setActiveExportMode] = useState<'download' | 'preview' | null>(null);
   const [pdfProgress, setPdfProgress] = useState<PdfExportProgress | null>(null);
   const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [previewData, setPreviewData] = useState<DailyAnalyticsPreviewData | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const isAuthorizedForPdfExport = canExportRegistrationPdf(currentAdminRole);
@@ -160,8 +167,7 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
     )
   ).sort();
 
-  // Export Daily Registration Analytics CSV with formula injection defense
-  const handleExportRegistrationCSV = () => {
+  const buildRegistrationCsvData = () => {
     const headers = [
       'Registration ID',
       'Student Name',
@@ -188,23 +194,46 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
       r.totalPaid,
     ]);
 
+    return {
+      headers,
+      rows,
+      filename: `PLSCF_Daily_Registration_Analytics_${targetDate || 'All'}.csv`,
+    };
+  };
+
+  // Export Daily Registration Analytics CSV with formula injection defense
+  const handleExportRegistrationCSV = () => {
+    const { headers, rows, filename } = buildRegistrationCsvData();
     const csvContent =
       'data:text/csv;charset=utf-8,' +
       [formatCsvRow(headers), ...rows.map((e) => formatCsvRow(e))].join('\n');
     const encoded = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encoded);
-    link.setAttribute(
-      'download',
-      `PLSCF_Daily_Registration_Analytics_${targetDate || 'All'}.csv`
-    );
+    link.setAttribute('download', filename);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  // Export Batch-wise Registration PDF (photo-based, authorized Supabase fetch)
-  const handleExportBatchPDF = async (batchKey: string) => {
+  const handlePreviewRegistrationCSV = () => {
+    const { headers, rows, filename } = buildRegistrationCsvData();
+    setPreviewData({
+      kind: 'csv',
+      title: 'Registration Analytics CSV Preview',
+      filename,
+      headers,
+      rows,
+      totalRows: rows.length,
+      onDownload: handleExportRegistrationCSV,
+    });
+  };
+
+  // Export or Preview Batch-wise Registration PDF (photo-based, authorized Supabase fetch)
+  const handleExportBatchPDF = async (
+    batchKey: string,
+    mode: 'download' | 'preview' = 'download'
+  ) => {
     if (isExportingPdf) return;
     if (!isAuthorizedForPdfExport) {
       setPdfNotice({
@@ -219,9 +248,10 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
     setPdfNotice(null);
     setIsExportingPdf(true);
     setActiveExportKey(batchKey);
+    setActiveExportMode(mode);
     setPdfProgress({
       phase: 'fetching',
-      message: `Preparing ${batchKey} PDF export...`,
+      message: `Preparing ${batchKey} PDF ${mode === 'preview' ? 'preview' : 'export'}...`,
       processed: 0,
       total: 0,
       currentBatch: batchKey,
@@ -233,19 +263,33 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
         year: selectedYear,
         adminRole: currentAdminRole,
         signal: controller.signal,
+        triggerDownload: mode === 'download',
         onProgress: (prog) => setPdfProgress(prog),
       });
 
       if (result.cancelled) {
         setPdfNotice({
           type: 'error',
-          message: `PDF export for "${batchKey}" was cancelled.`,
+          message: `PDF ${mode === 'preview' ? 'preview' : 'export'} for "${batchKey}" was cancelled.`,
         });
       } else if (result.success) {
-        setPdfNotice({
-          type: 'success',
-          message: `Batch "${batchKey}" PDF downloaded (${result.totalStudents} students, ${result.photosLoaded} photos embedded, ${result.pagesCount} pages).`,
-        });
+        if (mode === 'preview' && result.pdfBlob) {
+          setPreviewData({
+            kind: 'pdf',
+            title: `Batch "${batchKey}" Registration PDF Preview`,
+            filename: result.filename || `PLSCF_Batch_${batchKey}.pdf`,
+            blob: result.pdfBlob,
+            totalStudents: result.totalStudents,
+            totalBatches: result.totalBatches,
+            photosLoaded: result.photosLoaded,
+            pagesCount: result.pagesCount,
+          });
+        } else {
+          setPdfNotice({
+            type: 'success',
+            message: `Batch "${batchKey}" PDF downloaded (${result.totalStudents} students, ${result.photosLoaded} photos embedded, ${result.pagesCount} pages).`,
+          });
+        }
       } else {
         setPdfNotice({
           type: 'error',
@@ -261,12 +305,13 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
       abortControllerRef.current = null;
       setIsExportingPdf(false);
       setActiveExportKey(null);
+      setActiveExportMode(null);
       setPdfProgress(null);
     }
   };
 
-  // Export Complete Registration PDF grouped by Graduation / Passing Year
-  const handleExportCompletePDF = async () => {
+  // Export or Preview Complete Registration PDF grouped by Graduation / Passing Year
+  const handleExportCompletePDF = async (mode: 'download' | 'preview' = 'download') => {
     if (isExportingPdf) return;
     if (!isAuthorizedForPdfExport) {
       setPdfNotice({
@@ -281,9 +326,10 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
     setPdfNotice(null);
     setIsExportingPdf(true);
     setActiveExportKey('ALL');
+    setActiveExportMode(mode);
     setPdfProgress({
       phase: 'fetching',
-      message: 'Preparing complete registration directory PDF...',
+      message: `Preparing complete registration directory PDF${mode === 'preview' ? ' preview' : ''}...`,
       processed: 0,
       total: regAnalytics.totalCount,
       percent: 2,
@@ -294,19 +340,33 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
         year: selectedYear,
         adminRole: currentAdminRole,
         signal: controller.signal,
+        triggerDownload: mode === 'download',
         onProgress: (prog) => setPdfProgress(prog),
       });
 
       if (result.cancelled) {
         setPdfNotice({
           type: 'error',
-          message: 'Complete registration PDF export was cancelled.',
+          message: `Complete registration PDF ${mode === 'preview' ? 'preview' : 'export'} was cancelled.`,
         });
       } else if (result.success) {
-        setPdfNotice({
-          type: 'success',
-          message: `Complete PDF downloaded (${result.totalStudents.toLocaleString()} students across ${result.totalBatches} batches, ${result.photosLoaded.toLocaleString()} photos embedded, ${result.pagesCount} pages).`,
-        });
+        if (mode === 'preview' && result.pdfBlob) {
+          setPreviewData({
+            kind: 'pdf',
+            title: 'Complete Registration Directory PDF Preview',
+            filename: result.filename || 'PLSCF_Complete_Registration_Directory.pdf',
+            blob: result.pdfBlob,
+            totalStudents: result.totalStudents,
+            totalBatches: result.totalBatches,
+            photosLoaded: result.photosLoaded,
+            pagesCount: result.pagesCount,
+          });
+        } else {
+          setPdfNotice({
+            type: 'success',
+            message: `Complete PDF downloaded (${result.totalStudents.toLocaleString()} students across ${result.totalBatches} batches, ${result.photosLoaded.toLocaleString()} photos embedded, ${result.pagesCount} pages).`,
+          });
+        }
       } else {
         setPdfNotice({
           type: 'error',
@@ -322,6 +382,7 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
       abortControllerRef.current = null;
       setIsExportingPdf(false);
       setActiveExportKey(null);
+      setActiveExportMode(null);
       setPdfProgress(null);
     }
   };
@@ -330,8 +391,7 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
     abortControllerRef.current?.abort();
   };
 
-  // Export Daily Payment Analytics CSV with formula injection defense
-  const handleExportPaymentCSV = () => {
+  const buildPaymentCsvData = () => {
     const paidRows = filteredRegistrations.filter((r) => r.paymentStatus === 'paid');
     const headers = [
       'Registration ID',
@@ -359,19 +419,39 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
       r.serverVerificationSignature || 'VERIFIED_GATEWAY',
     ]);
 
+    return {
+      headers,
+      rows,
+      filename: `PLSCF_Daily_Payment_Analytics_${targetDate || 'All'}.csv`,
+    };
+  };
+
+  // Export Daily Payment Analytics CSV with formula injection defense
+  const handleExportPaymentCSV = () => {
+    const { headers, rows, filename } = buildPaymentCsvData();
     const csvContent =
       'data:text/csv;charset=utf-8,' +
       [formatCsvRow(headers), ...rows.map((e) => formatCsvRow(e))].join('\n');
     const encoded = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encoded);
-    link.setAttribute(
-      'download',
-      `PLSCF_Daily_Payment_Analytics_${targetDate || 'All'}.csv`
-    );
+    link.setAttribute('download', filename);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const handlePreviewPaymentCSV = () => {
+    const { headers, rows, filename } = buildPaymentCsvData();
+    setPreviewData({
+      kind: 'csv',
+      title: 'Payment Analytics CSV Preview',
+      filename,
+      headers,
+      rows,
+      totalRows: rows.length,
+      onDownload: handleExportPaymentCSV,
+    });
   };
 
   return (
@@ -582,32 +662,59 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
               </div>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                <button
-                  onClick={handleExportRegistrationCSV}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>Export Registration CSV</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handlePreviewRegistrationCSV}
+                    aria-label="Preview Registration CSV"
+                    title="Preview Registration CSV before downloading"
+                    className="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-xs font-bold flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={handleExportRegistrationCSV}
+                    className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>Export Registration CSV</span>
+                  </button>
+                </div>
 
                 {isAuthorizedForPdfExport && (
-                  <button
-                    onClick={handleExportCompletePDF}
-                    disabled={isExportingPdf}
-                    title="Export complete photo-based student registration directory PDF grouped by batch"
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    {isExportingPdf && activeExportKey === 'ALL' ? (
-                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                    ) : (
-                      <FileDown className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span>
-                      {isExportingPdf && activeExportKey === 'ALL'
-                        ? 'Generating PDF...'
-                        : 'Export Registration PDF'}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleExportCompletePDF('preview')}
+                      disabled={isExportingPdf}
+                      aria-label="Preview complete Registration PDF"
+                      title="Preview complete photo-based student registration directory PDF before downloading"
+                      className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
+                    >
+                      {isExportingPdf && activeExportKey === 'ALL' && activeExportMode === 'preview' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => void handleExportCompletePDF('download')}
+                      disabled={isExportingPdf}
+                      title="Export complete photo-based student registration directory PDF grouped by batch"
+                      className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                    >
+                      {isExportingPdf && activeExportKey === 'ALL' && activeExportMode === 'download' ? (
+                        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <FileDown className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {isExportingPdf && activeExportKey === 'ALL' && activeExportMode === 'download'
+                          ? 'Generating PDF...'
+                          : 'Export Registration PDF'}
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -680,7 +787,14 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
               {regAnalytics.yearBreakdown.map((item) => {
-                const isCardExporting = isExportingPdf && activeExportKey === item.year;
+                const isCardExporting =
+                  isExportingPdf &&
+                  activeExportKey === item.year &&
+                  activeExportMode === 'download';
+                const isCardPreviewing =
+                  isExportingPdf &&
+                  activeExportKey === item.year &&
+                  activeExportMode === 'preview';
                 return (
                   <div
                     key={item.year}
@@ -723,16 +837,33 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
                     </div>
 
                     {isAuthorizedForPdfExport && (
-                      <div className="pt-2 border-t border-slate-200/70 flex justify-end">
+                      <div className="pt-2 border-t border-slate-200/70 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleExportBatchPDF(item.year, 'preview');
+                          }}
+                          disabled={isExportingPdf}
+                          aria-label={`Preview PDF for ${item.year}`}
+                          title={`Preview photo-based PDF directory for ${item.year} (${item.count} students)`}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-400 text-slate-600 hover:text-emerald-700 text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+                        >
+                          {isCardPreviewing ? (
+                            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          ) : (
+                            <Eye className="w-3 h-3 shrink-0" />
+                          )}
+                        </button>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            void handleExportBatchPDF(item.year);
+                            void handleExportBatchPDF(item.year, 'download');
                           }}
                           disabled={isExportingPdf}
                           aria-label={`Download PDF for ${item.year}`}
                           title={`Download photo-based PDF directory for ${item.year} (${item.count} students)`}
-                          className="w-full sm:w-auto px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-900 hover:text-white border border-slate-200 hover:border-slate-900 text-slate-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="flex-1 sm:flex-initial px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-900 hover:text-white border border-slate-200 hover:border-slate-900 text-slate-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {isCardExporting ? (
                             <Loader2 className="w-3 h-3 animate-spin shrink-0" />
@@ -894,13 +1025,24 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
                 </p>
               </div>
 
-              <button
-                onClick={handleExportPaymentCSV}
-                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Payment CSV</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handlePreviewPaymentCSV}
+                  aria-label="Preview Payment CSV"
+                  title="Preview Payment CSV before downloading"
+                  className="px-2.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-700 text-xs font-bold flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={handleExportPaymentCSV}
+                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Payment CSV</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1132,6 +1274,12 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
         isTShirtGiven={isTShirtGiven}
         getStudentGateStatus={getStudentGateStatus}
         isMealCollected={isMealCollected}
+      />
+
+      {/* Preview Modal for CSV & PDF Downloads */}
+      <DailyAnalyticsPreviewModal
+        preview={previewData}
+        onClose={() => setPreviewData(null)}
       />
     </div>
   );
