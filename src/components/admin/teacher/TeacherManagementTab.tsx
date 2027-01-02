@@ -44,6 +44,7 @@ import { TeacherAddAndImport } from './TeacherAddAndImport';
 import { TeacherCardDesigner } from './TeacherCardDesigner';
 import { TeacherReportsAndExport } from './TeacherReportsAndExport';
 import { TeacherDownloadPrint } from './TeacherDownloadPrint';
+import { TeacherOverviewPortal } from './TeacherOverviewPortal';
 
 interface Props {
   language: Language;
@@ -245,27 +246,6 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
     }
   };
 
-  const renderCard = (label: string, value: string | number, tone: 'amber' | 'emerald' | 'rose' | 'slate' | 'sky', onClick?: () => void) => {
-    const toneMap = {
-      amber: 'border-amber-200 bg-amber-50/70 text-amber-900',
-      emerald: 'border-emerald-200 bg-emerald-50/70 text-emerald-900',
-      rose: 'border-rose-200 bg-rose-50/70 text-rose-900',
-      slate: 'border-slate-200 bg-slate-50 text-slate-800',
-      sky: 'border-sky-200 bg-sky-50/70 text-sky-900',
-    };
-    return (
-      <button
-        key={label}
-        type="button"
-        onClick={onClick}
-        className={`text-left rounded-2xl border p-4 transition-all hover:shadow-md cursor-pointer ${toneMap[tone]}`}
-      >
-        <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">{label}</div>
-        <div className="text-2xl font-black mt-1 tabular-nums">{value}</div>
-      </button>
-    );
-  };
-
   return (
     <div className="space-y-5">
       {/* Header Banner */}
@@ -368,54 +348,35 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
         </div>
       </div>
 
-      {/* SECTION 1: OVERVIEW DASHBOARD */}
+      {/* SECTION 1: OVERVIEW DASHBOARD (All Student Bookings & Registrations Portal Interface) */}
       {section === 'overview' && (
-        <div className="space-y-6">
-          <div>
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-600 mb-3">Teacher Overview</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-              {renderCard('Total Teachers', rows.length, 'amber', () => setDrilldown({ title: 'All Teachers', rows }))}
-              {renderCard('Generated Passes', rows.filter((r) => Boolean(r.pass)).length, 'sky', () => setDrilldown({ title: 'Generated Passes', rows: rows.filter((r) => Boolean(r.pass)) }))}
-              {renderCard('Active Passes', kpis.active.length, 'emerald', () => setDrilldown({ title: 'Active Passes', rows: kpis.active }))}
-              {renderCard('Inactive Passes', kpis.inactive.length, 'slate', () => setDrilldown({ title: 'Inactive Passes', rows: kpis.inactive }))}
-              {renderCard('Draft Passes', kpis.draft.length, 'slate', () => setDrilldown({ title: 'Draft Passes', rows: kpis.draft }))}
-              {renderCard('Pending Approval', kpis.pending.length, 'amber', () => setDrilldown({ title: 'Pending Approval', rows: kpis.pending }))}
-              {renderCard('Missing Photos', kpis.missingPhotos.length, 'rose', () => setDrilldown({ title: 'Missing Photographs', rows: kpis.missingPhotos }))}
-              {renderCard('Deleted Passes', deletedRows.length, 'rose', () => setDrilldown({ title: 'Deleted Passes', rows: deletedRows }))}
-              {renderCard('Reissued Passes', kpis.reissued.length, 'sky', () => setDrilldown({ title: 'Reissued Passes', rows: kpis.reissued }))}
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-600 mb-3">Attendance Overview</h3>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              {renderCard('Total Eligible', kpis.active.length, 'slate', () => setDrilldown({ title: 'Eligible Teachers', rows: kpis.active }))}
-              {renderCard('Total Checked In', kpis.checkedIn.length, 'emerald', () => setDrilldown({ title: 'Checked-In Teachers', rows: kpis.checkedIn }))}
-              {renderCard('Not Checked In', kpis.notCheckedIn.length, 'rose', () => setDrilldown({ title: 'Not Checked In', rows: kpis.notCheckedIn }))}
-              {renderCard('Attendance %', `${kpis.pct}%`, 'amber')}
-            </div>
-          </div>
-
-          {enabledSessions.map((s) => {
-            const eligible = rows.filter((r) => r.mealEntitlements[s.sessionKey]);
-            const collected = eligible.filter((r) => Boolean(r.mealRedemptions[s.sessionKey]));
-            const notCollected = eligible.filter((r) => !r.mealRedemptions[s.sessionKey]);
-            const presentNotServed = eligible.filter((r) => Boolean(r.attendance) && !r.mealRedemptions[s.sessionKey]);
-            const inv = inventorySummaries.find((i) => i.sessionKey === s.sessionKey);
-            return (
-              <div key={s.sessionKey}>
-                <h3 className="text-xs font-black uppercase tracking-wider text-slate-600 mb-3">{s.displayNameEn} Overview</h3>
-                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                  {renderCard('Total Eligible', eligible.length, 'slate', () => setDrilldown({ title: `${s.displayNameEn} Eligible`, rows: eligible }))}
-                  {renderCard(`${s.displayNameEn} Collected`, collected.length, 'emerald', () => setDrilldown({ title: `${s.displayNameEn} Collected`, rows: collected }))}
-                  {renderCard(`${s.displayNameEn} Not Collected`, notCollected.length, 'rose', () => setDrilldown({ title: `${s.displayNameEn} Not Collected`, rows: notCollected }))}
-                  {renderCard('Present Not Served', presentNotServed.length, 'amber', () => setDrilldown({ title: `${s.displayNameEn} — Present Not Served`, rows: presentNotServed }))}
-                  {renderCard('Remaining Inventory', inv?.remainingInventory ?? 0, inv?.isLowStock ? 'rose' : 'sky')}
-                </div>
-              </div>
+        <TeacherOverviewPortal
+          rows={rows}
+          deletedRows={deletedRows}
+          sessions={sessions}
+          inventorySummaries={inventorySummaries}
+          loading={loading}
+          isOnline={isOnline}
+          actorId={actorId}
+          actorName={actorName}
+          onRefresh={refresh}
+          onViewTeacher={(r) => setProfileRowId(r.teacher.id)}
+          onCustomizeTeacher={(r) => {
+            setCustomizeTarget(r);
+            setSection('designer');
+          }}
+          onRestoreTeacher={async (r) => {
+            await TeacherService.restoreTeacher(
+              r.teacher.id,
+              'Restored by Super Admin',
+              actorId,
+              actorName
             );
-          })}
-        </div>
+            await refresh();
+            notify('success', 'Teacher restored (pass kept INACTIVE for safety).');
+          }}
+          onNotify={notify}
+        />
       )}
 
       {/* SECTION 2: ADD TEACHERS */}
