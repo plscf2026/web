@@ -20,6 +20,7 @@ import {
   TeacherPassRecord,
   TeacherRecord,
 } from '../types/teacher';
+import { teacherCardSvgRaw } from '../assets/cards/teacherCardSvgRaw';
 
 export const DEFAULT_TEACHER_TEMPLATE_CONFIG: TeacherCardTemplateConfig = {
   theme: 'gold',
@@ -294,143 +295,86 @@ export function renderTeacherCardFrontSvg(
 </svg>`;
   }
 
-  // Portrait 60mm x 90mm (900 x 1350) matching Teacher_Card.svg
-  const qrBoxX = 642 + (cfg.qrOffsetX || 0);
-  const qrBoxY = 847 + (cfg.qrOffsetY || 0);
-  const rowStartY = 861;
-  const rowGap = infoRows.length > 5 ? 38 : 44;
+  // Portrait 60mm x 90mm (900 x 1350) using official teacher_card-3.svg vector template
+  let svg = teacherCardSvgRaw;
 
-  const rowsMarkup = infoRows
-    .map((row, idx) => {
-      const y = rowStartY + idx * rowGap;
-      return `
-        <text x="104" y="${y}" font-size="${infoRows.length > 5 ? 25 : 27}">${escapeXml(row.label)}</text>
-        <text x="320" y="${y}" font-size="${infoRows.length > 5 ? 25 : 27}">:</text>
-        <text x="345" y="${y}" font-weight="700" font-size="${row.label === 'Teacher ID' ? 22 : infoRows.length > 5 ? 23 : 25}">${row.value}</text>
-        ${idx < infoRows.length - 1 ? `<path d="M106 ${y + 15}H563" fill="none" stroke="url(#t-divider)" stroke-width="1"/>` : ''}
-      `;
-    })
-    .join('');
+  // 1. Portrait Photo or Silhouette Placeholder (exact clipPath #portrait-edge: x=330, y=434, w=240, h=248)
+  const officialPhotoMarkup = photoSrc
+    ? `<g clip-path="url(#portrait-edge)">
+         <g transform="translate(${450 + (pt.offsetX || 0)} ${558 + (pt.offsetY || 0)}) rotate(${pt.rotation || 0}) scale(${Math.max(0.5, Math.min(3, pt.zoom || 1))})">
+           <image href="${escapeXml(photoSrc)}" x="-120" y="-124" width="240" height="248" preserveAspectRatio="xMidYMid slice" />
+         </g>
+       </g>`
+    : `<g id="t-silhouette" clip-path="url(#portrait-edge)" fill="url(#portrait-silhouette)">
+      <circle cx="450" cy="524" r="55" />
+      <path d="M348 691v-12c0-49 46-89 102-89s102 40 102 89v12Z" />
+    </g>`;
 
-  return `<?xml version="1.0" encoding="utf-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="90mm" viewBox="0 0 900 1350" role="img" aria-label="পুলিশ লাইন্স স্কুল অ্যান্ড কলেজ, ফরিদপুর — Teacher ID">
-  <defs>
-    <linearGradient id="t-gold" x1="0" y1="0" x2="1" y2=".65">
-      <stop stop-color="#9f5e0b"/><stop offset=".19" stop-color="#f4c64f"/><stop offset=".38" stop-color="#fff0a5"/><stop offset=".55" stop-color="${pal.accent}"/><stop offset=".79" stop-color="#ffdb66"/><stop offset="1" stop-color="#aa6e0c"/>
-    </linearGradient>
-    <linearGradient id="t-gold-edge" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#fff1a2"/><stop offset=".34" stop-color="#e9ac26"/><stop offset=".73" stop-color="#9c5a0a"/><stop offset="1" stop-color="#f5c74c"/>
-    </linearGradient>
-    <radialGradient id="t-navy" cx=".47" cy=".14" r=".92">
-      <stop stop-color="${pal.headerTop}"/><stop offset=".47" stop-color="${pal.headerMid}"/><stop offset=".77" stop-color="${pal.accent}"/><stop offset="1" stop-color="${pal.headerDark}"/>
-    </radialGradient>
-    <linearGradient id="t-blue" x1="0" y1=".4" x2=".55" y2="1">
-      <stop stop-color="${pal.stripeA}"/><stop offset=".47" stop-color="${pal.headerTop}"/><stop offset=".74" stop-color="${pal.stripeB}"/><stop offset="1" stop-color="${pal.stripeA}"/>
-    </linearGradient>
-    <radialGradient id="t-paper" cx=".48" cy=".57" r=".66">
-      <stop stop-color="${pal.paperTop}"/><stop offset=".69" stop-color="${pal.paperTop}"/><stop offset="1" stop-color="${pal.paperBottom}"/>
-    </radialGradient>
-    <linearGradient id="t-divider"><stop stop-color="#c68d26"/><stop offset="1" stop-color="#c68d26" stop-opacity="0"/></linearGradient>
-    <linearGradient id="t-qr-divider" x1="0" x2="0" y1="0" y2="1">
-      <stop stop-color="#d5a437" stop-opacity="0"/><stop offset=".16" stop-color="#d5a437"/><stop offset=".84" stop-color="#d5a437"/><stop offset="1" stop-color="#d5a437" stop-opacity="0"/>
-    </linearGradient>
-    <radialGradient id="t-crest-halo"><stop offset=".45" stop-color="${pal.stripeB}" stop-opacity=".66"/><stop offset="1" stop-color="${pal.stripeB}" stop-opacity="0"/></radialGradient>
-    <radialGradient id="t-portrait-paper"><stop stop-color="#fff"/><stop offset="1" stop-color="#f0f1f0"/></radialGradient>
-    <linearGradient id="t-silhouette" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#c7cdd0"/><stop offset="1" stop-color="#a9b4bf"/></linearGradient>
-    <pattern id="t-header-pattern" width="54" height="48" patternUnits="userSpaceOnUse">
-      <path d="M0 12 13.5 0 27 12 40.5 0 54 12V36L40.5 48 27 36 13.5 48 0 36ZM0 12l13.5 12L27 12l13.5 12L54 12M0 36l13.5-12L27 36l13.5-12L54 36M27 12v24" fill="none" stroke="#d4a03a" stroke-width="1.25"/>
-    </pattern>
-    <pattern id="t-guilloche" width="44" height="30" patternUnits="userSpaceOnUse">
-      <path d="M0 15Q11 0 22 15T44 15M0 30Q11 15 22 30T44 30M0 0Q11-15 22 0T44 0" fill="none" stroke="#c68d26" stroke-width=".9"/>
-    </pattern>
-    <clipPath id="t-card-edge"><rect x="6" y="6" width="888" height="1338" rx="67"/></clipPath>
-    <clipPath id="t-crest-edge"><circle cx="450" cy="140" r="106.5"/></clipPath>
-    <clipPath id="t-portrait-edge"><rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="${pr}"/></clipPath>
-  </defs>
+  svg = svg.replace(
+    /<g clip-path="url\(#portrait-edge\)" fill="url\(#portrait-silhouette\)">[\s\S]*?<\/g>/,
+    officialPhotoMarkup
+  );
 
-  <g clip-path="url(#t-card-edge)">
-    <rect width="900" height="1350" fill="url(#t-paper)"/>
-    <rect x="6" y="430" width="888" height="620" fill="url(#t-guilloche)" opacity=".14"/>
-    ${bgImageLayer}
+  // 2. Teacher Name (auto-fitted font size)
+  const officialNameSize = fitNameFontSize(teacher.fullName, cfg.nameFontSize || 50);
+  svg = svg.replace(
+    /<text id="teacher-name"[^>]*>[\s\S]*?<\/text>/,
+    `<text id="teacher-name" x="450" y="751" fill="#2b1a02" text-anchor="middle" font-family="${escapeXml(cfg.fontFamily || "Georgia, 'Kohinoor Bangla', 'Noto Serif Bengali', 'Noto Sans Bengali', serif")}" font-size="${officialNameSize}" font-weight="700">${fullName}</text>`
+  );
 
-    <!-- Bottom decorative gold sweeps -->
-    <path d="M0 1210C180 1160 360 1265 560 1235 720 1210 830 1165 900 1120V1350H0Z" fill="url(#t-gold)" opacity=".35"/>
-    <path d="M642 1346C772 1328 853 1247 905 1178V1350H642Z" fill="url(#t-gold)"/>
-    <path d="M670 1346C782 1328 864 1254 905 1212V1350H670Z" fill="url(#t-navy)"/>
-    <path d="M673 1346C782 1333 856 1267 905 1224V1249C844 1313 769 1342 673 1346Z" fill="url(#t-blue)"/>
-    <text x="64" y="1282" fill="${pal.primary}" opacity=".75" font-family="Arial,sans-serif" font-size="20" font-weight="700" letter-spacing="2">GRAND REUNION 2027</text>
-    <text x="64" y="1308" fill="${pal.primary}" opacity=".55" font-family="Arial,sans-serif" font-size="14" font-weight="600">OFFICIAL PERSONALIZED FACULTY PASS</text>
+  // 3. Card Status / Role Badge Ribbon
+  svg = svg.replace(
+    /<text id="card-status"[^>]*>[\s\S]*?<\/text>/,
+    `<text id="card-status" x="450" y="798" text-anchor="middle" fill="#ffe89c" font-family="Arial, sans-serif" font-size="23" font-weight="700" letter-spacing="1.25">${badgeLabel}</text>`
+  );
 
-    <!-- Header waves -->
-    <path d="M0 0H900V436C743 529 613 591 487 607 302 630 117 592 0 490Z" fill="url(#t-gold)"/>
-    <path d="M0 0H900V423C735 527 613 581 483 599 298 623 108 574 0 474Z" fill="url(#t-blue)"/>
-    <path d="M0 0H900V400C761 494 616 563 476 583 295 610 106 557 0 437Z" fill="url(#t-navy)"/>
-    <path d="M635 0H900V263C843 154 747 50 635 0Z" fill="url(#t-header-pattern)" opacity=".45"/>
-    <path d="M0 154C58 75 121 30 222 0H269C143 49 67 118 0 221Z" fill="url(#t-blue)"/>
-    <path d="M0 170C72 67 152 26 231 0H258C129 55 51 132 0 246Z" fill="url(#t-gold)"/>
-    <path d="M0 452C106 572 295 625 476 598 616 578 761 509 900 415" fill="none" stroke="#fff3b8" stroke-width="1.2" opacity=".75"/>
+  // 4. QR Code (inside 170x170 white rounded square at #qr-code)
+  if (qrDataUrl) {
+    svg = svg.replace(
+      /<g id="qr-placeholder"[\s\S]*?<\/g>/,
+      `<image href="${escapeXml(qrDataUrl)}" x="6" y="6" width="158" height="158" preserveAspectRatio="xMidYMid meet" />`
+    );
+  }
 
-    <!-- Institution Crest -->
-    <circle cx="450" cy="140" r="143" fill="url(#t-crest-halo)"/>
-    <circle cx="450" cy="140" r="108" fill="#fff" stroke="url(#t-gold)" stroke-width="3"/>
-    <image href="${logoSrc}" x="339" y="29" width="222" height="222" clip-path="url(#t-crest-edge)" preserveAspectRatio="xMidYMid slice"/>
+  // 5. Teacher Info Fields
+  const desigSize = (teacher.designation || '').length > 22 ? 20 : 24;
+  svg = svg.replace(
+    /<text id="designation"[^>]*>[\s\S]*?<\/text>/,
+    `<text id="designation" x="345" y="861" font-size="${desigSize}">${designation}</text>`
+  );
 
-    <!-- School Name Bangla & English -->
-    <text x="450" y="308" text-anchor="middle" fill="#2b1d00" font-family="'Kohinoor Bangla','Noto Serif Bengali','Noto Sans Bengali',Arial,sans-serif" font-weight="800" font-size="40">পুলিশ লাইন্স স্কুল অ্যান্ড কলেজ, ফরিদপুর</text>
-    <text x="450" y="356" text-anchor="middle" fill="#3b2a00" font-family="Arial,sans-serif" font-weight="700" font-size="26" letter-spacing="3">POLICE LINES SCHOOL &amp; COLLEGE</text>
-    <path d="M146 385H754" stroke="#e9ba49" stroke-width="1.5"/>
-    <path d="m303 385 17-19h260l17 19-17 19H320Z" fill="url(#t-gold)" stroke="#ffdb6f" stroke-width="1.2"/>
-    <text x="450" y="395" text-anchor="middle" fill="#2b1d00" font-family="Arial,sans-serif" font-weight="700" font-size="26" letter-spacing="3">FARIDPUR</text>
+  const subjSize = (teacher.department || '').length > 22 ? 20 : 26;
+  svg = svg.replace(
+    /<text id="subject"[^>]*>[\s\S]*?<\/text>/,
+    `<text id="subject" x="345" y="905" font-size="${subjSize}">${department}</text>`
+  );
 
-    <!-- Portrait Frame -->
-    <rect x="${px - 9}" y="${py - 9}" width="${pw + 18}" height="${ph + 18}" rx="${pr + 9}" fill="url(#t-gold)" stroke="#be861d" stroke-width="1.4"/>
-    <rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="${pr}" fill="url(#t-portrait-paper)"/>
-    ${photoMarkup}
+  svg = svg.replace(
+    /<text id="teacher-id"[^>]*>[\s\S]*?<\/text>/,
+    `<text id="teacher-id" x="345" y="949" font-size="21">${passId}</text>`
+  );
 
-    <!-- Role Badge Icon Circle -->
-    <g transform="translate(${px + pw - 7} ${py + ph - 10})">
-      <circle r="35" fill="#000" opacity=".25" cy="5"/>
-      <circle r="34" fill="url(#t-gold)"/>
-      <circle r="28.5" fill="${pal.badgeBg}" stroke="url(#t-gold-edge)" stroke-width="2"/>
-      <g fill="#ffe48d">
-        <path d="M0-14 19-6 0 2-19-6Z"/>
-        <path d="M-11 0 0 4.6 11 0V9Q0 16-11 9Z"/>
-        <path d="M15-4V9" fill="none" stroke="#ffe48d" stroke-width="1.8"/>
-        <circle cx="15" cy="11" r="2.6"/>
-      </g>
-    </g>
+  svg = svg.replace(
+    /<text id="blood-group"[^>]*>[\s\S]*?<\/text>/,
+    `<text id="blood-group" x="345" y="993" font-size="28">${bloodGroup}</text>`
+  );
 
-    <!-- Divider & Name -->
-    <g fill="url(#t-gold)"><path d="M356 709H436M464 709H544" stroke="#c89624" stroke-width="1.2"/><path d="m441 709 9-7 9 7-9 7Z"/></g>
-    <text x="450" y="751" fill="${pal.primary}" text-anchor="middle" font-family="${escapeXml(cfg.fontFamily || 'Georgia, serif')}" font-size="${nameSize}" font-weight="700">${fullName}</text>
+  svg = svg.replace(
+    /<text id="mobile-number"[^>]*>[\s\S]*?<\/text>/,
+    `<text id="mobile-number" x="345" y="1037" font-size="23.5">${mobile}</text>`
+  );
 
-    <!-- Prominent TEACHER Ribbon -->
-    <g>
-      <path d="M153 789H747M196 781h109m290 0h109m-508 16h109m290 0h109" fill="none" stroke="#d4a03a" stroke-width="1.25"/>
-      <path d="m305 789 19-22h252l19 22-19 22H324Z" fill="${pal.badgeBg}" stroke="${pal.headerTop}" stroke-width="3"/>
-      <text x="450" y="798" text-anchor="middle" fill="${pal.badgeText}" font-family="Arial,sans-serif" font-size="23" font-weight="700" letter-spacing="5">${badgeLabel}</text>
-    </g>
+  // 6. Optional Vertical Label
+  if (cfg.showVerticalLabel === false) {
+    svg = svg.replace(/<text transform="translate\(60 915\) rotate\(-90\)"[^>]*>[\s\S]*?<\/text>/, '');
+  } else {
+    svg = svg.replace(
+      /<text transform="translate\(60 915\) rotate\(-90\)"[^>]*>[\s\S]*?<\/text>/,
+      `<text transform="translate(60 915) rotate(-90)" text-anchor="middle" fill="#8a5c08" font-family="Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="5">${verticalLabel}</text>`
+    );
+  }
 
-    <!-- Details & Vertical Divider -->
-    <path d="M590 833V1065" fill="none" stroke="url(#t-qr-divider)" stroke-width="1.6"/>
-    <g fill="${pal.primary}" font-family="Arial,'Kohinoor Bangla','Noto Sans Bengali',sans-serif">
-      ${rowsMarkup}
-    </g>
-
-    <!-- QR Code Frame -->
-    <rect x="${qrBoxX}" y="${qrBoxY}" width="${qrSize + 16}" height="${qrSize + 16}" rx="18" fill="url(#t-gold)" stroke="#c79323" stroke-width="1.2"/>
-    <g transform="translate(${qrBoxX + 8} ${qrBoxY + 8})">
-      <rect width="${qrSize}" height="${qrSize}" rx="10" fill="#fff"/>
-      ${qrMarkup}
-    </g>
-
-    ${cfg.showVerticalLabel !== false ? `<text transform="translate(60 935) rotate(-90)" text-anchor="middle" fill="#c68d26" opacity=".75" font-family="Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="5">${verticalLabel}</text>` : ''}
-  </g>
-
-  <rect x="6" y="6" width="888" height="1338" rx="67" fill="none" stroke="url(#t-gold-edge)" stroke-width="${cfg.borderWidth || 8}"/>
-  <rect x="10.5" y="10.5" width="879" height="1329" rx="63" fill="none" stroke="#f7d778" stroke-opacity=".72" stroke-width="1.4"/>
-  <rect x="19" y="19" width="862" height="1312" rx="55" fill="none" stroke="url(#t-gold)" stroke-width="1.6" opacity=".8"/>
-</svg>`;
+  return svg;
 }
 
 export function renderTeacherCardBackSvg(
