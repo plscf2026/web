@@ -264,6 +264,7 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
         adminRole: currentAdminRole,
         signal: controller.signal,
         triggerDownload: mode === 'download',
+        includePreviewData: mode === 'preview',
         onProgress: (prog) => setPdfProgress(prog),
       });
 
@@ -283,6 +284,9 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
             totalBatches: result.totalBatches,
             photosLoaded: result.photosLoaded,
             pagesCount: result.pagesCount,
+            previewGroups: result.previewGroups,
+            previewPhotos: result.previewPhotos,
+            generatedAt: result.generatedAt,
           });
         } else {
           setPdfNotice({
@@ -341,6 +345,7 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
         adminRole: currentAdminRole,
         signal: controller.signal,
         triggerDownload: mode === 'download',
+        includePreviewData: mode === 'preview',
         onProgress: (prog) => setPdfProgress(prog),
       });
 
@@ -360,6 +365,9 @@ export const DailyAnalyticsTab: React.FC<DailyAnalyticsTabProps> = ({
             totalBatches: result.totalBatches,
             photosLoaded: result.photosLoaded,
             pagesCount: result.pagesCount,
+            previewGroups: result.previewGroups,
+            previewPhotos: result.previewPhotos,
+            generatedAt: result.generatedAt,
           });
         } else {
           setPdfNotice({

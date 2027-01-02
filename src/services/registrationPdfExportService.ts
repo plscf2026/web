@@ -108,6 +108,10 @@ export interface PdfExportResult {
   dataSource?: 'supabase' | 'provided';
   error?: string;
   pdfBlob?: Blob;
+  /** Optional structured preview payload populated only when includePreviewData is true. */
+  previewGroups?: RegistrationBatchGroup[];
+  previewPhotos?: Record<string, string | null>;
+  generatedAt?: string;
 }
 
 export interface RegistrationBatchGroup {
@@ -132,6 +136,8 @@ export interface PdfExportOptions {
   preloadedRecords?: RegistrationRecord[];
   /** Set false in tests to inspect pdfBlob without triggering browser download. */
   triggerDownload?: boolean;
+  /** When true, returns grouped student records and loaded photo data URLs for in-app preview rendering. */
+  includePreviewData?: boolean;
   /** Optional photo loader override for deterministic testing. */
   photoLoader?: (record: RegistrationRecord, options: { maxDimension: number; quality: number }) => Promise<LoadedPdfImage | null>;
 }
@@ -1639,6 +1645,7 @@ export async function exportBatchRegistrationPdf(
     signal,
     preloadedRecords,
     triggerDownload = true,
+    includePreviewData = false,
     photoLoader = loadAndCompressStudentPhoto,
   } = options;
 
@@ -1743,6 +1750,7 @@ export async function exportBatchRegistrationPdf(
     let photosLoaded = 0;
     let photosMissing = 0;
     let currentY = HEADER_HEIGHT_MM + 4.5;
+    const previewPhotos: Record<string, string | null> | undefined = includePreviewData ? {} : undefined;
 
     drawPageHeader(doc, logo, {
       badgeTitle: `BATCH: ${batchKey}`,
@@ -1789,12 +1797,16 @@ export async function exportBatchRegistrationPdf(
           });
         }
 
+        const loadedPhoto = photoMap.get(student.id) ?? null;
+        if (previewPhotos) {
+          previewPhotos[student.id] = loadedPhoto?.dataUrl ?? null;
+        }
         const drawn = drawStudentCard(
           doc,
           student,
           serialNo,
           batchKey,
-          photoMap.get(student.id) ?? null,
+          loadedPhoto,
           currentY
         );
         if (drawn) photosLoaded++;
@@ -1847,6 +1859,13 @@ export async function exportBatchRegistrationPdf(
       pagesCount,
       dataSource,
       pdfBlob,
+      ...(includePreviewData
+        ? {
+            previewGroups: [{ batchKey, students, count: students.length }],
+            previewPhotos,
+            generatedAt,
+          }
+        : {}),
     };
   } catch (err: any) {
     if (err?.name === 'AbortError') {
@@ -1899,6 +1918,7 @@ export async function exportCompleteRegistrationPdf(
     signal,
     preloadedRecords,
     triggerDownload = true,
+    includePreviewData = false,
     photoLoader = loadAndCompressStudentPhoto,
   } = options;
 
@@ -2007,6 +2027,7 @@ export async function exportCompleteRegistrationPdf(
     let photosLoaded = 0;
     let photosMissing = 0;
     const chunkSize = 6;
+    const previewPhotos: Record<string, string | null> | undefined = includePreviewData ? {} : undefined;
 
     // 4. Render each batch as a clearly separated section
     for (let gIdx = 0; gIdx < groups.length; gIdx++) {
@@ -2061,12 +2082,16 @@ export async function exportCompleteRegistrationPdf(
             });
           }
 
+          const loadedPhoto = photoMap.get(student.id) ?? null;
+          if (previewPhotos) {
+            previewPhotos[student.id] = loadedPhoto?.dataUrl ?? null;
+          }
           const drawn = drawStudentCard(
             doc,
             student,
             serialInBatch,
             group.batchKey,
-            photoMap.get(student.id) ?? null,
+            loadedPhoto,
             currentY
           );
           if (drawn) photosLoaded++;
@@ -2118,6 +2143,13 @@ export async function exportCompleteRegistrationPdf(
       pagesCount,
       dataSource,
       pdfBlob,
+      ...(includePreviewData
+        ? {
+            previewGroups: groups,
+            previewPhotos,
+            generatedAt,
+          }
+        : {}),
     };
   } catch (err: any) {
     if (err?.name === 'AbortError') {
