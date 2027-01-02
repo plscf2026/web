@@ -108,6 +108,7 @@ export function parseScannedInput(input: string): {
   displayLabel?: string;
   isGuardianPass?: boolean;
   isGuestPass?: boolean;
+  isTeacherPass?: boolean;
   isStaffPass?: boolean;
   type?: string;
   raw: string;
@@ -127,6 +128,12 @@ export function parseScannedInput(input: string): {
     trimmed.toUpperCase().startsWith('GST-') ||
     trimmed.toLowerCase().includes('verify-guest-pass') ||
     trimmed.toLowerCase().includes('type=guest');
+
+  const isTeacherPass =
+    trimmed.toUpperCase().startsWith('TCH-') ||
+    trimmed.toUpperCase().startsWith('TCHR-') ||
+    trimmed.toUpperCase().startsWith('PLSCF-TCH-') ||
+    trimmed.toUpperCase().includes('"TYPE":"TEACHER"');
 
   const isStaffPass =
     trimmed.toUpperCase().startsWith('STF-') ||
@@ -148,11 +155,12 @@ export function parseScannedInput(input: string): {
       if (rawId && rawId.startsWith('PAR-')) rawId = rawId.replace(/^PAR-/i, '');
       if (t && t.startsWith('P-') && t.length === 8) t = t.replace(/^P-/i, '');
       const jsonIsGuest = isGuestPass || parsed.type === 'GUEST' || Boolean(parsed.isGuestPass) || Boolean(rawId && (rawId.startsWith('GUEST-') || rawId.startsWith('PLSCF-GST-')));
+      const jsonIsTeacher = isTeacherPass || parsed.type === 'TEACHER' || Boolean(parsed.isTeacherPass) || Boolean(rawId && (rawId.startsWith('TCH-') || rawId.startsWith('PLSCF-TCH-')));
       const jsonIsStaff = isStaffPass || parsed.type === 'STAFF' || Boolean(parsed.isStaffPass) || Boolean(rawId && (rawId.startsWith('STF-') || rawId.startsWith('PLSCF-STF-')));
 
       const label = rawId
         ? (regNo && regNo !== rawId ? `${rawId} (${regNo})` : rawId)
-        : (regNo || (t ? `Token ${t}` : jsonIsStaff ? 'Scanned Staff Pass' : 'Scanned Guest Pass'));
+        : (regNo || (t ? `Token ${t}` : jsonIsTeacher ? 'Scanned Teacher Pass' : jsonIsStaff ? 'Scanned Staff Pass' : 'Scanned Guest Pass'));
 
       return {
         token: t,
@@ -162,8 +170,9 @@ export function parseScannedInput(input: string): {
         displayLabel: label,
         isGuardianPass: isGuardianPass || Boolean(parsed.isGuardianPass),
         isGuestPass: jsonIsGuest,
+        isTeacherPass: jsonIsTeacher,
         isStaffPass: jsonIsStaff,
-        type: parsed.type || (jsonIsStaff ? 'STAFF' : jsonIsGuest ? 'GUEST' : undefined),
+        type: parsed.type || (jsonIsTeacher ? 'TEACHER' : jsonIsStaff ? 'STAFF' : jsonIsGuest ? 'GUEST' : undefined),
         raw: trimmed.toUpperCase(),
       };
     } catch {}
@@ -292,6 +301,7 @@ export function parseScannedInput(input: string): {
     displayLabel,
     isGuardianPass,
     isGuestPass: directIsGuest,
+    isTeacherPass: isTeacherPass || cleanId.startsWith('TCH-') || cleanId.startsWith('PLSCF-TCH-'),
     raw: upper,
   };
 }

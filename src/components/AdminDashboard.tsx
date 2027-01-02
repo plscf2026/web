@@ -63,6 +63,7 @@ import {
   EyeOff,
   Heart,
   Crown,
+  GraduationCap,
   FileEdit,
   Globe,
   Server,
@@ -167,6 +168,9 @@ const CommitteeManagementTab = lazy(() =>
 );
 const GuestManagementTab = lazy(() =>
   import('./admin/guest/GuestManagementTab').then((m) => ({ default: m.GuestManagementTab }))
+);
+const TeacherManagementTab = lazy(() =>
+  import('./admin/teacher/TeacherManagementTab').then((m) => ({ default: m.TeacherManagementTab }))
 );
 const StaffCardManagementTab = lazy(() =>
   import('./admin/staffCard/StaffCardManagementTab').then((m) => ({ default: m.StaffCardManagementTab }))
@@ -386,6 +390,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'overview'
     | 'userAccessManagement'
     | 'guestManagement'
+    | 'teacherManagement'
     | 'staffCardManagement'
     | 'idCardManagement'
     | 'manualRegistration'
@@ -2055,6 +2060,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         },
       ]
       : []),
+    ...(isSuperAdminAccount || currentPortalConfig.allowedTabs.includes('teacherManagement' as any)
+      ? [
+        {
+          id: 'teacherManagement' as const,
+          label: language === 'bn' ? 'শিক্ষক গেস্ট পাস ও খাবার' : "Teacher’s Guest Pass & Meals",
+          icon: GraduationCap,
+          category: 'credentials' as const,
+          highlight: true,
+          badge: 'Teacher',
+          badgeColor: 'amber' as const,
+        },
+      ]
+      : []),
     ...(isSuperAdminAccount || currentPortalConfig.allowedTabs.includes('staffCardManagement' as any)
       ? [
         {
@@ -2839,6 +2857,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <ErrorBoundary>
               <Suspense fallback={<AdminTabFallback />}>
                 <GuestManagementTab
+                  language={language}
+                  currentAdmin={effectiveAdmin}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          )}
+
+          {/* TAB: TEACHER ID CARDS, PASSES, ATTENDANCE & MEAL MANAGEMENT SYSTEM */}
+          {activeTab === 'teacherManagement' && (
+            <ErrorBoundary>
+              <Suspense fallback={<AdminTabFallback />}>
+                <TeacherManagementTab
                   language={language}
                   currentAdmin={effectiveAdmin}
                 />

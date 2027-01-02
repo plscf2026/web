@@ -26,6 +26,7 @@ import {
 import { AppStore } from '../services/store';
 import { EventStore, hasDepartmentPermission } from '../services/eventStore';
 import { GuestService } from '../services/guestService';
+import { TeacherService } from '../services/teacherService';
 import { GuestCard } from '../types/guest';
 import { StaffCardService } from '../services/staffCardService';
 import { parseScannedInput, getCleanPassDisplayLabel } from '../utils/tokenGenerator';
@@ -116,6 +117,49 @@ export const GateScannerModule: React.FC<GateScannerModuleProps> = ({
     setScannedGuest(null);
     setActionNotice(null);
     setGuestNotice(null);
+
+    // =========================================================================
+    // 0. AUTO-DETECT & VERIFY TEACHER PASS (CLOUD-ONLY ATOMIC RPC)
+    // =========================================================================
+    const isTeacherCode =
+      parsed.isTeacherPass ||
+      clean.toUpperCase().startsWith('TCH-') ||
+      clean.toUpperCase().startsWith('PLSCF-TCH-') ||
+      clean.toUpperCase().includes('"TYPE":"TEACHER"');
+
+    if (isTeacherCode) {
+      try {
+        const res = await TeacherService.checkInTeacher({
+          code: parsed.id || clean,
+          token: expectedToken,
+          gateId: staffUser.assignedGate || 'Gate 01 - Main Gate',
+          operatorId: staffUser.id,
+          operatorName: staffUser.fullName,
+          method: 'QR_SCAN',
+        });
+        if (res?.success) {
+          playScanSuccessSound();
+          setActionNotice({
+            type: 'success',
+            message: `VALID TEACHER PASS — ENTRY SUCCESSFUL: ${res.teacher?.full_name || ''} (${res.pass_id || clean})`,
+          });
+        } else {
+          playScanErrorSound();
+          setActionNotice({
+            type: 'error',
+            message: `TEACHER PASS: ${res?.message || res?.code || 'INVALID PASS'}${res?.teacher?.full_name ? ` — ${res.teacher.full_name}` : ''}`,
+          });
+        }
+      } catch (err: any) {
+        playScanErrorSound();
+        setActionNotice({
+          type: 'error',
+          message: err?.message || 'INTERNET CONNECTION REQUIRED for teacher pass verification.',
+        });
+      }
+      setIsResultPopupOpen(true);
+      return;
+    }
 
     // =========================================================================
     // 1. AUTO-DETECT & VERIFY GUEST PASS

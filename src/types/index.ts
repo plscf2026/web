@@ -523,6 +523,7 @@ export const PORTAL_ROLE_CONFIGS: Record<PortalRole, PortalRoleConfig> = {
     allowedTabs: [
       'userAccessManagement',
       'guestManagement',
+      'teacherManagement',
       'staffCardManagement',
       'masterOverview',
       'gateManagement',

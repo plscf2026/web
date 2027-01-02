@@ -31,6 +31,7 @@ import { AppStore } from '../services/store';
 import { isDevTestBypassAllowed } from '../services/supabase';
 import { EventStore, hasDepartmentPermission } from '../services/eventStore';
 import { GuestService } from '../services/guestService';
+import { TeacherService } from '../services/teacherService';
 import { GuestCard, GuestMealFacilities } from '../types/guest';
 import { StaffCardService } from '../services/staffCardService';
 import { StaffCard, StaffMealFacilitiesStatus } from '../types/staffCard';
@@ -160,6 +161,56 @@ export const FoodScannerModule: React.FC<FoodScannerModuleProps> = ({
     const parsed = parseScannedInput(clean);
     const displayTicket = parsed.id || clean;
     const expectedToken = tokenParam?.trim().toUpperCase() || parsed.token;
+
+    // =========================================================================
+    // 00. TEACHER PASS VERIFICATION & MEAL REDEMPTION (CLOUD-ONLY ATOMIC RPC)
+    // =========================================================================
+    const isTeacherCode =
+      parsed.isTeacherPass ||
+      clean.toUpperCase().startsWith('TCH-') ||
+      clean.toUpperCase().startsWith('PLSCF-TCH-') ||
+      clean.toUpperCase().includes('"TYPE":"TEACHER"');
+
+    if (isTeacherCode) {
+      setScannedStudent(null);
+      setScannedGuest(null);
+      setValidationResult(null);
+      try {
+        const res = await TeacherService.redeemMeal({
+          code: parsed.id || clean,
+          sessionKey: mealType,
+          token: expectedToken,
+          counterId: staffUser.assignedGate || 'Teacher Counter',
+          operatorId: staffUser.id,
+          operatorName: staffUser.fullName,
+          method: 'QR_SCAN',
+        });
+        if (res?.success) {
+          playScanSuccessSound();
+          setGuestNotice({
+            type: 'success',
+            message: `${res.message || 'MEAL SUCCESSFULLY COLLECTED'} — ${res.teacher?.full_name || ''} (${res.pass_id || clean})`,
+            messageBn: `শিক্ষক খাবার বিতরণ সফল: ${res.teacher?.full_name || ''}`,
+          });
+        } else {
+          playScanErrorSound();
+          setGuestNotice({
+            type: res?.code === 'ALREADY_COLLECTED' ? 'warning' : 'error',
+            message: `TEACHER PASS: ${res?.message || res?.code || 'INVALID PASS'}${res?.teacher?.full_name ? ` — ${res.teacher.full_name}` : ''}`,
+            messageBn: `শিক্ষক পাস: ${res?.message || res?.code || 'বাতিল / অযোগ্য'}`,
+          });
+        }
+      } catch (err: any) {
+        playScanErrorSound();
+        setGuestNotice({
+          type: 'error',
+          message: err?.message || 'INTERNET CONNECTION REQUIRED for teacher meal verification.',
+          messageBn: 'ইন্টারনেট সংযোগ আবশ্যক।',
+        });
+      }
+      setIsResultPopupOpen(true);
+      return;
+    }
 
     // =========================================================================
     // 0. GUEST PASS VERIFICATION & FOOD WORKFLOW (Requirement 4)

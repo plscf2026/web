@@ -1,0 +1,34 @@
+-- ============================================================================
+-- ROLLBACK SCRIPT (Use ONLY if you need to remove the Teacher Pass System)
+-- File: supabase/migrations/teacher_system_rollback.sql
+-- ============================================================================
+
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_restore;
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_soft_delete;
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_reverse_transaction;
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_redeem_meal;
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_check_in;
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_verify_pass;
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_reissue_pass;
+-- DROP FUNCTION IF EXISTS public.rpc_teacher_create_with_pass;
+-- DROP FUNCTION IF EXISTS public._teacher_is_scanner;
+-- DROP FUNCTION IF EXISTS public._teacher_is_admin;
+
+-- DROP TABLE IF EXISTS public.teacher_audit_logs CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_scan_logs CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_import_records CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_import_batches CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_inventory_transactions CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_meal_redemptions CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_meal_entitlements CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_meal_sessions CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_attendance CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_card_customizations CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_card_templates CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_photos CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_passes CASCADE;
+-- DROP TABLE IF EXISTS public.teachers CASCADE;
+-- DROP TABLE IF EXISTS public.teacher_settings CASCADE;
+
+-- DROP SEQUENCE IF EXISTS public.teacher_pass_serial_seq;
+-- DROP SEQUENCE IF EXISTS public.teacher_code_seq;
