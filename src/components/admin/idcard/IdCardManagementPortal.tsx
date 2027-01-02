@@ -107,12 +107,13 @@ import { paginate } from '../../../utils/pagination';
 import { UnifiedExportSettingsPanel } from './UnifiedExportSettingsPanel';
 import { UnifiedExportValidationModal } from './UnifiedExportValidationModal';
 import { UnifiedExportHistoryPanel } from './UnifiedExportHistoryPanel';
+import { AllCardsDownloadHub } from './AllCardsDownloadHub';
 
 const IdCardPreviewModal = React.lazy(() =>
   import('./IdCardPreviewModal').then((m) => ({ default: m.IdCardPreviewModal }))
 );
 
-type MainPortalTab = 'year_wise' | 'advanced' | 'settings' | 'history';
+type MainPortalTab = 'all_types' | 'year_wise' | 'advanced' | 'settings' | 'history';
 
 interface IdCardManagementPortalProps {
   currentUserEmail?: string;
@@ -127,8 +128,8 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
   isSuperAdmin = false,
   registrations: _passedRegistrations,
 }) => {
-  // Navigation Tab (Year-wise Export is ALWAYS the default view)
-  const [activeTab, setActiveTab] = useState<MainPortalTab>('year_wise');
+  // Navigation Tab (All Card Types hub is the default view)
+  const [activeTab, setActiveTab] = useState<MainPortalTab>('all_types');
 
   // Authoritative Supabase Database State (never reads export data from localStorage)
   const [dbRegistrations, setDbRegistrations] = useState<RegistrationRecord[]>([]);
@@ -866,6 +867,7 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
       <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs">
         {(
           [
+            { id: 'all_types', label: 'All Card Types (7)', icon: Layers },
             { id: 'year_wise', label: 'Year-wise Export', icon: Calendar },
             { id: 'advanced', label: 'Advanced Management', icon: FolderOpen },
             { id: 'settings', label: 'Export Settings', icon: Settings2 },
@@ -993,6 +995,17 @@ export const IdCardManagementPortal: React.FC<IdCardManagementPortalProps> = ({
           <RefreshCw className="w-6 h-6 animate-spin mx-auto text-emerald-600 mb-2" />
           Loading authoritative ID card records from Supabase...
         </div>
+      ) : activeTab === 'all_types' ? (
+        <AllCardsDownloadHub
+          studentCount={unifiedPool.filter((i) => i.cardCategory === 'current').length}
+          alumniCount={unifiedPool.filter((i) => i.cardCategory === 'alumni').length}
+          guardianCount={unifiedPool.filter((i) => i.cardCategory === 'guardian').length}
+          onJumpToParticipantExport={(cat) => {
+            setSelectedCategories([cat]);
+            setActiveTab('year_wise');
+          }}
+          onNotify={showToast}
+        />
       ) : activeTab === 'year_wise' ? (
         /* =============================================================== */
         /* TAB 1 (DEFAULT): YEAR-WISE ID CARD EXPORT & UNIFIED BUILDER     */
