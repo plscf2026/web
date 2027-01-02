@@ -2034,7 +2034,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     // 2. Credentials & Passes
     {
       id: 'idCardManagement',
-      label: language === 'bn' ? 'শিক্ষার্থী আইডি কার্ড' : 'Student ID Cards',
+      label: language === 'bn' ? 'আইডি কার্ড ডাউনলোড' : 'ID Cards Download',
       icon: CreditCard,
       category: 'credentials',
       highlight: true,
