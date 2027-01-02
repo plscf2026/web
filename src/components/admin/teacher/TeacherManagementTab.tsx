@@ -45,6 +45,7 @@ import { TeacherCardDesigner } from './TeacherCardDesigner';
 import { TeacherReportsAndExport } from './TeacherReportsAndExport';
 import { TeacherDownloadPrint } from './TeacherDownloadPrint';
 import { TeacherOverviewPortal } from './TeacherOverviewPortal';
+import { TeacherEditModal } from './TeacherEditModal';
 
 interface Props {
   language: Language;
@@ -55,9 +56,7 @@ const NAV_ITEMS: Array<{ id: TeacherModuleSection; label: string; icon: React.Co
   { id: 'overview', label: 'Overview Dashboard', icon: LayoutDashboard },
   { id: 'add', label: 'Add Teachers', icon: UserPlus },
   { id: 'manage', label: 'Manage Teachers', icon: Users },
-  { id: 'designer', label: 'ID Card Designer', icon: Palette },
   { id: 'attendance', label: 'Attendance Tracking', icon: ClipboardCheck },
-  { id: 'meals', label: 'Meal Management', icon: Utensils },
   { id: 'inventory', label: 'Food Inventory', icon: Package },
   { id: 'activity', label: 'Live Activity', icon: Activity },
   { id: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
@@ -72,6 +71,7 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
   const actorName = currentAdmin?.fullName || 'Super Admin';
 
   const [section, setSection] = useState<TeacherModuleSection>('overview');
+  const [settingsSubTab, setSettingsSubTab] = useState<'general' | 'designer' | 'meals'>('general');
   const [snapshot, setSnapshot] = useState<TeacherCloudSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +83,7 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
   // Interactive UI states (strictly temporary in-memory)
   const [drilldown, setDrilldown] = useState<{ title: string; rows: TeacherEnrichedRow[] } | null>(null);
   const [profileRowId, setProfileRowId] = useState<string | null>(null);
+  const [editRowId, setEditRowId] = useState<string | null>(null);
   const [customizeTarget, setCustomizeTarget] = useState<TeacherEnrichedRow | null>(null);
 
   // Manage Teachers filters & views
@@ -171,6 +172,11 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
   const profileRow = useMemo(
     () => [...rows, ...deletedRows].find((r) => r.teacher.id === profileRowId) || null,
     [rows, deletedRows, profileRowId]
+  );
+
+  const editRow = useMemo(
+    () => rows.find((r) => r.teacher.id === editRowId) || null,
+    [rows, editRowId]
   );
 
   // Overview KPIs
@@ -362,8 +368,7 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
           onRefresh={refresh}
           onViewTeacher={(r) => setProfileRowId(r.teacher.id)}
           onCustomizeTeacher={(r) => {
-            setCustomizeTarget(r);
-            setSection('designer');
+            setEditRowId(r.teacher.id);
           }}
           onRestoreTeacher={async (r) => {
             await TeacherService.restoreTeacher(
@@ -565,21 +570,6 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
         </div>
       )}
 
-      {/* SECTION 4: ID CARD DESIGNER */}
-      {section === 'designer' && (
-        <TeacherCardDesigner
-          templates={templates}
-          rows={rows}
-          customizeTarget={customizeTarget}
-          actorId={actorId}
-          actorName={actorName}
-          isOnline={isOnline}
-          onClearTarget={() => setCustomizeTarget(null)}
-          onRefresh={refresh}
-          onNotify={notify}
-        />
-      )}
-
       {/* SECTION 5: ATTENDANCE TRACKING */}
       {section === 'attendance' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -610,89 +600,6 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
                 </button>
               ))}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* SECTION 6: MEAL MANAGEMENT */}
-      {section === 'meals' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {sessions.map((s) => (
-              <div key={s.sessionKey} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h4 className="font-black text-sm text-slate-900">{s.displayNameEn}</h4>
-                    <span className="text-slate-500">{s.displayNameBn}</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!isOnline}
-                    onClick={async () => {
-                      await TeacherService.saveMealSession({ ...s, isEnabled: !s.isEnabled }, actorName);
-                      await refresh();
-                      notify('success', `${s.displayNameEn} ${s.isEnabled ? 'disabled' : 'enabled'}.`);
-                    }}
-                    className={`px-3 py-1 rounded-full font-bold cursor-pointer ${s.isEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}
-                  >
-                    {s.isEnabled ? 'Enabled' : 'Disabled'}
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-500">Start Time</span>
-                    <div className="font-mono font-bold">{s.startTime || '—'}</div>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-500">End Time</span>
-                    <div className="font-mono font-bold">{s.endTime || '—'}</div>
-                  </div>
-                </div>
-                <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={s.requireEntryBeforeMeal}
-                    onChange={async (e) => {
-                      await TeacherService.saveMealSession({ ...s, requireEntryBeforeMeal: e.target.checked }, actorName);
-                      await refresh();
-                    }}
-                  />
-                  Require Entry Check-In Before Meal
-                </label>
-              </div>
-            ))}
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-end gap-3 text-xs">
-            <div>
-              <label className="font-bold text-slate-600 block mb-1">Custom Session Key</label>
-              <input value={newSessionKey} onChange={(e) => setNewSessionKey(e.target.value)} placeholder="e.g. evening_snacks" className="px-3 py-2 border border-slate-300 rounded-xl" />
-            </div>
-            <div>
-              <label className="font-bold text-slate-600 block mb-1">Display Label</label>
-              <input value={newSessionLabel} onChange={(e) => setNewSessionLabel(e.target.value)} placeholder="e.g. Evening Snacks" className="px-3 py-2 border border-slate-300 rounded-xl" />
-            </div>
-            <button
-              type="button"
-              disabled={!isOnline || !newSessionKey.trim() || !newSessionLabel.trim()}
-              onClick={async () => {
-                await TeacherService.saveMealSession({
-                  sessionKey: newSessionKey,
-                  displayNameEn: newSessionLabel,
-                  displayNameBn: newSessionLabel,
-                  isEnabled: true,
-                  isCustom: true,
-                  defaultEligible: true,
-                }, actorName);
-                setNewSessionKey('');
-                setNewSessionLabel('');
-                await refresh();
-                notify('success', 'Custom meal session added.');
-              }}
-              className="px-4 py-2 rounded-xl bg-amber-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Meal Session
-            </button>
           </div>
         </div>
       )}
@@ -875,83 +782,211 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
         </div>
       )}
 
-      {/* SECTION 13: SETTINGS */}
+      {/* SECTION 13: SETTINGS (includes ID Card Designer & Meal Management) */}
       {section === 'settings' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 text-xs">
-            <h3 className="text-sm font-black text-slate-900">Workflow & Cloud Settings</h3>
-            <label className="flex items-center justify-between p-3 rounded-xl border border-slate-200 cursor-pointer">
-              <div>
-                <div className="font-bold text-slate-800">Optional Approval Workflow</div>
-                <div className="text-[11px] text-slate-500">When enabled, new passes start as Pending Approval instead of Active.</div>
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-2 shadow-xs overflow-x-auto">
+            <div className="flex gap-1.5 min-w-max">
+              {[
+                { id: 'general' as const, label: 'General Settings', icon: Settings },
+                { id: 'designer' as const, label: 'ID Card Designer', icon: Palette },
+                { id: 'meals' as const, label: 'Meal Management', icon: Utensils },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = settingsSubTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSettingsSubTab(tab.id)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {settingsSubTab === 'general' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 text-xs">
+                <h3 className="text-sm font-black text-slate-900">Workflow & Cloud Settings</h3>
+                <label className="flex items-center justify-between p-3 rounded-xl border border-slate-200 cursor-pointer">
+                  <div>
+                    <div className="font-bold text-slate-800">Optional Approval Workflow</div>
+                    <div className="text-[11px] text-slate-500">When enabled, new passes start as Pending Approval instead of Active.</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.approval_mode_enabled}
+                    onChange={async (e) => {
+                      await TeacherService.saveSetting('approval_mode_enabled', e.target.checked, actorId, actorName);
+                      await refresh();
+                      notify('success', 'Approval workflow setting saved.');
+                    }}
+                  />
+                </label>
+                <div className="p-3 rounded-xl border border-slate-200 space-y-1.5">
+                  <div className="font-bold text-slate-800">Inventory Mode</div>
+                  <select
+                    value={settings.inventory_mode}
+                    onChange={async (e) => {
+                      await TeacherService.saveSetting('inventory_mode', e.target.value, actorId, actorName);
+                      await refresh();
+                      notify('success', 'Inventory mode saved.');
+                    }}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl font-semibold"
+                  >
+                    <option value="independent">Independent Teacher Inventory</option>
+                    <option value="shared">Unified Shared Event Ledger</option>
+                  </select>
+                </div>
               </div>
-              <input
-                type="checkbox"
-                checked={settings.approval_mode_enabled}
-                onChange={async (e) => {
-                  await TeacherService.saveSetting('approval_mode_enabled', e.target.checked, actorId, actorName);
-                  await refresh();
-                  notify('success', 'Approval workflow setting saved.');
-                }}
-              />
-            </label>
-            <div className="p-3 rounded-xl border border-slate-200 space-y-1.5">
-              <div className="font-bold text-slate-800">Inventory Mode</div>
-              <select
-                value={settings.inventory_mode}
-                onChange={async (e) => {
-                  await TeacherService.saveSetting('inventory_mode', e.target.value, actorId, actorName);
-                  await refresh();
-                  notify('success', 'Inventory mode saved.');
-                }}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl font-semibold"
-              >
-                <option value="independent">Independent Teacher Inventory</option>
-                <option value="shared">Unified Shared Event Ledger</option>
-              </select>
-            </div>
-          </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 text-xs">
-            <h3 className="text-sm font-black text-slate-900">Custom Categories & Designations</h3>
-            <div className="flex gap-2">
-              <input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Add category..." className="flex-1 px-3 py-2 border border-slate-300 rounded-xl" />
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!newCategory.trim()) return;
-                  await TeacherService.saveSetting('categories', Array.from(new Set([...settings.categories, newCategory.trim()])), actorId, actorName);
-                  setNewCategory('');
-                  await refresh();
-                }}
-                className="px-4 py-2 rounded-xl bg-amber-600 text-white font-bold cursor-pointer"
-              >
-                Add
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {settings.categories.map((c) => <span key={c} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">{c}</span>)}
-            </div>
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 text-xs">
+                <h3 className="text-sm font-black text-slate-900">Custom Categories & Designations</h3>
+                <div className="flex gap-2">
+                  <input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Add category..." className="flex-1 px-3 py-2 border border-slate-300 rounded-xl" />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!newCategory.trim()) return;
+                      await TeacherService.saveSetting('categories', Array.from(new Set([...settings.categories, newCategory.trim()])), actorId, actorName);
+                      setNewCategory('');
+                      await refresh();
+                    }}
+                    className="px-4 py-2 rounded-xl bg-amber-600 text-white font-bold cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {settings.categories.map((c) => <span key={c} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">{c}</span>)}
+                </div>
 
-            <div className="flex gap-2 pt-2 border-t border-slate-100">
-              <input value={newDesignation} onChange={(e) => setNewDesignation(e.target.value)} placeholder="Add designation..." className="flex-1 px-3 py-2 border border-slate-300 rounded-xl" />
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!newDesignation.trim()) return;
-                  await TeacherService.saveSetting('designations', Array.from(new Set([...settings.designations, newDesignation.trim()])), actorId, actorName);
-                  setNewDesignation('');
-                  await refresh();
-                }}
-                className="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
-              >
-                Add
-              </button>
+                <div className="flex gap-2 pt-2 border-t border-slate-100">
+                  <input value={newDesignation} onChange={(e) => setNewDesignation(e.target.value)} placeholder="Add designation..." className="flex-1 px-3 py-2 border border-slate-300 rounded-xl" />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!newDesignation.trim()) return;
+                      await TeacherService.saveSetting('designations', Array.from(new Set([...settings.designations, newDesignation.trim()])), actorId, actorName);
+                      setNewDesignation('');
+                      await refresh();
+                    }}
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {settings.designations.map((d) => <span key={d} className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-semibold">{d}</span>)}
+                </div>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {settings.designations.map((d) => <span key={d} className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-semibold">{d}</span>)}
+          )}
+
+          {settingsSubTab === 'designer' && (
+            <TeacherCardDesigner
+              templates={templates}
+              rows={rows}
+              customizeTarget={customizeTarget}
+              actorId={actorId}
+              actorName={actorName}
+              isOnline={isOnline}
+              onClearTarget={() => setCustomizeTarget(null)}
+              onRefresh={refresh}
+              onNotify={notify}
+            />
+          )}
+
+          {settingsSubTab === 'meals' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {sessions.map((s) => (
+                  <div key={s.sessionKey} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="font-black text-sm text-slate-900">{s.displayNameEn}</h4>
+                        <span className="text-slate-500">{s.displayNameBn}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isOnline}
+                        onClick={async () => {
+                          await TeacherService.saveMealSession({ ...s, isEnabled: !s.isEnabled }, actorName);
+                          await refresh();
+                          notify('success', `${s.displayNameEn} ${s.isEnabled ? 'disabled' : 'enabled'}.`);
+                        }}
+                        className={`px-3 py-1 rounded-full font-bold cursor-pointer ${s.isEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}
+                      >
+                        {s.isEnabled ? 'Enabled' : 'Disabled'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-500">Start Time</span>
+                        <div className="font-mono font-bold">{s.startTime || '—'}</div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-500">End Time</span>
+                        <div className="font-mono font-bold">{s.endTime || '—'}</div>
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={s.requireEntryBeforeMeal}
+                        onChange={async (e) => {
+                          await TeacherService.saveMealSession({ ...s, requireEntryBeforeMeal: e.target.checked }, actorName);
+                          await refresh();
+                        }}
+                      />
+                      Require Entry Check-In Before Meal
+                    </label>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-end gap-3 text-xs">
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">Custom Session Key</label>
+                  <input value={newSessionKey} onChange={(e) => setNewSessionKey(e.target.value)} placeholder="e.g. evening_snacks" className="px-3 py-2 border border-slate-300 rounded-xl" />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-600 block mb-1">Display Label</label>
+                  <input value={newSessionLabel} onChange={(e) => setNewSessionLabel(e.target.value)} placeholder="e.g. Evening Snacks" className="px-3 py-2 border border-slate-300 rounded-xl" />
+                </div>
+                <button
+                  type="button"
+                  disabled={!isOnline || !newSessionKey.trim() || !newSessionLabel.trim()}
+                  onClick={async () => {
+                    await TeacherService.saveMealSession({
+                      sessionKey: newSessionKey,
+                      displayNameEn: newSessionLabel,
+                      displayNameBn: newSessionLabel,
+                      isEnabled: true,
+                      isCustom: true,
+                      defaultEligible: true,
+                    }, actorName);
+                    setNewSessionKey('');
+                    setNewSessionLabel('');
+                    await refresh();
+                    notify('success', 'Custom meal session added.');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Meal Session
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -990,6 +1025,22 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
         </div>
       )}
 
+      {/* Teacher Edit Modal (matching Student Edit Portal in All Bookings) */}
+      {editRow && (
+        <TeacherEditModal
+          key={editRow.teacher.id}
+          row={editRow}
+          sessions={sessions}
+          settings={settings}
+          actorId={actorId}
+          actorName={actorName}
+          isOnline={isOnline}
+          onClose={() => setEditRowId(null)}
+          onSaved={refresh}
+          onNotify={notify}
+        />
+      )}
+
       {/* Teacher Detailed Profile Side Drawer */}
       {profileRow && (
         <TeacherProfileDrawer
@@ -1006,7 +1057,8 @@ export const TeacherManagementTab: React.FC<Props> = ({ currentAdmin }) => {
           onOpenCustomize={(r) => {
             setProfileRowId(null);
             setCustomizeTarget(r);
-            setSection('designer');
+            setSettingsSubTab('designer');
+            setSection('settings');
           }}
           onNotify={notify}
         />

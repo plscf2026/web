@@ -1172,7 +1172,7 @@ export const TeacherOverviewPortal: React.FC<TeacherOverviewPortalProps> = ({
                             type="button"
                             onClick={() => onCustomizeTeacher(row)}
                             className="p-1.5 text-slate-600 hover:text-slate-900 rounded hover:bg-slate-100 cursor-pointer"
-                            title="Customize ID Card"
+                            title="Edit Teacher Info"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
